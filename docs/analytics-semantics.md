@@ -1051,10 +1051,11 @@ and `test-offline.mjs`.
 
 ## Explorer event types
 
-Each Explorer view selects one event type. This determines what contributes
-to a count, the meaning of its time axes and which fields describe the event.
+Each Explorer view selects a subject under **Explore by**. This determines
+what contributes to a count, the meaning of its time axes and which fields
+describe the event.
 
-| Event type | What contributes | Time fields | Event detail |
+| Subject | What contributes | Time fields | Available detail |
 | --- | --- | --- | --- |
 | Captures | One matching catalog item, including virtual copies if selected | Capture time on the camera clock | Exposure, camera, lens, focal length and other photo metadata |
 | Develop | Each dated, recognized tool action outside likely batches | UTC hour of the edit | Develop Tool, including separate global and local sliders |
@@ -1068,19 +1069,59 @@ other changeable metadata reflect the catalog at scan time. They cannot
 establish what was true when an older edit happened. The explicit Last
 Export dimensions always describe the item's most recent recorded export.
 
+**Edit dates** and **Export dates** narrow only the activity in the current
+Explorer view. Both ends are inclusive UTC dates. For example, use Dates
+for 2020 and Edit dates for 2021 to count work done in 2021 on photos
+taken in 2020. Switching between Develop and Exports keeps the activity
+range. Returning to Captures removes it.
+
+Charts, tables and Calendar apply the range before grouping the events.
+Saved views and browser history keep it. Copy view link omits the range
+unless you include filters. A restricted CSV records the two bounds in
+`activity_from_utc` and `activity_to_utc`. A blank bound is open.
+
 Activity queries expand only the relevant hourly lists and sum their
 counts. Top series, Other, percentage stacks and CSV use these same counts.
 Grouping by several keywords, collections or saved mask types can count
-the same action in several groups. The Tool picker lists the recorded
-tools across the catalog.
-When a single tool is selected on a Year or Year-Month timeline without
-a breakdown, a zero means other tools have recorded activity in that period.
-Periods with no dated Develop activity supply no observation.
+the same action in several groups. The **Tools** picker lists the recorded
+tools across the catalog, including separate global and local adjustments.
+Choosing multiple tools selects **Develop Tool** as the breakdown on charts
+that support it. An explicit tool selection bypasses the usual ranking
+of tools. Changing the breakdown to Camera, for example, then groups all
+the chosen actions by camera. The mask family and its individual types
+are mutually exclusive to prevent counting the same action twice.
+
+On a Year or Year-Month timeline, a zero for a selected tool means that
+other tools have recorded activity in that period. Periods with no dated
+Develop activity supply no observation. The selection is stored per view.
+Links retain `e.tool` for a single choice and use `e.tools` for a list.
+CSV keeps the chosen keys in the `develop_tool` column.
 
 The two date bases remain explicit in activity CSV dimension labels.
-Activity charts skip the capture-year click filter and photo medians.
+Activity charts skip the capture-year click filter.
 Edit time estimates and the recorded export rate remain item measurements.
 One cannot allocate a lifetime duration to edit years using action counts.
+
+### Median edit and export dates
+
+Chronological Year and Year-Month line and area charts show a vertical
+median date by default, in either date order. Each series has its own
+median after photo filters, activity dates and chart limits. The optional
+CSV column `median_date_utc` follows the chart toggle. A series with no
+actions has a blank date and no line.
+
+Count each recorded action or export once, including repeats. For example,
+three exports in January and one in May place the median in January.
+For an even count, take the midpoint of the two central UTC hours, then
+display its UTC date. The snapshot stores hourly totals, so the midpoint
+can fall between hours or in a month without any events. Zero-filled
+periods add no weight. If two keywords put a photo into Other, its actions
+count once in that median. Two different tools used on it in the same
+hour still contribute separately.
+
+Up to ten lines are visible together. The highest-volume named series
+take priority. Hover, tap or use ↑ and ↓ on the focused chart to inspect
+any series with activity, including one outside the first ten.
 
 ## Explorer compatibility
 

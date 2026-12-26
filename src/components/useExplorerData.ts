@@ -22,17 +22,17 @@ const noCells: HeatmapResult[] = [];
 // switch can reuse the current query, on the board as well as in Explorer.
 function useQueryConfig(view: ExplorerChartConfig): ExplorerChartConfig {
   const {
-    yMetric, minGroupSize, scatterRank, developTool,
+    yMetric, minGroupSize, scatterRank, developTool, developTools, activityRange,
     xDim, yDim, breakdownDim, metric, median, topN, topMode, topPercentile,
     xTopN, xTopMode, xTopPercentile, sortOrder, hideUnknown, showUnknownBreakdown,
   } = view;
   const chartType = metric === 'count' || isActivityMetric(metric) ? stackScales(view)?.count ?? view.chartType : view.chartType;
   return useMemo(() => ({
-    yMetric, minGroupSize, scatterRank, developTool,
+    yMetric, minGroupSize, scatterRank, developTool, developTools, activityRange,
     chartType, xDim, yDim, breakdownDim, metric, median, topN, topMode, topPercentile,
     xTopN, xTopMode, xTopPercentile, sortOrder, hideUnknown, showUnknownBreakdown,
   }), [
-    yMetric, minGroupSize, scatterRank, developTool,
+    yMetric, minGroupSize, scatterRank, developTool, developTools, activityRange,
     chartType, xDim, yDim, breakdownDim, metric, median, topN, topMode, topPercentile,
     xTopN, xTopMode, xTopPercentile, sortOrder, hideUnknown, showUnknownBreakdown,
   ]);
@@ -72,7 +72,8 @@ export function useExplorerData(view: ExplorerChartConfig, filters: GlobalFilter
       try {
         if (config.chartType === 'heatmap') {
           const heatCells = await duckdbEngine.queryHeatmap(
-            config.xDim, config.yDim, config.metric, filters, config.hideUnknown, config.developTool
+            config.xDim, config.yDim, config.metric, filters, config.hideUnknown,
+            config.developTools ?? config.developTool, config.activityRange,
           );
           if (!cancelled) setResult({ config, filters, heatCells });
         } else if (config.chartType === 'table') {

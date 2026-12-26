@@ -26,6 +26,10 @@ export const OVERVIEW_YEAR_CAMERA: ExplorerChartConfig = {
   hideUnknown: false,
 };
 
+export const DEVELOP_TOOL_KEYWORDS = [
+  'global', 'local', 'slider', 'adjustments', 'texture', 'clarity', 'dehaze', 'exposure', 'contrast',
+];
+
 export const CHART_TYPE_GROUPS: SelectOptionGroup<ChartKind>[] = [
   {
     id: 'bar',
@@ -80,7 +84,7 @@ export const DIMENSION_GROUPS: SelectOptionGroup<DimensionKey>[] = [
       { value: 'day_of_week', label: 'Day of Week', keywords: ['weekday', 'weekend'] },
       { value: 'hour', label: 'Hour of Day', keywords: ['time', 'cadence', '24h'] },
       {
-        value: 'develop_tool', label: 'Develop Tool', keywords: ['slider', 'operation', 'clarity', 'history'],
+        value: 'develop_tool', label: 'Develop Tool', keywords: [...DEVELOP_TOOL_KEYWORDS, 'operation', 'history'],
         description: 'Group Develop actions by the tool used for each edit',
       },
     ],

@@ -1,4 +1,4 @@
-import type { GlobalFilters } from '../types/photo';
+import type { ActivityDateRange, GlobalFilters } from '../types/photo';
 
 type DateFilters = Pick<GlobalFilters, 'yearFrom' | 'yearTo' | 'dateFrom' | 'dateTo' | 'years'>;
 
@@ -19,6 +19,13 @@ export function toggleYearFilter(filters: DateFilters, year: number): DateFilter
 
 export function formatIsoYear(year: number): string {
   return String(year).padStart(4, '0');
+}
+
+/** Activity medians retain fractions of a UTC day from recorded event hours. */
+export function formatActivityMedianDate(epochDays: number | null | undefined): string {
+  if (epochDays == null || !Number.isFinite(epochDays)) return '';
+  const day = new Date(Math.floor(epochDays) * 86_400_000);
+  return isDateFilterYear(day.getUTCFullYear()) ? day.toISOString().slice(0, 10) : '';
 }
 
 export function isDateFilterYear(year: number): boolean {
@@ -43,6 +50,18 @@ export function dateBoundsError(from: string | null, to: string | null): 'invali
   if ((from !== null && !parseIsoDate(from)) || (to !== null && !parseIsoDate(to))) return 'invalid';
   if (from !== null && to !== null && from > to) return 'reversed';
   return null;
+}
+
+export function validActivityRange(value: unknown): value is ActivityDateRange {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const { from, to } = value as ActivityDateRange;
+  return (from === null || typeof from === 'string') && (to === null || typeof to === 'string')
+    && (from !== null || to !== null) && !dateBoundsError(from, to);
+}
+
+export function activityDateSummary(axis: string, range: ActivityDateRange, filters: DateFilters): string {
+  const dates = `${axis} dates: ${formatDateRange(range.from, range.to)}`;
+  return hasDateFilter(filters) ? `${dates} · Capture dates: ${formatDateFilter(filters)}` : dates;
 }
 
 function sortedYears(years: Iterable<number>): number[] {

@@ -280,14 +280,22 @@ export type ActivityType = typeof ACTIVITY_TYPES[number];
 
 export type CalendarBreakdown = ExplorerViewConfig['breakdownDim'];
 
+export interface ActivityDateRange {
+  from: string | null;
+  to: string | null;
+}
+
 export interface ExplorerViewConfig {
   chartType: ChartKind;
   xDim: DimensionKey;
   yDim: DimensionKey; // used when chartType === 'heatmap'
   breakdownDim: DimensionKey | 'none';
   metric: MetricKey;
-  // Optional tool key scoped to this view's dated Develop actions.
+  // Keep the original single key for saved views and links.
   developTool?: string;
+  developTools?: string[];
+  // Inclusive UTC days for recorded actions and exports in this view only.
+  activityRange?: ActivityDateRange;
   // Scatter groups by xDim, using metric and yMetric as coordinates.
   yMetric?: MetricKey;
   minGroupSize?: number;

@@ -1,0 +1,33 @@
+.activity-dates > span {
+  flex-basis: 82px;
+}
+
+.activity-dates > button {
+  flex: 1 1 155px;
+  min-block-size: 34px;
+  justify-content: flex-start;
+  white-space: normal;
+  text-align: start;
+  font-weight: 400;
+}
+
+.activity-dates > button[data-active='true'] {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.activity-dates-dialog {
+  inline-size: min(380px, 94vw);
+}
+
+.activity-dates-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.activity-dates-actions [role='status'] {
+  color: var(--text-secondary);
+  font-size: 12px;
+}

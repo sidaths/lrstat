@@ -5,13 +5,11 @@ interface Props {
   value: ActivityType;
   available: Record<ActivityType, boolean>;
   onChange: (type: ActivityType) => void;
-  calendar?: boolean;
 }
 
-export function ActivitySwitch({ value, available, onChange, calendar }: Props) {
+export function ActivitySwitch({ value, available, onChange }: Props) {
   return (
-    <div className={calendar ? 'explorer-mode activity-calendar-measure' : 'segmented explorer-event'}
-      role="group" aria-label={calendar ? 'Activity' : 'Event type'}>
+    <div className="explorer-mode activity-calendar-measure" role="group" aria-label="Activity">
       {ACTIVITY_TYPES.map(key => {
         const activity = ACTIVITIES[key];
         return (
@@ -19,7 +17,7 @@ export function ActivitySwitch({ value, available, onChange, calendar }: Props) 
             disabled={key !== value && !available[key]}
             title={available[key] ? activity.hint : 'Reimport the catalog to include dated activity'}
             onClick={() => key !== value && onChange(key)}>
-            {calendar ? activity.label : activity.shortLabel}
+            {activity.label}
           </button>
         );
       })}

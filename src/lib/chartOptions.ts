@@ -27,6 +27,7 @@ import {
 import { UNKNOWN_VIDEO_FORMAT } from './catalogFilters';
 import { metricIssue } from './explorerRules';
 import { dimensionLabel } from './explorerOptions';
+import { formatActivityMedianDate } from './dateFilters';
 import {
   LENS_APERTURE_TYPE_ORDER,
   LENS_FOCAL_CLASS_ORDER,
@@ -1034,7 +1035,7 @@ export function createSeriesColorResolver() {
     const palette = slots.map(slot => tc.palette[slot]);
     const series = option.series.slice(0, names.length);
     markers.forEach((marker, i) => {
-      series.push(medianSeries(marker, names.length > 1, i === 0, categoryCount, theme, { ...tc, palette }));
+      series.push(medianSeries(marker, names.length > 1, i, categoryCount, theme, { ...tc, palette }));
     });
     const colored = { ...option, color: palette, series };
     axisSeries.set(colored, meta);
@@ -1376,6 +1377,35 @@ function parseCalendarSpanDays(
   return [start / MS_PER_DAY, end / MS_PER_DAY];
 }
 
+function computeActivityDateMedian(
+  categories: readonly string[], dim: DimensionKey | undefined, epochDays: number | null | undefined
+): AreaMedianResult | null {
+  if ((dim !== 'year' && dim !== 'year_month') || epochDays == null) return null;
+  const date = formatActivityMedianDate(epochDays);
+  if (!date) return null;
+  const label = `${date} UTC`;
+  const ticks = categories.flatMap((category, index) => {
+    const span = parseCalendarSpanDays(dim, category);
+    return span ? [{ span, index, day: (span[0] + span[1]) / 2 }] : [];
+  }).sort((a, b) => a.day - b.day);
+  if (ticks.length === 0) return null;
+  const first = ticks[0];
+  const last = ticks[ticks.length - 1];
+  const direction = last.index < first.index ? -1 : 1;
+  const points = [
+    { day: first.span[0], index: first.index - direction / 2 },
+    ...ticks,
+    { day: last.span[1], index: last.index + direction / 2 },
+  ];
+  // Interpolate across the actual time between displayed periods, even when
+  // there are no event counts in an intervening month or year.
+  const next = points.findIndex(point => point.day >= epochDays);
+  if (next < 1) return { xCoord: next === 0 ? points[0].index : points[points.length - 1].index, label };
+  const a = points[next - 1];
+  const b = points[next];
+  return { xCoord: a.index + (b.index - a.index) * (epochDays - a.day) / (b.day - a.day), label };
+}
+
 // An exact median can fall in a bucket with no photos from this series.
 // Every series uses the same tick positions, including empty buckets
 // contributed by another series. Missing ticks share the gap between
@@ -1679,10 +1709,21 @@ export function buildActiveMedianPatch(
     const visible = helpers.filter(s => selected[s.name] !== false);
     reference = visible.find(s => s.name === previous)?.name ?? visible[0]?.name ?? null;
   }
+  // Give an inspected activity series a slot even when its volume is low.
+  // The other slots follow the highest-volume series still in the legend.
+  const vertical = new Set<string>();
+  if (!horizontal) {
+    if (reference && helpers.some(s => s.name === reference)) vertical.add(reference);
+    for (const { name } of helpers) {
+      if (vertical.size === MAX_MULTI_SERIES_MEDIANS) break;
+      if (selected[name] !== false) vertical.add(name);
+    }
+  }
   const available = Math.max(80, containerWidth - MEDIAN_LABEL_INSET);
   const patchedSeries = helpers.map((s) => {
     const isActive = s.name === labelled;
-    const lineOpacity = horizontal ? Number(s.name === reference) : reference === null || isActive ? 1 : 0.1;
+    const lineOpacity = horizontal ? Number(s.name === reference)
+      : !vertical.has(s.name) ? 0 : reference === null || isActive ? 1 : 0.1;
     const labelOpacity = isActive ? 1 : 0;
     const baseDataItem = s.markLine.data[0];
     const { label } = baseDataItem;
@@ -2032,14 +2073,14 @@ interface MedianMarker {
 function medianSeries(
   marker: MedianMarker,
   multiple: boolean,
-  first: boolean,
+  rank: number,
   categoryCount: number,
   theme: 'dark' | 'light',
   tc: ChartThemeColors
 ): SeriesOption {
   const { axis, value, label, name, index } = marker;
   const horizontal = axis === 'y';
-  const lineOpacity = !horizontal || first ? 1 : 0;
+  const lineOpacity = Number(rank < (horizontal ? 1 : MAX_MULTI_SERIES_MEDIANS));
   const blur = { lineStyle: { opacity: lineOpacity }, label: { opacity: Number(!multiple) } };
   const color = tc.palette[index % tc.palette.length];
   const stroke = multiple ? deriveSeriesMedianColor(color, theme) : tc.medianLine;
@@ -2406,7 +2447,7 @@ export function buildSeriesOption(
 
   const markers: MedianMarker[] = [];
   if (axis === 'x') {
-    // Cap simultaneous vertical lines by photo volume. Use a spare slot
+    // Cap simultaneous vertical lines by observation count. Use a spare slot
     // for the remainder after every eligible named series has a marker.
     const candidates = seriesNames.map((name, index) => {
       const weights = computeSeriesWeights(name);
@@ -2415,12 +2456,13 @@ export function buildSeriesOption(
     candidates.sort((a, b) =>
       namedSeriesFirst(a.name, b.name) || b.total - a.total
     );
+    const activity = isActivityMetric(config.metric);
     for (const { name, index, weights } of candidates) {
-      const median = computeAreaMedian(
-        orderedCategories, weights, config.xDim, exactMedianBySeries.get(name), config.sortOrder
-      );
+      const exact = exactMedianBySeries.get(name);
+      const median = activity ? computeActivityDateMedian(orderedCategories, config.xDim, exact)
+        : computeAreaMedian(orderedCategories, weights, config.xDim, exact, config.sortOrder);
       if (median) markers.push({ axis, name, index, value: median.xCoord, label: `Median: ${median.label}` });
-      if (markers.length === MAX_MULTI_SERIES_MEDIANS) break;
+      if (!activity && markers.length === MAX_MULTI_SERIES_MEDIANS) break;
     }
   } else if (axis === 'y' && metric.kind === 'measurement') {
     seriesNames.forEach((name, index) => {
@@ -2436,7 +2478,7 @@ export function buildSeriesOption(
     markers.sort((a, b) => namedSeriesFirst(a.name, b.name));
   }
   markers.forEach((marker, i) => {
-    series.push(medianSeries(marker, seriesNames.length > 1, i === 0, orderedCategories.length, theme, tc));
+    series.push(medianSeries(marker, seriesNames.length > 1, i, orderedCategories.length, theme, tc));
   });
   const medianXAxis: XAXisComponentOption | null = axis === 'x' && markers.length
     ? {

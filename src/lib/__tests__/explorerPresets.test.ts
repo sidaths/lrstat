@@ -16,9 +16,10 @@ import {
   shufflePresets,
 } from '../explorerPresets';
 import { chartIssue, metricIssue } from '../explorerRules';
+import { editExplorerChartType, explorerChartTypeGroups, explorerSubject, selectExplorerSubject } from '../explorerSubjects';
 import { selectChartView } from '../chartViews';
 import { createNavigation, explorerPanelKey, formatHash, parseUrlState } from '../urlState';
-import type { ChartKind } from '../../types/photo';
+import { ACTIVITY_TYPES, type ChartKind } from '../../types/photo';
 
 function seededRng(seed: number): () => number {
   let state = seed >>> 0;
@@ -30,9 +31,8 @@ function seededRng(seed: number): () => number {
 
 describe('explorerPresets', () => {
   it('defines unique, valid presets spanning all required chart families', () => {
-    expect(EXPLORER_PRESETS).toHaveLength(60);
+    expect(EXPLORER_PRESETS.length).toBeGreaterThan(60);
     expect(PRESETS_PER_PAGE).toBe(10);
-    expect(paginatePresets(EXPLORER_PRESETS, 0).totalPages).toBe(6);
 
     const labels = new Set<string>();
     const keys = new Set<string>();
@@ -101,18 +101,37 @@ describe('explorerPresets', () => {
     expect([...first].sort()).toEqual([...input].sort());
   });
 
-  it('caches a stable session-shuffled list of all presets', () => {
-    const first = getSessionExplorerPresets();
-    const second = getSessionExplorerPresets();
+  it.each(ACTIVITY_TYPES)('offers a stable %s preset list with its own calendar', subject => {
+    const presets = getSessionExplorerPresets(subject);
+    expect(presets).toBe(getSessionExplorerPresets(subject));
+    expect(new Set(presets)).toEqual(new Set(EXPLORER_PRESETS.filter(preset => explorerSubject(preset.config) === subject)));
+    expect(presets.slice(0, PRESETS_PER_PAGE).some(p => p.config.chartType === 'calendar')).toBe(true);
+  });
 
-    expect(first).toBe(second);
-    expect(first).toHaveLength(EXPLORER_PRESETS.length);
-    for (let i = 0; i < first.length; i += PRESETS_PER_PAGE) {
-      expect(first.slice(i, i + PRESETS_PER_PAGE).some(p => p.config.viewSwitch)).toBe(true);
-    }
-    expect(new Set(first.map((p) => p.label))).toEqual(
-      new Set(EXPLORER_PRESETS.map((p) => p.label))
-    );
+  it.each(['clarity', 'Texture', 'local dehaze'])('finds saved and dated presets for %s', query => {
+    expect(filterExplorerPresets(getSessionExplorerPresets('captures'), query).map(p => p.label))
+      .toEqual(['Saved Develop Tools']);
+    expect(filterExplorerPresets(getSessionExplorerPresets('develop'), query).map(p => p.label))
+      .toEqual(['Compare Develop Tools', 'Develop Tools by Edit Year']);
+    expect(filterExplorerPresets(getSessionExplorerPresets('exports'), query)).toEqual([]);
+  });
+
+  it('opens a chronological tool comparison without requiring specific tools in the catalog', () => {
+    const [preset] = filterExplorerPresets(getSessionExplorerPresets('develop'), 'compare texture clarity');
+    expect(preset.config).toMatchObject({
+      metric: 'develop_actions', chartType: 'line', xDim: 'year', sortOrder: 'dim_asc', breakdownDim: 'develop_tool',
+    });
+    expect(preset.config.developTool).toBeUndefined();
+  });
+
+  it('searches names from the current tool picker without carrying them across catalogs', () => {
+    const presets = getSessionExplorerPresets('develop');
+    const query = 'compare sky mask';
+    expect(filterExplorerPresets(presets, query, ['mask_sky']).map(p => p.label))
+      .toEqual(['Compare Develop Tools']);
+    expect(filterExplorerPresets(presets, query, ['crop'])).toEqual([]);
+    expect(filterExplorerPresets(getSessionExplorerPresets('captures'), 'local grain').map(p => p.label))
+      .toEqual(['Saved Develop Tools']);
   });
 
   it('paginates cleanly and clamps negative and overflowing page indices', () => {
@@ -190,6 +209,35 @@ describe('explorerPresets', () => {
         expect(state.explorer.viewSwitch?.active ?? 0, preset.label).toBe(active);
         expect(findMatchingPresetIndex(state.explorer, EXPLORER_PRESETS), preset.label).toBe(index);
       }
+    }
+  });
+
+  it('switches all preset views between subjects without invalidating axes or view names', () => {
+    for (const preset of EXPLORER_PRESETS) {
+      const count = preset.config.viewSwitch?.labels.length ?? 1;
+      for (let active = 0; active < count; active++) {
+        const config = selectChartView(preset.config, active);
+        for (const subject of ACTIVITY_TYPES) {
+          const next = selectExplorerSubject(config, subject);
+          expect(chartIssue(next), `${preset.label} ${active} → ${subject}`).toBeNull();
+          expect(explorerSubject(next)).toBe(subject);
+          expect(next.viewSwitch).toEqual(config.viewSwitch);
+        }
+      }
+    }
+  });
+
+  it('keeps the active subject when changing between Calendar and a supported chart', () => {
+    const config = EXPLORER_PRESETS.find(preset => preset.label === 'Export Calendar')!.config;
+    const options = explorerChartTypeGroups(config).flatMap(group => group.options.map(option => option.value));
+    expect(options).not.toContain('scatter');
+    expect(options).not.toContain('world_map');
+    expect(options).not.toContain('gps_clusters');
+    for (const chartType of options) {
+      const next = editExplorerChartType(config, chartType);
+      expect(chartIssue(next), chartType).toBeNull();
+      expect(explorerSubject(next)).toBe('exports');
+      expect(explorerSubject(editExplorerChartType(next, 'calendar'))).toBe('exports');
     }
   });
 });

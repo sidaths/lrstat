@@ -20,6 +20,18 @@ describe('Explorer median reference lines', () => {
     expect(medianAxis({ ...monthly, xDim: 'camera', median: 'x' })).toBeUndefined();
   });
 
+  it.each(['develop_actions', 'export_events'] as const)('defaults %s to a UTC date median on ordered timelines', metric => {
+    const chart = { ...monthly, metric };
+    expect(medianAxis(chart)).toBe('x');
+    expect(medianOption({ ...chart, xDim: 'year', sortOrder: 'dim_desc' })).toBe('x');
+    expect(medianAxis({ ...chart, median: 'off' })).toBeUndefined();
+    for (const xDim of ['capture_year', 'month', 'hour', 'last_export_date', 'camera'] as const) {
+      expect(medianOption({ ...chart, xDim })).toBeUndefined();
+    }
+    expect(medianOption({ ...chart, sortOrder: 'metric_desc' })).toBeUndefined();
+    expect(medianOption({ ...chart, chartType: 'bar' })).toBeUndefined();
+  });
+
   it.each([
     'avg_iso', 'median_iso', 'avg_focal_length', 'avg_focal_length_35mm',
     'avg_aperture', 'avg_aperture_35mm', 'avg_crop_factor',

@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { activityDateSummary } from '../lib/dateFilters';
 import { formatChartDataSummary } from '../lib/chartOptions';
 import { ACTIVITIES, eventType, isActivityMetric } from '../lib/metrics';
 import { isMapChart } from '../lib/explorerRules';
@@ -6,20 +7,28 @@ import { buildScatterOption, hasScatterPoint, scatterSummary } from '../lib/scat
 import type { ExplorerChartConfig, GlobalFilters, ResolvedTheme } from '../types/photo';
 import { buildExplorerCardOptions } from './EChart';
 import { useExplorerData } from './useExplorerData';
+import { developToolLabel } from '../lib/developToolLabels';
+import { selectedDevelopTools } from '../lib/developToolSelection';
 
 function usesDimension(config: ExplorerChartConfig, dimension: ExplorerChartConfig['xDim']) {
   const second = config.chartType === 'heatmap' ? config.yDim : config.breakdownDim;
   return config.xDim === dimension || second === dimension;
 }
 
-function measurementNote(config: ExplorerChartConfig): string | undefined {
+function measurementNote(config: ExplorerChartConfig, filters: GlobalFilters): string | undefined {
   const tools = usesDimension(config, 'saved_develop_tool');
   const masks = usesDimension(config, 'saved_mask_type');
   if (isActivityMetric(config.metric)) {
-    const summary = ACTIVITIES[eventType(config.metric)].summary;
+    const { summary, axis } = ACTIVITIES[eventType(config.metric)];
     const membership = tools && masks ? 'tool and mask type pair' : tools ? 'tool' : masks ? 'mask type' : undefined;
     const detail = membership ? ` · Each event counts once per ${membership} saved at scan time` : '';
-    return `${summary} · Date filters use capture dates${detail}`;
+    const range = config.activityRange;
+    const dates = range ? activityDateSummary(axis, range, filters) : 'Date filters use capture dates';
+    const selected = config.metric === 'develop_actions' ? selectedDevelopTools(config) : [];
+    const pooled = selected.length > 1 && !usesDimension(config, 'develop_tool');
+    const names = pooled ? selected.slice(0, 3).map(developToolLabel).join(', ') : '';
+    const additional = pooled && selected.length > 3 ? ` +${selected.length - 3} more` : '';
+    return `${summary} · ${dates}${detail}${pooled ? ` · ${names}${additional}` : ''}`;
   }
   if (tools && masks) return 'Tool and mask pairs share a photo · A local tool may belong to a different mask';
   if (tools || masks) {
@@ -81,9 +90,9 @@ export function useExplorerPreview(config: ExplorerChartConfig, filters: GlobalF
     : measurementMessage(config, empty, measurements.every(row => row.metric_val === null))
       ?? (empty ? 'No matching data'
         : scatter && !table && !rows.some(hasScatterPoint) ? 'No groups have both measurements' : undefined));
-  const note = measurementNote(config);
+  const note = measurementNote(config, filters);
   const summary = scatter ? scatterSummary(config, rows, media)
-    : table ? `${pagination.total.toLocaleString()} rows`
+    : table ? `${pagination.total.toLocaleString()} rows` + (isActivityMetric(config.metric) ? ` · ${note}` : '')
     : map || calendar ? '' : formatChartDataSummary(config, rows, heatCells) + limitNote + (note ? ` · ${note}` : '');
   return { ...data, scatter, table, map, calendar, option, summary, emptyMessage, measurementNote: note };
 }

@@ -127,8 +127,10 @@ and rating counts and rates. You can apply either selection from Compare.
 Workspace exports include saved filters, which can contain private labels or
 coordinates.
 
-In **Chart Explorer**, start with **View 1** under **Chart Settings**. Use
-**+** beside the tabs to copy the selected view, up to four views per card.
+In **Chart Explorer**, choose **Captures**, **Develop** or **Exports** under
+**Explore by**. Then choose a preset or configure **View 1** under **Chart
+Settings**. Use **+** beside the tabs to copy the selected view, up to four
+views per card.
 With two or more tabs, use **View name** to replace a numbered placeholder.
 Each tab keeps its own settings. **Remove view** deletes the selected tab
 when there are at least two.
@@ -136,20 +138,37 @@ when there are at least two.
 **Quick Presets** replaces the whole chart, including all its views.
 If you have unsaved edits, choose **Keep editing** and save the chart to
 Custom Board first, or choose **Load preset** to discard them. Your global
-filters stay in place. Each page includes a multi-view example. Try
+filters stay in place. Presets match the subject you selected. Try
 **Focal Length and Picks** to compare how often you used each focal length
 with how often you flagged those photos as picks.
 
-Choose **Event type** in Chart Settings to decide what the chart counts.
-**Captures** uses the photo's capture time and offers the usual item metrics.
-**Develop** and **Exports** use the UTC time of each recorded action. The
-global Dates filter always selects the photos by capture date.
+**Captures** uses the camera clock for capture axes. It offers item counts,
+photographic measurements, saved settings and lifetime edit time estimates.
+**Develop** uses the UTC time of each recorded tool action. **Exports**
+uses the UTC time of each recorded photo export. The global date filter
+selects the associated photos by capture date in all three subjects.
+Use **Edit dates** or **Export dates** to limit activity in just that view.
+For example, select 2020 in the main filter bar and 2021 under **Edit dates**
+to see which adjustments you made in 2021 to photos taken in 2020.
 
 - **Exports by Year** counts repeat exports in the year each one happened.
-- **Develop Tools by Edit Year** compares recorded actions across tools.
-  Choose **Tool** to follow one slider, including years when you edited
-  with other tools. Global and local adjustments have separate entries.
-- To see when older photos were edited, choose **2D Heatmap**, **Develop**,
+- **Compare Develop Tools** plots a line for each tool by edit year.
+  Open **Tools**, select the adjustments you want and choose **Apply**.
+  For example, compare Texture and Clarity or compare Exposure with Local
+  Exposure. **Selected** reviews your choices. **All tools** clears them.
+  The selection belongs to this view and stays with a saved chart.
+- **Develop Tools by Edit Year** shows the same activity as stacked bars.
+  The default ranking groups less frequent tools into Other. Choosing
+  specific tools displays each one even if it falls outside the top ten.
+- On **Line** or **Area**, put edit or export years or year-months in
+  date order to see each series' median date in UTC. Every recorded
+  action or export counts, including repeat exports. Hover or tap a
+  series, or focus the chart and press ↑ or ↓ to read its date.
+- To see how many photos have Clarity active at scan time, find **Saved
+  Develop Tools** under **Captures** and open **All Tools**. Search presets
+  for “clarity” under **Develop** to find the dated tool charts, then choose
+  the adjustment under **Tools** if the catalog has recorded actions for it.
+- To see when older photos were edited, choose **Develop**, **2D Heatmap**,
   **Edit Year (UTC)** on X and **Capture Year** on Y. Camera, lens and
   location also describe the [photo behind each action](docs/analytics-semantics.md#explorer-event-types).
 

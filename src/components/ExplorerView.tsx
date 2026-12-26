@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { BookmarkPlus, Download, Table2 } from 'lucide-react';
+import { BookmarkPlus, Camera, Download, SlidersHorizontal, Table2, Upload } from 'lucide-react';
 import { ExplorerLimit } from './ExplorerLimit';
 import { ExplorerPresets } from './ExplorerPresets';
 import { findMatchingPresetIndex, getSessionExplorerPresets } from '../lib/explorerPresets';
 import { EChartCard } from './EChart';
-import { ActivitySwitch } from './ActivitySwitch';
+import { ActivityDates } from './ActivityDates';
 import { ActivityCalendarCard } from './ActivityCalendarCard';
 import { CullingRateSwitch } from './CullingRateSwitch';
 import { ChartViewEditor, ChartViewSwitch, ViewName } from './ChartViewSwitch';
@@ -16,7 +16,7 @@ import { DEFAULT_CALENDAR_BREAKDOWNS } from '../lib/activityCalendar';
 import { defaultSeriesOrder } from '../lib/chartOptions';
 import {
   BREAKDOWN_GROUPS,
-  CHART_TYPE_GROUPS,
+  DEFAULT_EXPLORER_CONFIG,
   dimensionGroups,
   dimensionLabel,
   DIMENSION_GROUPS,
@@ -34,11 +34,16 @@ import {
   stackScales,
   supportsBreakdown,
 } from '../lib/explorerRules';
+import {
+  editExplorerChartType, explorerChartTypeGroups, explorerSubject, selectExplorerSubject,
+} from '../lib/explorerSubjects';
 import { medianAxis, medianOption } from '../lib/medianRules';
 import { metricLabel } from '../lib/metricPresentation';
 import { explorerCsv } from '../lib/explorerCsv';
 import { explorerPointFilters } from '../lib/explorerPointFilters';
 import { ACTIVITIES, eventType, isActivityMetric, METRIC_DEFINITIONS } from '../lib/metrics';
+import { developToolPatch, selectedDevelopTools } from '../lib/developToolSelection';
+import { DevelopToolPicker } from './DevelopToolPicker';
 import { developToolLabel } from '../lib/developToolLabels';
 import { duckdbEngine, type ExplorerRow } from '../lib/duckdbEngine';
 import { useExplorerPreview } from './useExplorerPreview';
@@ -70,6 +75,12 @@ interface ExplorerViewProps {
 
 const DEFAULT_SIZE = { width: 'half', height: 'half' } as const;
 
+const SUBJECTS = {
+  captures: { icon: Camera, detail: 'Catalog items by capture time. Explore camera settings, saved edits and editing effort.' },
+  develop: { icon: SlidersHorizontal, detail: 'Recognized tool actions by edit time (UTC), excluding likely batches.' },
+  exports: { icon: Upload, detail: 'Recorded photo exports by export time (UTC), including repeats.' },
+};
+
 const SAVE_WIDTH_GROUPS: SelectOptionGroup<SavedChartWidth>[] = [
   {
     id: 'width',
@@ -94,35 +105,6 @@ const SAVE_HEIGHT_GROUPS: SelectOptionGroup<SavedChartHeight>[] = [
   },
 ];
 
-function DevelopToolPicker({ tool, onChange }: { tool?: string; onChange: (key?: string) => void }) {
-  const [tools, setTools] = useState<string[]>([]);
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    let current = true;
-    duckdbEngine.queryDevelopTools().then(
-      keys => { if (current) setTools(keys); },
-      () => { if (current) setFailed(true); },
-    );
-    return () => { current = false; };
-  }, []);
-  const choices = tool && !tools.includes(tool) ? [tool, ...tools] : tools;
-  return (
-    <div className="form-group explorer-setting-row">
-      <label htmlFor="exp-develop-tool">Tool</label>
-      <SearchableSelectDropdown
-        id="exp-develop-tool" ariaLabel="Tool" value={tool ?? ''}
-        groups={[{ id: 'tools', label: 'Develop Tools', options: [
-          { value: '', label: 'All tools' },
-          ...choices.map(value => ({ value, label: developToolLabel(value) })),
-        ] }]}
-        searchPlaceholder="Search tools..."
-        onChange={key => onChange(key || undefined)}
-      />
-      {failed && <span role="alert">Unable to load Develop tools.</span>}
-    </div>
-  );
-}
-
 export function ExplorerView({
   filters,
   theme,
@@ -135,7 +117,8 @@ export function ExplorerView({
   onSaveChart,
 }: ExplorerViewProps) {
   const [showTable, setShowTable] = useState(false);
-  const presets = useMemo(() => getSessionExplorerPresets(), []);
+  const subject = explorerSubject(config);
+  const presets = getSessionExplorerPresets(subject);
   const activePreset = useMemo(() => findMatchingPresetIndex(config, presets), [config, presets]);
   const [saveTitle, setSaveTitle] = useState('');
   const [saveWidth, setSaveWidth] = useState<SavedChartWidth>(DEFAULT_SIZE.width);
@@ -199,11 +182,25 @@ export function ExplorerView({
   const heatmap = config.chartType === 'heatmap';
   const worldMap = config.chartType === 'world_map';
   const clusters = config.chartType === 'gps_clusters';
-  const activity = eventType(config.metric);
   const capabilities = duckdbEngine.activityCapabilities();
   const primaryLabel = scatter ? 'Group by' : heatmap ? 'X Axis Dimension' : 'Primary Dimension';
   const hasSeries = explorerLimitTarget(config) === 'series';
   const hasTools = duckdbEngine.hasDatedDevelopTools();
+  const selectedTools = selectedDevelopTools(config);
+  const showToolPicker = config.metric === 'develop_actions' && (hasTools || selectedTools.length > 0);
+  const selectedToolBreakdown = config.breakdownDim === 'develop_tool' && selectedTools.length > 0;
+  const [tools, setTools] = useState<string[]>();
+  const [toolsFailed, setToolsFailed] = useState(false);
+  useEffect(() => {
+    if (!showToolPicker) return;
+    let current = true;
+    setToolsFailed(false);
+    duckdbEngine.queryDevelopTools().then(
+      keys => { if (current) setTools(keys); },
+      () => { if (current) setToolsFailed(true); },
+    );
+    return () => { current = false; };
+  }, [showToolPicker, hasTools]);
   const dimensions = dimensionGroups(DIMENSION_GROUPS, config.metric, hasTools);
   const defaultOrder = defaultSeriesOrder(config.breakdownDim);
   const metrics = METRIC_GROUPS.map(group => ({
@@ -224,19 +221,28 @@ export function ExplorerView({
   const yLabel = dimensionLabel(config.yDim, config.metric);
   const mLabel = metricLabel(displayConfig, filters.media);
   const reference = metricIssue(config, config.metric) ? undefined : medianOption(config);
-  const referenceLabel = metric?.kind === 'measurement' ? metric.medianLabel
+  const referenceLabel = isActivityMetric(config.metric) ? `Median ${ACTIVITIES[eventType(config.metric)].axis} Date (UTC)`
+    : metric?.kind === 'measurement' ? metric.medianLabel
     : config.xDim === 'year' || config.xDim === 'year_month' ? 'Median Capture Date'
     : config.xDim === 'hour' ? 'Median Capture Time'
     : `Median ${xLabel.replace(/ Bucket$/, '')}`;
+  const referenceHelp = config.metric === 'develop_actions'
+    ? 'Use the UTC hours of recorded Develop actions, weighted by the number of actions.'
+    : config.metric === 'export_events' ? 'Use the UTC hours of recorded exports, including repeated exports of a photo.'
+    : reference === 'y' ? 'Use individual photo readings across the series.'
+    : 'Use the distribution of photos along the X axis.';
   const bLabel =
     config.breakdownDim === 'none'
       ? null
       : dimensionLabel(config.breakdownDim, config.metric);
 
+  const toolComparison = selectedToolBreakdown && selectedTools.length >= 2 && selectedTools.length <= 3
+    ? selectedTools.map(developToolLabel).join(' vs ') : null;
   const autoTitle = calendar ? 'Activity Calendar' : clusters ? 'GPS Clusters'
     : scatter ? `${mLabel} × ${metricLabel({ ...config, metric: config.yMetric ?? 'count' }, filters.media)} by ${xLabel}`
     : config.chartType === 'heatmap'
       ? `${mLabel}: ${xLabel} × ${yLabel}`
+      : toolComparison ? `${toolComparison} · ${mLabel} by ${xLabel}`
       : bLabel && displayConfig.metric === 'pct'
         ? `${bLabel} ${mLabel}`
         : bLabel ? `${mLabel} by ${xLabel} (${bLabel})` : `${mLabel} by ${xLabel}`;
@@ -262,7 +268,7 @@ export function ExplorerView({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    const tool = config.developTool ? `-${config.developTool}` : '';
+    const tool = selectedTools.length === 1 ? `-${selectedTools[0]}` : '';
     a.download = `lrstat-${config.xDim}-${displayConfig.metric}${tool}.csv`;
     a.click();
     URL.revokeObjectURL(url);
@@ -365,6 +371,18 @@ export function ExplorerView({
   const patch = (change: Partial<ExplorerChartConfig>) =>
     onChangeConfig(editExplorer(config, change));
 
+  function changeSubject(key: typeof subject) {
+    if (key === subject) return;
+    // The starting camera comparison is a preset. Start the other subjects
+    // with their own overview when that comparison has not been edited.
+    const startingView = !unsaved && presets[activePreset]?.config === DEFAULT_EXPLORER_CONFIG;
+    const next = startingView ? getSessionExplorerPresets(key)[0].config : selectExplorerSubject(config, key);
+    // A clean single view can browse the subjects and their presets without
+    // a discard prompt. Custom view names and drafts still count as edits.
+    if (unsaved || views) onChangeConfig(next);
+    else onLoadPreset(next);
+  }
+
   const dataActions = !clusters && (
     <>
       <button
@@ -409,7 +427,28 @@ export function ExplorerView({
   return (
     <div className="explorer-layout">
       <aside className="explorer-sidebar" aria-label="Chart configuration">
-        <ExplorerPresets presets={presets} active={activePreset} unsaved={unsaved} onLoad={loadPreset} />
+        <section className="card explorer-subject" aria-labelledby="exp-subject-label">
+          <div className="explorer-panel-header"><h3 id="exp-subject-label">Explore by</h3></div>
+          <div className="explorer-subject-options" role="group" aria-labelledby="exp-subject-label"
+            aria-describedby="exp-subject-detail">
+            {ACTIVITY_TYPES.map(key => {
+              const Icon = SUBJECTS[key].icon;
+              return (
+                <button type="button" key={key} aria-pressed={key === subject}
+                  onClick={() => changeSubject(key)}>
+                  <Icon size={17} aria-hidden="true" />
+                  {ACTIVITIES[key].shortLabel}
+                </button>
+              );
+            })}
+          </div>
+          <p id="exp-subject-detail" className="explorer-subject-detail">
+            {SUBJECTS[subject].detail}
+            {subject !== 'captures' && !capabilities[subject] && ' Reimport the Lightroom catalog to include dated activity.'}
+          </p>
+        </section>
+        <ExplorerPresets presets={presets} recordedTools={tools}
+          active={activePreset} unsaved={unsaved} onLoad={loadPreset} />
 
         <section className="card explorer-settings" aria-label="Chart Settings">
           <ChartViewEditor config={config} onChange={onChangeConfig} />
@@ -424,22 +463,20 @@ export function ExplorerView({
                 <SearchableSelectDropdown
                   id="exp-chart-type"
                   ariaLabel="Chart Type"
-                  groups={CHART_TYPE_GROUPS}
+                  groups={explorerChartTypeGroups(config)}
                   value={config.chartType}
                   searchPlaceholder="Search chart types..."
                   popoverWidth={330}
-                  onChange={(chartType) => patch({ chartType })}
+                  onChange={chartType => onChangeConfig(editExplorerChartType(config, chartType))}
                 />
               </div>
-              {!calendar && !map && !scatter && (
-                <div className="explorer-setting-row">
-                  <span>Event type</span>
-                  <ActivitySwitch value={activity} available={capabilities}
-                    onChange={key => patch({ metric: ACTIVITIES[key].metric })} />
-                </div>
+              {showToolPicker && (
+                <DevelopToolPicker selected={selectedTools} tools={tools} failed={toolsFailed}
+                  onChange={keys => patch(developToolPatch(keys))} />
               )}
-              {config.metric === 'develop_actions' && (hasTools || config.developTool) && (
-                <DevelopToolPicker tool={config.developTool} onChange={developTool => patch({ developTool })} />
+              {subject !== 'captures' && (
+                <ActivityDates activity={subject} range={config.activityRange}
+                  onChange={activityRange => patch({ activityRange, calendarPeriod: undefined })} />
               )}
               {calendar && config.calendarPeriod?.length !== 10 && colorScaling}
             </div>
@@ -544,7 +581,7 @@ export function ExplorerView({
                     onChange={(breakdownDim) => patch({ breakdownDim })}
                   />
                 </div>
-                {hasSeries && <ExplorerLimit config={config} target="series" onChange={patch} />}
+                {hasSeries && !selectedToolBreakdown && <ExplorerLimit config={config} target="series" onChange={patch} />}
                 {canOrderExplorerSeries(config) && (
                   <div className="form-group explorer-setting-row">
                     <label htmlFor="exp-series-order">Series Order</label>
@@ -564,9 +601,10 @@ export function ExplorerView({
 
             {scatter ? (
               <ScatterControls config={config} media={filters.media} onChange={patch} />
-            ) : !clusters && !calendar && (activity === 'captures' || heatmap || worldMap) &&
-            <div className="explorer-field-group explorer-metric" role="group" aria-label="Metric">
-              {(activity === 'captures' || worldMap) && <div className="form-group">
+            ) : !clusters && !calendar && (subject === 'captures' || heatmap || worldMap || reference) &&
+            <div className="explorer-field-group explorer-metric" role="group"
+              aria-label={subject === 'captures' ? 'Metric' : 'Chart reference'}>
+              {subject === 'captures' && <div className="form-group">
                 <label htmlFor="exp-metric">Metric</label>
                 <SearchableSelectDropdown
                   id="exp-metric"
@@ -579,12 +617,7 @@ export function ExplorerView({
                 />
               </div>}
               {reference && (
-                <label
-                  className="filter-toggle"
-                  title={reference === 'y'
-                    ? 'Use individual photo readings across the series.'
-                    : 'Use the distribution of photos along the X axis.'}
-                >
+                <label className="filter-toggle" title={referenceHelp}>
                   <input
                     id="exp-median"
                     type="checkbox"
@@ -606,7 +639,7 @@ export function ExplorerView({
                 />
                 <span>{config.showUnknownBreakdown ? 'Hide Unknown / Empty Categories' : 'Hide Unknown / Empty'}</span>
               </label>
-              {hasSeries && (
+              {hasSeries && !selectedToolBreakdown && (
                 <label className="filter-toggle">
                   <input
                     type="checkbox"

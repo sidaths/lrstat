@@ -2,6 +2,8 @@ import type { ActivityType, CalendarBreakdown, ChartKind, DimensionKey, Explorer
 import { DEFAULT_CALENDAR_BREAKDOWNS, validCalendarPeriod } from './activityCalendar';
 import { ACTIVITY_TYPES } from '../types/photo';
 import { CROP_METRICS, DEFAULT_EXPLORER_CONFIG, DIMENSIONS, RETIRED_PROJECTION } from './explorerOptions';
+import { validActivityRange } from './dateFilters';
+import { selectedDevelopTools } from './developToolSelection';
 import { isMedianChoice } from './medianRules';
 import { ACTIVITIES, eventType, isActivityMetric, METRIC_DEFINITIONS, metricSortOrder } from './metrics';
 
@@ -11,10 +13,6 @@ export function supportsBreakdown(chart: ChartKind): boolean {
 
 export function isMapChart(chart: ChartKind) {
   return chart === 'world_map' || chart === 'gps_clusters';
-}
-
-export function validDevelopTool(value: unknown): value is string {
-  return typeof value === 'string' && /^[a-z][a-z_]{0,63}$/.test(value);
 }
 
 export function validCalendarBreakdown(activity: ActivityType, value: unknown): value is CalendarBreakdown {
@@ -136,7 +134,7 @@ const FIXED_CATEGORY_DIMS = new Set<DimensionKey>([
 
 /** Whether the primary (X) dimension supports Top N / Percentile limiting. */
 export function canLimitExplorerCategories(
-  config: Pick<ExplorerChartConfig, 'chartType' | 'xDim' | 'metric'>
+  config: Pick<ExplorerChartConfig, 'chartType' | 'xDim' | 'metric' | 'developTool' | 'developTools'>
 ): boolean {
   const { chartType, xDim, metric } = config;
   if (chartType === 'scatter') return true;
@@ -146,6 +144,7 @@ export function canLimitExplorerCategories(
   if (METRIC_DEFINITIONS[metric]?.kind === 'running') {
     return false;
   }
+  if (xDim === 'develop_tool' && selectedDevelopTools(config).length) return false;
   if (xDim === 'year') return chartType === 'bar' || chartType === 'hbar' || chartType.startsWith('stacked_');
   if (FIXED_CATEGORY_DIMS.has(xDim) || xDim.endsWith('_bucket')) {
     return false;
@@ -215,6 +214,8 @@ export function normalizeExplorerView(config: ExplorerChartConfig): ExplorerChar
       ...DEFAULT_EXPLORER_CONFIG, chartType: 'calendar', breakdownDim: 'none',
       ...(config.calendarMetric && config.calendarMetric !== 'captures' &&
         ACTIVITY_TYPES.includes(config.calendarMetric) && { calendarMetric: config.calendarMetric }),
+      ...(config.calendarMetric && config.calendarMetric !== 'captures' && validActivityRange(config.activityRange)
+        && { activityRange: config.activityRange }),
       ...(validCalendarPeriod(config.calendarPeriod) && { calendarPeriod: config.calendarPeriod }),
       ...(Object.keys(calendarBreakdowns).length > 0 && { calendarBreakdowns }),
       ...(config.colorScale === 'linear' && { colorScale: config.colorScale }),
@@ -222,10 +223,15 @@ export function normalizeExplorerView(config: ExplorerChartConfig): ExplorerChar
     };
   }
   const next = { ...config };
+  if (!isActivityMetric(next.metric) || !validActivityRange(next.activityRange)) delete next.activityRange;
   delete next.calendarMetric;
   delete next.calendarPeriod;
   delete next.calendarBreakdowns;
-  if (next.metric !== 'develop_actions' || !validDevelopTool(next.developTool)) delete next.developTool;
+  const tools = next.metric === 'develop_actions' ? selectedDevelopTools(next) : [];
+  delete next.developTool;
+  delete next.developTools;
+  if (tools.length === 1) next.developTool = tools[0];
+  if (tools.length > 1) next.developTools = [...tools];
   if (next.chartType === 'scatter') {
     if (next.topMode === 'percentile') delete next.topMode;
     delete next.topPercentile;
@@ -301,12 +307,23 @@ export function editExplorer(
   } else if (config.chartType === 'scatter' && updated.chartType !== 'scatter') {
     if (metricIssue(updated, updated.metric)) updated.metric = 'count';
   }
-  // A named tool and the tool breakdown are alternative ways to explore
-  // the history. A single tool should never become a 100% stack of one.
-  if (patch.developTool && updated.breakdownDim === 'develop_tool') {
+  const changedTools = Object.hasOwn(patch, 'developTools') || Object.hasOwn(patch, 'developTool');
+  if (changedTools && !Object.hasOwn(patch, 'developTools')) delete updated.developTools;
+  if (changedTools && !Object.hasOwn(patch, 'developTool')) delete updated.developTool;
+  const tools = selectedDevelopTools(updated);
+  if (changedTools && tools.length === 1 && updated.breakdownDim === 'develop_tool') {
     updated.breakdownDim = 'none';
-  } else if (patch.breakdownDim === 'develop_tool' || patch.xDim === 'develop_tool' || patch.yDim === 'develop_tool') {
+  } else if (!changedTools && tools.length === 1 &&
+      (patch.breakdownDim === 'develop_tool' || patch.xDim === 'develop_tool' || patch.yDim === 'develop_tool')) {
     delete updated.developTool;
+  }
+  if (tools.length > 1 && supportsBreakdown(updated.chartType) && updated.xDim !== 'develop_tool' &&
+      (changedTools || (patch.chartType && !supportsBreakdown(config.chartType)))) {
+    updated.breakdownDim = 'develop_tool';
+  }
+  if (updated.chartType === 'heatmap' && updated.xDim !== 'develop_tool' && tools.length > 1 &&
+      (changedTools || (patch.chartType && config.breakdownDim === 'develop_tool'))) {
+    updated.yDim = 'develop_tool';
   }
   if (updated.metric !== 'develop_actions') {
     if (updated.breakdownDim === 'develop_tool') updated.breakdownDim = 'none';
@@ -319,7 +336,7 @@ export function editExplorer(
     if (updated.xDim === 'year' && updated.yDim === 'year') updated.yDim = 'month';
     if (updated.xDim === 'year' && updated.breakdownDim === 'year') updated.breakdownDim = 'none';
   }
-  if (updated.breakdownDim === 'none' && (patch.developTool || isActivityMetric(config.metric) && updated.metric !== config.metric)) {
+  if (updated.breakdownDim === 'none' && (changedTools && tools.length === 1 || isActivityMetric(config.metric) && updated.metric !== config.metric)) {
     if (updated.chartType === 'stacked_bar_100' || updated.chartType === 'stacked_bar') updated.chartType = 'bar';
     if (updated.chartType === 'stacked_hbar_100' || updated.chartType === 'stacked_hbar') updated.chartType = 'hbar';
   }

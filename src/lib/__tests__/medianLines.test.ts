@@ -45,6 +45,72 @@ it('places a half-hour median halfway between the actual hourly ticks', () => {
   }
 });
 
+it('positions an activity median by UTC time in an unplotted month in both date orders', () => {
+  const time = Date.parse('2024-02-10T23:30:00Z');
+  const ticks = [Date.parse('2024-01-16T12:00:00Z'), Date.parse('2024-06-16T00:00:00Z')];
+  const fraction = (time - ticks[0]) / (ticks[1] - ticks[0]);
+  const data = ['2024-01', '2024-06'].map(x_val => ({
+    x_val, series_val: 'Total', row_count: 1, metric_val: 1, x_median: time / 86_400_000,
+  }));
+  const chart = echarts.init(null, null, { renderer: 'svg', ssr: true, width: 550, height: 320 });
+  try {
+    for (const [sortOrder, rows, expected] of [
+      ['dim_asc', data, fraction], ['dim_desc', [...data].reverse(), 1 - fraction],
+    ] as const) {
+      const options = buildSeriesOption({ ...line, metric: 'export_events', median: 'x', sortOrder }, rows, 'light');
+      chart.setOption(options, { notMerge: true });
+      expect(options.series).toMatchObject([
+        {}, { markLine: { data: [{ xAxis: expect.closeTo(expected), label: { formatter: 'Median: 2024-02-10 UTC' } }] } },
+      ]);
+      expect(chart.renderToSVGString()).toContain('Median: 2024-02-10 UTC');
+    }
+  } finally {
+    chart.dispose();
+  }
+});
+
+it('requires a measured activity median and keeps it separate for each plotted series', () => {
+  const config = { chartType: 'area', xDim: 'year_month', metric: 'develop_actions' } as const;
+  const { y_median, ...period } = january;
+  const rows = [
+    { ...period, series_val: 'Exposure', x_median: Date.parse('2025-01-04') / 86_400_000 },
+    { ...period, series_val: 'Crop', x_median: Date.parse('2025-01-15') / 86_400_000 },
+    { ...period, series_val: 'Zero', x_median: null },
+    { ...period, series_val: 'No reading' },
+  ];
+  expect(seriesMedianLabels(buildSeriesOption(config, rows, 'light'))).toEqual([
+    { name: 'Exposure', label: 'Median: 2025-01-04 UTC · Exposure' },
+    { name: 'Crop', label: 'Median: 2025-01-15 UTC · Crop' },
+  ]);
+  expect(seriesMedianLabels(buildSeriesOption({ ...config, median: 'off' }, rows, 'light'))).toEqual([]);
+});
+
+it('keeps quieter activity series inspectable while limiting simultaneous vertical lines', () => {
+  const rows = Array.from({ length: 12 }, (_, i) => ({
+    x_val: '2025-01', series_val: 'Tool ' + i, metric_val: 12 - i, row_count: 12 - i,
+    x_median: Date.UTC(2025, 0, i + 1) / 86_400_000,
+  }));
+  const option = buildSeriesOption({ chartType: 'line', xDim: 'year_month', metric: 'develop_actions' }, rows, 'light');
+  expect(seriesMedianLabels(option)).toHaveLength(12);
+  const chart = echarts.init(null, null, { renderer: 'svg', ssr: true, width: 820, height: 400 });
+  try {
+    chart.setOption(option);
+    const visible = () => (chart.getOption().series as Array<{
+      markLine?: { data: Array<{ lineStyle: { opacity: number } }> };
+    }>).filter(s => s.markLine && s.markLine.data[0].lineStyle.opacity > 0);
+    expect(visible()).toHaveLength(10);
+    chart.setOption(buildActiveMedianPatch(option, 'Tool 11')!);
+    expect(visible()).toHaveLength(10);
+    expect(chart.renderToSVGString()).toContain('Median: 2025-01-12 UTC');
+    const selected = Object.fromEntries(rows.slice(0, -1).map(row => [row.series_val, false]));
+    chart.setOption(buildActiveMedianPatch(option, null, { selected })!);
+    expect(visible()).toHaveLength(1);
+    expect(chart.renderToSVGString()).toContain('Median: 2025-01-12 UTC');
+  } finally {
+    chart.dispose();
+  }
+});
+
 it('uses the same fractional ISO and aperture labels on both axes', () => {
   expect(computeAreaMedian(['125–200'], [2], 'iso_bucket', 125.5)?.label).toBe('ISO 125.5');
   expect(computeAreaMedian(['f/4.5–5.6'], [2], 'aperture_bucket', 4.25)?.label).toBe('f/4.25');

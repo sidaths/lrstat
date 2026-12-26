@@ -10,7 +10,7 @@ import { buildCalendarHourChart, calendarHourTotals } from '../lib/activityCalen
 import {
   buildHeatmapScale, getThemeColors, legendHoverRange, type ChartThemeColors,
 } from '../lib/chartOptions';
-import { createDateFilters, parseIsoDate } from '../lib/dateFilters';
+import { activityDateSummary, createDateFilters, parseIsoDate } from '../lib/dateFilters';
 import { developToolLabel } from '../lib/developToolLabels';
 import { duckdbEngine } from '../lib/duckdbEngine';
 import { echarts, type EChartsOption } from '../lib/echartsCore';
@@ -18,7 +18,7 @@ import { dimensionLabel } from '../lib/explorerOptions';
 import { activityUnit, membershipUnit } from '../lib/metricPresentation';
 import { ACTIVITIES } from '../lib/metrics';
 import { ACTIVITY_TYPES } from '../types/photo';
-import type { CalendarBreakdown, ActivityType, ExplorerChartConfig, GlobalFilters, ResolvedTheme } from '../types/photo';
+import type { ActivityDateRange, CalendarBreakdown, ActivityType, ExplorerChartConfig, GlobalFilters, ResolvedTheme } from '../types/photo';
 import { ActivitySwitch } from './ActivitySwitch';
 import { downloadCalendarPng } from './calendarPng';
 import { CalendarCellDetails } from './CalendarCellDetails';
@@ -29,7 +29,7 @@ import './ActivityCalendarCard.css';
 // Only Explorer and Custom Board render the calendar coordinate system.
 echarts.use([CalendarComponent]);
 
-type CalendarConfig = Pick<ExplorerChartConfig, 'calendarMetric' | 'calendarPeriod' | 'calendarBreakdowns' | 'colorScale'>;
+type CalendarConfig = Pick<ExplorerChartConfig, 'calendarMetric' | 'calendarPeriod' | 'calendarBreakdowns' | 'colorScale' | 'activityRange'>;
 
 interface Props {
   config: CalendarConfig;
@@ -48,6 +48,7 @@ interface CalendarResult {
   filters: GlobalFilters;
   metric: ActivityType;
   day?: string;
+  range?: ActivityDateRange;
   rows?: CalendarRow[];
   error?: boolean;
 }
@@ -56,41 +57,43 @@ const NO_ROWS: CalendarRow[] = [];
 const NO_DETAILS: CalendarBreakdownRow[] = [];
 
 function useCalendarRows(
-  filters: GlobalFilters, metric: ActivityType, enabled: boolean, day?: string,
+  filters: GlobalFilters, metric: ActivityType, enabled: boolean, range?: ActivityDateRange, day?: string,
 ) {
   const [result, setResult] = useState<CalendarResult>();
   useEffect(() => {
     if (!enabled) return;
     let live = true;
-    const key = { filters, metric, day };
-    duckdbEngine.queryActivityCalendar(metric, filters, day).then(
+    const key = { filters, metric, day, range };
+    duckdbEngine.queryActivityCalendar(metric, filters, day, range).then(
       rows => { if (live) setResult({ ...key, rows }); },
       () => { if (live) setResult({ ...key, error: true }); },
     );
     return () => { live = false; };
-  }, [filters, metric, day, enabled]);
-  return enabled && result?.filters === filters && result.metric === metric && result.day === day ? result : undefined;
+  }, [filters, metric, day, range, enabled]);
+  return enabled && result?.filters === filters && result.metric === metric && result.day === day && result.range === range
+    ? result : undefined;
 }
 
 function useCalendarBreakdown(
   filters: GlobalFilters, metric: ActivityType, period: string, breakdown: CalendarBreakdown, enabled: boolean,
+  range?: ActivityDateRange,
 ) {
   const [result, setResult] = useState<{
     filters: GlobalFilters; metric: ActivityType; period: string; breakdown: CalendarBreakdown;
-    rows?: CalendarBreakdownRow[];
+    range?: ActivityDateRange; rows?: CalendarBreakdownRow[];
   }>();
   useEffect(() => {
     if (!enabled || breakdown === 'none') return;
     let live = true;
-    const key = { filters, metric, period, breakdown };
-    duckdbEngine.queryActivityCalendarBreakdown(metric, filters, period, breakdown).then(
+    const key = { filters, metric, period, breakdown, range };
+    duckdbEngine.queryActivityCalendarBreakdown(metric, filters, period, breakdown, range).then(
       rows => { if (live) setResult({ ...key, rows }); },
       () => { if (live) setResult(key); },
     );
     return () => { live = false; };
-  }, [filters, metric, period, breakdown, enabled]);
+  }, [filters, metric, period, breakdown, range, enabled]);
   return enabled && result?.filters === filters && result.metric === metric &&
-    result.period === period && result.breakdown === breakdown ? result : undefined;
+    result.period === period && result.breakdown === breakdown && result.range === range ? result : undefined;
 }
 
 // The light and dark ramps both cross the point where black text has
@@ -103,9 +106,11 @@ function cellTextColor(fill: string) {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.179 ? '#000' : '#fff';
 }
 
-function downloadCalendarCsv(metric: ActivityType, period: string, points: [string, number][]) {
-  const blob = new Blob([['Period,Measure,Count', ...points.map(([label, count]) =>
-    `${label},${ACTIVITIES[metric].label},${count}`)].join('\r\n') + '\r\n'], { type: 'text/csv;charset=utf-8' });
+function downloadCalendarCsv(metric: ActivityType, period: string, points: [string, number][], range?: ActivityDateRange) {
+  const fields = range ? ',activity_from_utc,activity_to_utc' : '';
+  const dates = range ? `,${range.from ?? ''},${range.to ?? ''}` : '';
+  const blob = new Blob([['Period,Measure,Count' + fields, ...points.map(([label, count]) =>
+    `${label},${ACTIVITIES[metric].label},${count}${dates}`)].join('\r\n') + '\r\n'], { type: 'text/csv;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
@@ -125,7 +130,8 @@ export function ActivityCalendarCard({
   const body = useRef<HTMLDivElement>(null);
 
   const available = capabilities[metric];
-  const daily = useCalendarRows(filters, metric, available);
+  const range = metric === 'captures' ? undefined : selection.activityRange;
+  const daily = useCalendarRows(filters, metric, available, range);
   const calendar = useMemo(() => indexCalendarDays(daily?.rows ?? NO_ROWS), [daily?.rows]);
   const latest = (calendar.latestSelected ?? calendar.last)?.slice(0, 7);
   const period = selection.calendarPeriod ?? latest ?? 'all';
@@ -134,7 +140,7 @@ export function ActivityCalendarCard({
   const { breakdown, missingTools } = calendarBreakdownFor(
     metric, selection.calendarBreakdowns?.[metric], duckdbEngine.hasDatedDevelopTools(),
   );
-  const breakdownResult = useCalendarBreakdown(filters, metric, period, breakdown, Boolean(daily?.rows));
+  const breakdownResult = useCalendarBreakdown(filters, metric, period, breakdown, Boolean(daily?.rows), range);
   const breakdownIndex = useMemo(() => indexCalendarBreakdown(breakdownResult?.rows ?? NO_DETAILS), [breakdownResult?.rows]);
   const breakdownLabel = breakdown === 'none' ? '' : dimensionLabel(breakdown, ACTIVITIES[metric].metric);
   const breakdownNote = membershipUnit({ chartType: 'calendar', breakdownDim: breakdown })
@@ -161,7 +167,7 @@ export function ActivityCalendarCard({
     setInspected(undefined);
     setLegend(undefined);
     return () => clearTimeout(hideTimer.current);
-  }, [period, metric, filters]);
+  }, [period, metric, filters, range]);
   useEffect(() => {
     if (!preview) return;
     const dismiss = (event: KeyboardEvent) => {
@@ -172,7 +178,7 @@ export function ActivityCalendarCard({
     window.addEventListener('keydown', dismiss, true);
     return () => window.removeEventListener('keydown', dismiss, true);
   }, [preview]);
-  const hours = useCalendarRows(filters, metric, available && isDay, isDay ? period : undefined);
+  const hours = useCalendarRows(filters, metric, available && isDay, range, isDay ? period : undefined);
   const counts = calendar.totals.get(period);
   const unavailable = !available;
   const limited = ACTIVITY_TYPES.some(key => !capabilities[key]);
@@ -332,8 +338,11 @@ export function ActivityCalendarCard({
                 <CaptureFilterIcon size={16} aria-hidden="true" />
               </button>
             )}
-            <ActivitySwitch calendar value={metric} available={capabilities}
-              onChange={key => update({ calendarMetric: key, calendarPeriod: selection.calendarPeriod ?? latest })} />
+            <ActivitySwitch value={metric} available={capabilities}
+              onChange={key => update({
+                calendarMetric: key, calendarPeriod: selection.calendarPeriod ?? latest,
+                activityRange: key === 'captures' ? undefined : range,
+              })} />
           </div>
           {headerRight && <div className="activity-calendar-panel-tools">{headerRight}</div>}
         </>
@@ -344,7 +353,7 @@ export function ActivityCalendarCard({
           <button type="button" className="btn btn-ghost btn-sm"
             aria-label="Download calendar data as CSV" title="Download current calendar period as CSV"
             disabled={!canDownload}
-            onClick={() => downloadCalendarCsv(metric, period, points)}>
+            onClick={() => downloadCalendarCsv(metric, period, points, range)}>
             <Download size={14} aria-hidden="true" />
           </button>
           <button type="button" className="btn btn-ghost btn-sm"
@@ -400,7 +409,9 @@ export function ActivityCalendarCard({
                   {isDay ? hours?.rows && ` · ${knownHours} active ${knownHours === 1 ? 'hour' : 'hours'}`
                     : ` · ${(counts?.activeDays ?? 0).toLocaleString()} active ${counts?.activeDays === 1 ? 'day' : 'days'}`}
                 </span>
-                <span className="card-subtitle" data-calendar-export-text>{ACTIVITIES[metric].summary}</span>
+                <span className="card-subtitle" data-calendar-export-text>
+                  {ACTIVITIES[metric].summary}{range && ' · ' + activityDateSummary(ACTIVITIES[metric].axis, range, filters)}
+                </span>
               </div>
               {missingTools && (
                 <p className="card-subtitle" data-calendar-export-text>This snapshot does not include tools by hour. Showing Country.</p>

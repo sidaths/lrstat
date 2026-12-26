@@ -763,7 +763,7 @@ test('Explorer Calendar shows selection breakdowns on hover and focus and saves 
 
 test('Explorer Calendar offers the bar chart breakdowns and drills into focal length ranges', async t => {
   const page = await start(t, '#/explorer?sample=1&e.type=bar');
-  const events = page.getByRole('group', { name: 'Event type', exact: true });
+  const subjects = page.getByRole('group', { name: 'Explore by', exact: true });
   const dimensions = async name => {
     await button(page, name).click();
     const options = page.getByRole('listbox', { name, exact: true }).getByRole('option');
@@ -774,7 +774,7 @@ test('Explorer Calendar offers the bar chart breakdowns and drills into focal le
   };
   const barOptions = new Map();
   for (const activity of ['Captures', 'Develop', 'Exports']) {
-    await button(events, activity).click();
+    await button(subjects, activity).click();
     barOptions.set(activity, await dimensions('Breakdown'));
   }
   await page.goto(origin + '/#/explorer?sample=1&e.type=calendar&e.period=2025-01');
@@ -851,34 +851,68 @@ test('Explorer Calendar uses the default breakdown for each activity', async t =
   assert.doesNotMatch(hash(page), /e\.by/);
 });
 
+test('Explorer subjects keep the preset search and capture selection on phones', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=gps_clusters&y=2020', { hasTouch: true });
+  await page.setViewportSize({ width: 320, height: 820 });
+  const subjects = page.getByRole('group', { name: 'Explore by', exact: true });
+  const search = page.getByRole('searchbox', { name: 'Search presets' });
+  const params = () => new URLSearchParams(hash(page).split('?')[1]);
+  await search.fill('clarity');
+  await button(page, 'Saved Develop Tools').waitFor();
+  await button(subjects, 'Develop').tap();
+  assert.equal(await search.inputValue(), 'clarity');
+  await button(page, 'Develop Tools by Edit Year').waitFor();
+  assert.equal(await button(page, 'Saved Develop Tools').count(), 0);
+  assert.equal(params().get('e.m'), 'develop_actions');
+  assert.equal(params().get('e.type'), 'line');
+  assert.equal(params().get('y'), '2020');
+
+  await button(page, 'Chart Type').tap();
+  await page.getByRole('option', { name: 'Calendar', exact: true }).waitFor();
+  assert.equal(await page.getByRole('option', { name: 'GPS Clusters', exact: true }).count(), 0);
+  await page.getByRole('option', { name: 'Calendar', exact: true }).tap();
+  const calendar = page.getByRole('region', { name: 'Activity Calendar', exact: true });
+  await calendar.getByRole('button', { name: 'Develop Actions', pressed: true }).waitFor();
+  const presets = button(page, 'Quick Presets');
+  await presets.tap();
+  await button(calendar, 'Exports').tap();
+  await subjects.getByRole('button', { name: 'Exports', pressed: true }).waitFor();
+  assert.equal(await presets.getAttribute('aria-expanded'), 'false');
+  assert.equal(params().get('e.activity'), 'exports');
+  assert.equal(await subjects.evaluate(group => group.scrollWidth <= group.clientWidth), true);
+});
+
 test('Explorer keeps saved tools tied to the scan when counting dated activity', async t => {
   const page = await start(t, '#/explorer?sample=1');
   await selectPreset(page, 'Saved Develop Tools');
   await page.getByRole('tab', { name: 'By Year', exact: true }).click();
   const preview = page.locator('.explorer-preview');
   await preview.getByText(/Grouped by capture year/).waitFor();
-  const events = page.getByRole('group', { name: 'Event type', exact: true });
+  const subjects = page.getByRole('group', { name: 'Explore by', exact: true });
   for (const [name, axis] of [['Develop', 'Edit'], ['Exports', 'Export']]) {
-    await button(events, name).click();
+    await button(subjects, name).click();
     await preview.getByRole('heading', { name: new RegExp(axis + ' Year') }).waitFor();
     await preview.getByText(/Date filters use capture dates · Each event counts once per tool saved at scan time/).waitFor();
     assert.doesNotMatch(await preview.innerText(), /Grouped by capture year/);
+    await page.locator('.explorer-settings').getByRole('tab', { name: 'By Year', selected: true }).waitFor();
+    await page.locator('.explorer-settings').getByRole('tab', { name: 'All Tools' }).waitFor();
   }
 });
 
-async function readExplorerYearBars(page, seriesCount) {
+async function readExplorerYearSeries(page, seriesCount, type = 'bar') {
   const core = await page.evaluateHandle(() => import('/src/lib/echartsCore.ts'));
   try {
-    const result = await page.waitForFunction(({ core: { echarts }, seriesCount }) => {
+    const result = await page.waitForFunction(({ core: { echarts }, seriesCount, type }) => {
       const host = document.querySelector('.explorer-preview .chart-host');
       const option = host && echarts.getInstanceByDom(host)?.getOption();
-      if (host?.style.opacity !== '1' || option?.series?.length !== seriesCount) return false;
-      if (!option.xAxis?.[0]?.data?.length || !option.series.every(series => series.type === 'bar')) return false;
+      const series = option?.series?.filter(entry => !entry.id?.startsWith('__lrstat_median__:'));
+      if (host?.style.opacity !== '1' || series?.length !== seriesCount) return false;
+      if (!option.xAxis?.[0]?.data?.length || !series.every(entry => entry.type === type)) return false;
       return {
         years: option.xAxis[0].data,
-        series: option.series.map(({ name, data }) => ({ name, data })),
+        series: series.map(({ name, data }) => ({ name, data })),
       };
-    }, { core, seriesCount });
+    }, { core, seriesCount, type });
     const bars = await result.jsonValue();
     await result.dispose();
     return bars;
@@ -887,15 +921,27 @@ async function readExplorerYearBars(page, seriesCount) {
   }
 }
 
-test('Explorer Exports by Year counts repeat exports and switches between event types', async t => {
+const toolPicker = page => page.getByRole('button', { name: /^Develop tools:/ });
+
+async function chooseTools(page, ...names) {
+  await toolPicker(page).click();
+  const dialog = page.getByRole('dialog', { name: 'Develop tools', exact: true });
+  if (names.length === 0) await button(dialog, 'All tools').click();
+  for (const name of names) await dialog.getByRole('checkbox', { name, exact: true }).check();
+  await button(dialog, 'Apply').click();
+  await dialog.waitFor({ state: 'hidden' });
+}
+
+test('Explorer Exports by Year counts repeat exports and switches between subjects', async t => {
   const page = await start(t, '#/explorer?sample=1');
-  await selectPreset(page, 'Exports by Year');
+  const subjects = page.getByRole('group', { name: 'Explore by', exact: true });
+  await button(subjects, 'Exports').click();
+  await page.getByRole('button', { name: 'Exports by Year', exact: true, pressed: true }).waitFor();
   const heading = name => page.getByRole('heading', { name, exact: true });
   const params = () => new URLSearchParams(hash(page).split('?')[1]);
-  const eventType = page.getByRole('group', { name: 'Event type', exact: true });
-  const selected = name => eventType.getByRole('button', { name, exact: true, pressed: true }).waitFor();
-  const switchEvent = async name => {
-    await button(eventType, name).click();
+  const selected = name => subjects.getByRole('button', { name, exact: true, pressed: true }).waitFor();
+  const switchSubject = async name => {
+    await button(subjects, name).click();
     await selected(name);
   };
   await selected('Exports');
@@ -905,7 +951,7 @@ test('Explorer Exports by Year counts repeat exports and switches between event 
 
   // The sample has 104 events in 2019, 106 for items captured that year,
   // and just 79 items whose most recent export occurred in 2019.
-  const { years, series } = await readExplorerYearBars(page, 1);
+  const { years, series } = await readExplorerYearSeries(page, 1);
   assert.deepEqual(years, ['2019', '2020', '2021', '2022', '2023', '2024', '2025', '2026']);
   assert.deepEqual(series[0].data, [104, 71, 133, 184, 214, 271, 198, 151]);
   await button(page, 'Show underlying data table').click();
@@ -916,53 +962,49 @@ test('Explorer Exports by Year counts repeat exports and switches between event 
     [row.cells[0].textContent, row.cells[row.cells.length - 1].textContent]));
   assert.deepEqual(rows, years.map((year, index) => [year, String(series[0].data[index])]));
 
-  await switchEvent('Develop');
+  await switchSubject('Develop');
   await table.getByRole('columnheader', { name: 'Edit Year (UTC)', exact: true }).waitFor();
-  await button(page, 'Tool').click();
-  await page.getByRole('listbox', { name: 'Tool' }).getByRole('option', { name: 'Exposure', exact: true }).click();
+  await chooseTools(page, 'Exposure');
   await heading('Exposure Actions by Edit Year (UTC)').waitFor();
   assert.equal(params().get('e.tool'), 'exposure');
 
-  await switchEvent('Exports');
+  await switchSubject('Exports');
   await heading('Exports by Export Year (UTC)').waitFor();
-  await button(page, 'Tool').waitFor({ state: 'hidden' });
+  await toolPicker(page).waitFor({ state: 'hidden' });
   assert.equal(params().has('e.tool'), false);
-  assert.deepEqual(await readExplorerYearBars(page, 1), { years, series });
+  assert.deepEqual(await readExplorerYearSeries(page, 1), { years, series });
 
-  await switchEvent('Captures');
+  await switchSubject('Captures');
   await heading('Photo Count by Year').waitFor();
   await table.getByRole('columnheader', { name: 'Year', exact: true }).waitFor();
-  const captures = await readExplorerYearBars(page, 1);
+  const captures = await readExplorerYearSeries(page, 1);
   assert.deepEqual(captures.years, years);
   assert.deepEqual(captures.series[0].data, [296, 254, 357, 444, 532, 589, 562, 381]);
 });
 
 test('Explorer Develop Tools by Edit Year isolates one tool by its UTC edit year', async t => {
   const page = await start(t, '#/explorer?sample=1');
+  await button(page.getByRole('group', { name: 'Explore by', exact: true }), 'Develop').click();
   await selectPreset(page, 'Develop Tools by Edit Year');
   const params = () => new URLSearchParams(hash(page).split('?')[1]);
   assert.equal(params().get('e.by'), 'develop_tool');
   assert.equal(params().get('e.m'), 'develop_actions');
-  const breakdown = await readExplorerYearBars(page, 5);
+  const breakdown = await readExplorerYearSeries(page, 5);
   const exposure = [154, 141, 194, 229, 289, 310, 317, 200];
   assert.deepEqual(breakdown.years, ['2019', '2020', '2021', '2022', '2023', '2024', '2025', '2026']);
   assert.deepEqual(breakdown.series.find(series => series.name === 'Exposure')?.data, exposure);
 
-  const chooseTool = async name => {
-    await button(page, 'Tool').click();
-    await page.getByRole('listbox', { name: 'Tool' }).getByRole('option', { name, exact: true }).click();
-  };
-  await chooseTool('Exposure');
+  await chooseTools(page, 'Exposure');
   const heading = page.getByRole('heading', { name: 'Exposure Actions by Edit Year (UTC)', exact: true });
   await heading.waitFor();
   assert.equal(params().get('e.tool'), 'exposure');
   assert.equal(params().get('e.by'), 'none');
-  const singleTool = await readExplorerYearBars(page, 1);
+  const singleTool = await readExplorerYearSeries(page, 1);
   assert.deepEqual(singleTool.years, breakdown.years);
   assert.deepEqual(singleTool.series[0].data, exposure);
   await page.reload();
   await heading.waitFor();
-  assert.deepEqual(await readExplorerYearBars(page, 1), singleTool);
+  assert.deepEqual(await readExplorerYearSeries(page, 1), singleTool);
 
   // One Exposure action on a 2020 capture occurred in 2021.
   await page.locator('[data-filter-id="years"] .sfd-trigger').click();
@@ -970,16 +1012,99 @@ test('Explorer Develop Tools by Edit Year isolates one tool by its UTC edit year
   await dialog.getByRole('group', { name: 'Years' }).getByRole('button', { name: '2020', exact: true }).click();
   await button(dialog, 'Apply').click();
   assert.equal(params().get('y'), '2020');
-  const captures2020 = await readExplorerYearBars(page, 1);
+  const captures2020 = await readExplorerYearSeries(page, 1);
   assert.deepEqual(captures2020.years, ['2020', '2021']);
   assert.deepEqual(captures2020.series[0].data, [141, 1]);
 
-  await chooseTool('All tools');
+  await chooseTools(page);
   await page.getByRole('heading', { name: 'Develop Actions by Edit Year (UTC)', exact: true }).waitFor();
   assert.equal(params().has('e.tool'), false);
-  const allTools = await readExplorerYearBars(page, 1);
+  const allTools = await readExplorerYearSeries(page, 1);
   assert.deepEqual(allTools.years, captures2020.years);
   assert.deepEqual(allTools.series[0].data, [420, 3]);
+});
+
+test('Explorer compares selected Develop tools in bars and lines and restores the saved selection', async t => {
+  const page = await start(t, '#/explorer?sample=1');
+  await button(page.getByRole('group', { name: 'Explore by', exact: true }), 'Develop').click();
+  await chooseTools(page, 'Contrast', 'Exposure', 'Local Exposure');
+  assert.match(hash(page), /e\.tools=contrast,exposure,local_exposure/);
+  assert.equal(await page.getByRole('group', { name: 'Series limit mode' }).count(), 0);
+  const plot = await readExplorerYearSeries(page, 3);
+  assert.deepEqual(plot.series.map(series => series.name).sort(), ['Contrast', 'Exposure', 'Local Exposure']);
+  assert.deepEqual(plot.series.find(series => series.name === 'Exposure').data, [154, 141, 194, 229, 289, 310, 317, 200]);
+
+  await button(page, 'Chart Type').click();
+  await page.getByRole('listbox', { name: 'Chart Type' }).getByRole('option', { name: 'Line', exact: true }).click();
+  assert.deepEqual(await readExplorerYearSeries(page, 3, 'line'), plot);
+  await page.getByLabel('Card title').fill('Selected tools over time');
+  await saveToBoard(page, 'Selected tools over time');
+  await page.reload();
+  await link(page, 'Custom Board').click();
+  await button(page, 'Open Selected tools over time in Chart Explorer').click();
+  await page.getByRole('button', { name: 'Develop tools: 3 tools selected' }).waitFor();
+  assert.deepEqual(await readExplorerYearSeries(page, 3, 'line'), plot);
+});
+
+test('Compare Develop Tools finds recorded names and exports a median date for each chosen tool', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=bar&e.by=none&e.m=develop_actions');
+  await page.getByRole('searchbox', { name: 'Search presets' }).fill('compare retouch');
+  await button(page, 'Compare Develop Tools').click();
+  await chooseTools(page, 'Exposure', 'Retouch');
+  const plot = await readExplorerYearSeries(page, 2, 'line');
+  assert.deepEqual(plot.series.map(series => series.name).sort(), ['Exposure', 'Retouch']);
+  assert.match(await page.getByLabel('Card title').getAttribute('placeholder'), /^Exposure vs Retouch · /);
+  assert.ok(await page.locator('#exp-median').isChecked());
+  const [file] = await Promise.all([
+    page.waitForEvent('download'), button(page, 'Download underlying data as CSV').click(),
+  ]);
+  const csv = await readFile(await file.path(), 'utf8');
+  assert.match(csv, /"Exposure",.*,"exposure,retouch",2023-09-16$/m);
+  assert.match(csv, /"Retouch",.*,"exposure,retouch",2023-12-09$/m);
+
+  await button(page, 'Breakdown').click();
+  await page.getByRole('option', { name: 'Camera Model', exact: true }).click();
+  assert.equal(await button(page, 'Breakdown').textContent(), 'Camera Model');
+  const byCamera = hash(page);
+  await toolPicker(page).click();
+  const dialog = page.getByRole('dialog', { name: 'Develop tools', exact: true });
+  const exposure = dialog.getByRole('checkbox', { name: 'Exposure', exact: true });
+  await exposure.uncheck();
+  await exposure.check();
+  await button(dialog, 'Apply').click();
+  await dialog.waitFor({ state: 'hidden' });
+  assert.equal(hash(page), byCamera);
+});
+
+test('Explorer Develop tool picker searches, reviews choices and resets on a small screen', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=line&e.m=develop_actions', { hasTouch: true });
+  await page.setViewportSize({ width: 375, height: 630 });
+  await toolPicker(page).click();
+  const dialog = page.getByRole('dialog', { name: 'Develop tools', exact: true });
+  const search = dialog.getByRole('searchbox', { name: 'Search tools' });
+  await search.fill('global exposure');
+  await dialog.getByRole('checkbox', { name: 'Exposure', exact: true }).check();
+  assert.equal(await dialog.getByRole('checkbox', { name: 'Local Exposure', exact: true }).count(), 0);
+  await search.fill('contrast');
+  await dialog.getByRole('checkbox', { name: 'Contrast', exact: true }).check();
+  await button(dialog, 'Selected (2)').click();
+  assert.deepEqual(await dialog.getByRole('checkbox', { checked: true }).count(), 2);
+  for (const width of [375, 320]) {
+    await page.setViewportSize({ width, height: 630 });
+    const actions = await dialog.locator('.develop-tool-footer button').evaluateAll(els =>
+      els.map(el => { const r = el.getBoundingClientRect(); return [r.left, r.right, r.top + r.height / 2, r.bottom]; }));
+    assert.equal(actions.length, 3);
+    assert.ok(actions.every(([left, right, center, bottom]) =>
+      left >= 0 && right <= width && Math.abs(center - actions[0][2]) <= 1 && bottom <= 630));
+  }
+  assert.doesNotMatch(hash(page), /e\.tools=/);
+  await button(dialog, 'Apply').click();
+  await dialog.waitFor({ state: 'hidden' });
+  assert.match(hash(page), /e\.tools=contrast,exposure/);
+  assert.equal(await toolPicker(page).evaluate(el => el === document.activeElement), true);
+  await chooseTools(page);
+  assert.doesNotMatch(hash(page), /e\.tools?=/);
+  assert.equal(await toolPicker(page).getAttribute('aria-label'), 'Develop tools: All tools');
 });
 
 test('Explorer Calendar scrolls long cell details and starts the next cell at the top', async t => {
@@ -1062,11 +1187,6 @@ test('Explorer clears search before closing and restores the selected highlight'
   await search.and(page.locator(':focus')).waitFor();
   await page.keyboard.press('Tab');
   await listbox.waitFor({ state: 'hidden' });
-  const events = page.getByRole('group', { name: 'Event type' });
-  for (const name of ['Captures', 'Develop', 'Exports']) {
-    await button(events, name).and(page.locator(':focus')).waitFor();
-    await page.keyboard.press('Tab');
-  }
   await button(page, 'Primary Dimension').and(page.locator(':focus')).waitFor();
   assert.equal(await page.locator('#root').evaluate(app => app.inert), false);
 
@@ -1081,8 +1201,7 @@ test('Explorer clears search before closing and restores the selected highlight'
 test('tapping the mobile dropdown sheet backdrop does not click through to underlying controls', async t => {
   const page = await start(t, '#/explorer?sample=1', { hasTouch: true });
   await page.setViewportSize({ width: 390, height: 844 });
-  // Use adjacent controls so the second trigger sits behind the backdrop
-  // even when Event type adds a row below Chart Type.
+  // Use adjacent controls so the second trigger sits behind the backdrop.
   const trigger = page.locator('#exp-x-dim');
   await trigger.evaluate(el => el.scrollIntoView({ block: 'start' }));
   await trigger.tap();
@@ -5278,4 +5397,64 @@ test('Develop opens the selected crop scatter with both views and saves it to Cu
   await button(card, 'Table').click();
   await selected('Table').waitFor();
   await card.locator('tbody tr').nth(14).waitFor();
+});
+
+test('Explorer limits edits by UTC dates independently of capture dates and saves the window', async t => {
+  const page = await start(t, '#/explorer?sample=1&y=2020&e.type=bar&e.by=none&e.m=develop_actions&e.tool=exposure');
+  const params = () => new URLSearchParams(hash(page).split('?')[1]);
+  const exposure = async () => (await readExplorerYearSeries(page, 1)).series[0].data;
+  assert.deepEqual(await exposure(), [141, 1]);
+  await page.setViewportSize({ width: 320, height: 640 });
+  await button(page, 'Edit dates, All dates').click();
+  const dialog = page.getByRole('dialog', { name: 'Edit dates (UTC)' });
+  await dialog.getByRole('grid').waitFor();
+  assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
+  await button(dialog, 'Type a date or range').click();
+  const entry = dialog.getByRole('textbox', { name: 'Date or range' });
+  await entry.fill('2021-01-01..2020-12-31');
+  assert.ok(await button(dialog, 'Apply').isDisabled());
+  await entry.fill('2021-01-01..2021-12-31');
+  await button(dialog, 'Apply').click();
+  assert.equal(params().get('y'), '2020');
+  assert.equal(params().get('e.from'), '2021-01-01');
+  assert.equal(params().get('e.to'), '2021-12-31');
+  assert.deepEqual(await exposure(), [1]);
+  const [file] = await Promise.all([
+    page.waitForEvent('download'), button(page, 'Download underlying data as CSV').click(),
+  ]);
+  assert.match(await readFile(await file.path(), 'utf8'), /exposure,2021-01-01,2021-12-31$/);
+  await page.reload();
+  await button(page, 'Edit dates, 2021').waitFor();
+  assert.deepEqual(await exposure(), [1]);
+  await saveToBoard(page, 'Exposure Actions by Edit Year (UTC)');
+  await link(page, 'Custom Board').click();
+  const saved = page.locator('.custom-board-slot').filter({ hasText: 'Exposure Actions by Edit Year' });
+  await saved.getByText(/Edit dates: 2021 · Capture dates: 2020/).waitFor();
+  await page.goBack();
+  await button(page, 'Edit dates, 2021').click();
+  await button(dialog, 'Clear').click();
+  assert.equal(params().get('y'), '2020');
+  assert.equal(params().has('e.from'), false);
+  assert.deepEqual(await exposure(), [141, 1]);
+});
+
+test('Explorer Calendar limits both the visible days and the export to the activity range', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=calendar&e.activity=develop&e.period=2019-06&e.from=2019-06-22&e.to=2019-06-22');
+  const card = page.getByRole('region', { name: 'Activity Calendar', exact: true });
+  await card.getByRole('button', { name: /June 22, 2019, 10 Develop actions/ }).waitFor();
+  assert.equal(await card.locator('.activity-calendar-days button:enabled').count(), 1);
+  const [file] = await Promise.all([
+    page.waitForEvent('download'), button(card, 'Download calendar data as CSV').click(),
+  ]);
+  const csv = (await readFile(await file.path(), 'utf8')).trim().split(/\r?\n/);
+  assert.deepEqual(csv, [
+    'Period,Measure,Count,activity_from_utc,activity_to_utc',
+    '2019-06-22,Develop Actions,10,2019-06-22,2019-06-22',
+  ]);
+  await button(card, 'Exports').click();
+  await button(page, 'Export dates, 22 Jun 2019').waitFor();
+  await button(card, 'Captures').click();
+  assert.doesNotMatch(hash(page), /e\.(from|to)=/);
+  await button(card, 'Develop Actions').click();
+  await button(page, 'Edit dates, All dates').waitFor();
 });

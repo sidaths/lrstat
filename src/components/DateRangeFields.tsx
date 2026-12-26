@@ -25,7 +25,8 @@ function entryFor({ from, to }: Range) {
   return `${from ?? ''}..${to ?? ''}`;
 }
 
-export function DateRangeFields({ section, range = EMPTY, onChange }: {
+export function DateRangeFields({ section, range = EMPTY, onChange, initiallyOpen = false }: {
+  initiallyOpen?: boolean;
   section: DateRangeSectionConfig;
   range?: Range;
   onChange: (range: Range) => void;
@@ -33,7 +34,8 @@ export function DateRangeFields({ section, range = EMPTY, onChange }: {
   const id = useId();
   const fields = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
-  const [editor, setEditor] = useState<DateEditor | null>(null);
+  const [editor, setEditor] = useState<DateEditor | null>(() =>
+    initiallyOpen ? { kind: 'calendar', before: range } : null);
   const calendar = editor?.kind === 'calendar' ? editor : null;
   // Clear and the year presets replace the whole draft, ending text entry.
   const entry = editor?.kind === 'entry' && editor.draft === range ? editor : null;

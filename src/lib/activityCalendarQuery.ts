@@ -1,4 +1,4 @@
-import type { ActivityType, CalendarBreakdown, GlobalFilters } from '../types/photo';
+import type { ActivityDateRange, ActivityType, CalendarBreakdown, GlobalFilters } from '../types/photo';
 import { calendarPeriodBounds, validCalendarPeriod } from './activityCalendar';
 import { buildActivityEventSource } from './activityEventQuery';
 import { parseIsoDate } from './dateFilters';
@@ -6,7 +6,7 @@ import { validCalendarBreakdown } from './explorerRules';
 import { ACTIVITIES } from './metrics';
 import { buildFromWithUnnest, buildWhereClause, filteredPhotoSource, getDimensionSpec, sqlQuote } from './sqlQueryBuilder';
 
-function activitySource(metric: ActivityType, selectedPhotos?: string, byTool = false) {
+function activitySource(metric: ActivityType, range?: ActivityDateRange, selectedPhotos?: string, byTool = false) {
   const columns = selectedPhotos ? '*' : 'id';
   if (metric === 'captures') {
     // Suspect capture timestamps never set the calendar range or contribute
@@ -16,11 +16,11 @@ function activitySource(metric: ActivityType, selectedPhotos?: string, byTool = 
   }
   return `SELECT ${columns}, activity_time::DATE AS activity_date,
     HOUR(activity_time)::INTEGER AS activity_hour, activity_count AS n
-    FROM (${buildActivityEventSource(ACTIVITIES[metric].metric, byTool, selectedPhotos)})`;
+    FROM (${buildActivityEventSource(ACTIVITIES[metric].metric, byTool, selectedPhotos, range)})`;
 }
 
 // Date filters always refer to photos_clean.capture_date, whatever the event clock.
-export function buildActivityCalendarQuery(metric: ActivityType, filters: GlobalFilters, day?: string) {
+export function buildActivityCalendarQuery(metric: ActivityType, filters: GlobalFilters, day?: string, range?: ActivityDateRange) {
   if (day !== undefined && !parseIsoDate(day)) throw new Error('Invalid calendar day.');
   const where = buildWhereClause(filters);
   const byHour = day !== undefined;
@@ -30,7 +30,7 @@ export function buildActivityCalendarQuery(metric: ActivityType, filters: Global
   const coverage = hasHistory && !byHour
     ? ' UNION ALL SELECT id, NULL, NULL, 1 FROM photos_raw WHERE activity_hours IS NULL' : '';
   return `
-    WITH activity AS (${activitySource(metric)}${coverage}),
+    WITH activity AS (${activitySource(metric, range)}${coverage}),
     selected AS (SELECT id FROM photos_clean ${where})
     SELECT activity_date::VARCHAR AS date, ${byHour ? 'activity_hour' : 'NULL::INTEGER'} AS hour,
            COALESCE(SUM(n) FILTER (WHERE selected.id IS NOT NULL), 0) AS count,
@@ -43,7 +43,7 @@ export function buildActivityCalendarQuery(metric: ActivityType, filters: Global
 }
 
 export function buildActivityCalendarBreakdownQuery(
-  metric: ActivityType, filters: GlobalFilters, period: string, breakdown: CalendarBreakdown,
+  metric: ActivityType, filters: GlobalFilters, period: string, breakdown: CalendarBreakdown, range?: ActivityDateRange,
 ) {
   if (!validCalendarPeriod(period) || breakdown === 'none' || !validCalendarBreakdown(metric, breakdown)) {
     throw new Error('Invalid calendar breakdown.');
@@ -64,7 +64,7 @@ export function buildActivityCalendarBreakdownQuery(
 
   return `
     WITH activity AS (
-      SELECT * FROM (${activitySource(metric, selectedPhotos, byTool)})
+      SELECT * FROM (${activitySource(metric, range, selectedPhotos, byTool)})
       WHERE activity_date BETWEEN DATE ${sqlQuote(first)} AND DATE ${sqlQuote(last)}
     )
     SELECT ${cell} AS cell, COALESCE(NULLIF(${label}::VARCHAR, ''), 'Unknown') AS label, SUM(n) AS count

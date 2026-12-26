@@ -1,5 +1,6 @@
 import type { AsyncDuckDB, AsyncDuckDBConnection } from '@duckdb/duckdb-wasm';
 import type {
+  ActivityDateRange,
   CalendarBreakdown,
   ActivityType,
   CleanupRules,
@@ -39,7 +40,7 @@ import { SAVED_DEVELOP_COLUMNS } from './savedDevelopTools';
 import type { CalendarBreakdownRow, CalendarRow } from './activityCalendar';
 import { buildActivityCalendarBreakdownQuery, buildActivityCalendarQuery } from './activityCalendarQuery';
 import { CULLING_RATES, isActivityMetric, METRIC_DEFINITIONS, metricSql } from './metrics';
-import { validDevelopTool } from './explorerRules';
+import { isMaskTool, selectedDevelopTools, validDevelopTool } from './developToolSelection';
 import { parseEmbeddedSnapshotMetadata } from './snapshotMeta';
 import { validateCleanupRules } from './cleanupValidation';
 import { deriveMediaCounts, type MediaFacetRow } from './mediaFacets';
@@ -367,6 +368,7 @@ function explorerRow(row: ExplorerSqlRow): ExplorerRow {
     series_val: String(row.remainder_label ?? row.series_val ?? 'Total'),
     ...(row.remainder_label == null ? {} : { series_is_remainder: true }),
     metric_val: row.metric_val === null ? null : Number(row.metric_val),
+    ...(row.x_median === undefined ? {} : { x_median: row.x_median === null ? null : Number(row.x_median) }),
     ...populationCounts(row),
   };
   if (row.metric_y_val !== undefined) {
@@ -1690,15 +1692,15 @@ export class DuckDbEngine {
     `, 'explorer:developTools');
     const tools = rows.map(row => row.tool).filter(validDevelopTool);
     // Masking is a picker shortcut. Each underlying action has just one key.
-    const firstMask = tools.findIndex(tool => tool.startsWith('mask_'));
+    const firstMask = tools.findIndex(isMaskTool);
     if (firstMask >= 0 && !tools.includes('masking')) tools.splice(firstMask, 0, 'masking');
     return tools;
   }
 
-  private checkActivitySource({ metric, xDim, breakdownDim, developTool }:
-    Pick<ExplorerChartConfig, 'metric' | 'xDim' | 'breakdownDim' | 'developTool'>) {
+  private checkActivitySource(config: Pick<ExplorerChartConfig, 'metric' | 'xDim' | 'breakdownDim' | 'developTool' | 'developTools'>) {
+    const { metric, xDim, breakdownDim } = config;
     if (!isActivityMetric(metric)) return;
-    const tools = developTool || xDim === 'develop_tool' || breakdownDim === 'develop_tool';
+    const tools = xDim === 'develop_tool' || breakdownDim === 'develop_tool' || selectedDevelopTools(config).length > 0;
     if (tools ? !this.hasDatedDevelopTools() : !this.rawColumns.has('activity_hours')) {
       throw new Error(`Reimport the Lightroom catalog to include ${tools ? 'dated Develop tools' : 'recorded activity'}.`);
     }
@@ -1777,10 +1779,10 @@ export class DuckDbEngine {
     return this.rawColumns.has('develop_tool_hours');
   }
 
-  async queryActivityCalendar(metric: ActivityType, filters: GlobalFilters, day?: string): Promise<CalendarRow[]> {
+  async queryActivityCalendar(metric: ActivityType, filters: GlobalFilters, day?: string, range?: ActivityDateRange): Promise<CalendarRow[]> {
     if (!this.hasData) return [];
     const rows = await this.runRows<CalendarRow>(
-      buildActivityCalendarQuery(metric, filters, day), `calendar:${metric}:${day ? 'hours' : 'dates'}`,
+      buildActivityCalendarQuery(metric, filters, day, range), `calendar:${metric}:${day ? 'hours' : 'dates'}`,
     );
     return rows.map(row => ({
       date: row.date, hour: row.hour === null ? null : Number(row.hour),
@@ -1790,11 +1792,12 @@ export class DuckDbEngine {
 
   async queryActivityCalendarBreakdown(
     metric: ActivityType, filters: GlobalFilters, period: string, breakdown: Exclude<CalendarBreakdown, 'none'>,
+    range?: ActivityDateRange,
   ): Promise<CalendarBreakdownRow[]> {
     if (!this.hasData || !this.activityCapabilities()[metric]) return [];
     if (breakdown === 'develop_tool' && (metric !== 'develop' || !this.hasDatedDevelopTools())) return [];
     const rows = await this.runRows<CalendarBreakdownRow>(
-      buildActivityCalendarBreakdownQuery(metric, filters, period, breakdown), `calendar:${metric}:breakdown:${breakdown}`,
+      buildActivityCalendarBreakdownQuery(metric, filters, period, breakdown, range), `calendar:${metric}:breakdown:${breakdown}`,
     );
     return rows.map(row => ({ ...row, count: Number(row.count) }));
   }
@@ -1805,11 +1808,13 @@ export class DuckDbEngine {
     metric: MetricKey,
     filters: GlobalFilters,
     hideUnknown = true,
-    developTool?: string
+    developTool?: string | string[],
+    range?: ActivityDateRange,
   ): Promise<HeatmapResult[]> {
     if (!this.hasData) return [];
-    this.checkActivitySource({ metric, xDim, breakdownDim: yDim, developTool });
-    const sql = buildHeatmapQuery(xDim, yDim, metric, filters, hideUnknown, developTool);
+    const tools = Array.isArray(developTool) ? { developTools: developTool } : { developTool };
+    this.checkActivitySource({ metric, xDim, breakdownDim: yDim, ...tools });
+    const sql = buildHeatmapQuery(xDim, yDim, metric, filters, hideUnknown, developTool, range);
     const rows = await this.runRows<HeatmapResult>(sql, `heatmap:${xDim}×${yDim}:${metric}`);
     return rows.map((r) => ({
       x_val: String(r.x_val ?? 'Unknown'),

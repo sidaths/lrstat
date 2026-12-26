@@ -100,7 +100,7 @@ describe('Explorer breakdown analytics', () => {
   it.each(METRICS)('checks date median eligibility from query to camera chart for %s', async metric => {
     const area: ExplorerChartConfig = { ...monthly, chartType: 'area', metric };
     const rows = await engine.queryExplorer(area, filters);
-    const expected = ['count', 'pct', 'cumulative'].includes(metric);
+    const expected = ['count', 'pct', 'cumulative', 'develop_actions', 'export_events'].includes(metric);
     expect(rows.some(row => row.x_median !== undefined)).toBe(expected);
     expect(hasSeriesMedians(buildSeriesOption(area, rows, 'light'))).toBe(expected);
   });

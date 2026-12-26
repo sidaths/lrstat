@@ -11,13 +11,14 @@ import {
 } from './explorerOptions';
 import {
   canOrderExplorerSeries, configureExplorer, explorerLimitTarget, SERIES_ORDERS, supportsBreakdown,
-  usesSeparateExplorerCategoryLimit, validCalendarBreakdown, validDevelopTool, validGroupSize,
+  usesSeparateExplorerCategoryLimit, validCalendarBreakdown, validGroupSize,
 } from './explorerRules';
+import { selectedDevelopTools, validDevelopTool, validDevelopTools } from './developToolSelection';
 import {
-  compressYearRuns, createDateFilters, dateBoundsError, hasDateFilter, isDateFilterYear, yearSetFilter,
+  compressYearRuns, createDateFilters, dateBoundsError, hasDateFilter, isDateFilterYear, validActivityRange, yearSetFilter,
 } from './dateFilters';
 import { isMedianChoice } from './medianRules';
-import type { CullingRate } from './metrics';
+import { isActivityMetric, type CullingRate } from './metrics';
 
 export const TAB_TITLES = {
   overview: 'Overview', gear: 'Gear & Optics', travel: 'Travel & Map',
@@ -216,6 +217,10 @@ function writeExplorerView(q: Writer, c: ExplorerViewConfig, prefix: ExplorerVie
   } else {
     writeExplorerFields(q, c, prefix, markUnavailable);
   }
+  if (validActivityRange(c.activityRange)) {
+    q.set(`${prefix}.from`, c.activityRange.from);
+    q.set(`${prefix}.to`, c.activityRange.to);
+  }
   if (c.colorScale === 'linear') q.set(`${prefix}.scale`, 'linear');
   if (isMedianChoice(c, c.median)) q.set(`${prefix}.median`, c.median);
 }
@@ -239,7 +244,11 @@ function writeExplorerFields(q: Writer, c: ExplorerViewConfig, prefix: ExplorerV
   }
   const metric = linkMetrics.includes(c.metric) ? c.metric : markUnavailable ? unavailableMetric : null;
   q.set(`${prefix}.m`, metric, d.metric);
-  if (metric === 'develop_actions' && validDevelopTool(c.developTool)) q.set(`${prefix}.tool`, c.developTool);
+  if (metric === 'develop_actions') {
+    const tools = selectedDevelopTools(c);
+    if (tools.length === 1) q.set(`${prefix}.tool`, tools[0]);
+    else q.list(`${prefix}.tools`, tools);
+  }
   if (target === 'series' || (target === 'categories' && !separate)) {
     if (c.topMode === 'percentile') q.set(`${prefix}.top`, (c.topPercentile ?? 90) + 'p');
     else if (c.topMode === 'all') q.set(`${prefix}.top`, 'all');
@@ -316,9 +325,13 @@ export function formatHash(s: NavigationState, { markUnavailable = false } = {})
 
 export function formatViewLinkHash(state: NavigationState, includePrivateDetails = false): string {
   if (includePrivateDetails) return formatHash(state);
-  const { viewSwitch, ...view } = state.explorer;
+  const { viewSwitch, activityRange: _range, ...view } = state.explorer;
   const explorer = viewSwitch?.alternates.length
-    ? { ...view, viewSwitch: { ...viewSwitch, labels: DEFAULT_VIEW_LABELS.slice(0, viewSwitch.alternates.length + 1) } }
+    ? { ...view, viewSwitch: {
+      active: viewSwitch.active,
+      alternates: viewSwitch.alternates.map(({ activityRange, ...rest }) => rest),
+      labels: DEFAULT_VIEW_LABELS.slice(0, viewSwitch.alternates.length + 1),
+    } }
     : view;
   return formatHash({
     ...state, explorer, filters: createDefaultFilters(), travel: { ...state.travel, bounds: null },
@@ -498,6 +511,13 @@ export function readSelectionFilters(key: string): GlobalFilters | null {
   return reader.warning || reader.pending.size ? null : filters;
 }
 
+function readActivityRange(q: Reader, prefix: ExplorerViewPrefix, view: ExplorerViewConfig) {
+  const range = { from: q.one(`${prefix}.from`), to: q.one(`${prefix}.to`) };
+  if (!range.from && !range.to) return;
+  if (validActivityRange(range)) view.activityRange = range;
+  else q.warning = true;
+}
+
 function readExplorerView(q: Reader, prefix: ExplorerViewPrefix): ExplorerViewConfig {
   const c: ExplorerViewConfig = { ...DEFAULT_EXPLORER_CONFIG };
   c.chartType = q.choice(`${prefix}.type`, CHART_TYPES, c.chartType);
@@ -505,6 +525,7 @@ function readExplorerView(q: Reader, prefix: ExplorerViewPrefix): ExplorerViewCo
   if (q.flag(`${prefix}.scale`, 'linear')) c.colorScale = 'linear';
   if (c.chartType === 'calendar') {
     c.calendarMetric = q.choice(`${prefix}.activity`, ACTIVITY_TYPES, 'captures');
+    if (c.calendarMetric !== 'captures') readActivityRange(q, prefix, c);
     const period = q.one(`${prefix}.period`);
     if (validCalendarPeriod(period)) c.calendarPeriod = period;
     else if (period !== null) q.warning = true;
@@ -528,10 +549,18 @@ function readExplorerView(q: Reader, prefix: ExplorerViewPrefix): ExplorerViewCo
   }
   // Preserve the existing explanation for legacy saved charts opened in Explorer.
   c.metric = q.choice(`${prefix}.m`, readableMetrics, c.metric);
+  if (isActivityMetric(c.metric)) readActivityRange(q, prefix, c);
   if (c.metric === 'develop_actions') {
     const tool = q.one(`${prefix}.tool`);
     if (validDevelopTool(tool)) c.developTool = tool;
     else if (tool !== null) q.warning = true;
+    const tools = q.take(`${prefix}.tools`, true);
+    if (tools.length) {
+      if (validDevelopTools(tools)) {
+        if (c.developTool) q.warning = true;
+        c.developTools = tools;
+      } else q.warning = true;
+    }
   }
   if (c.chartType === 'scatter') {
     c.yMetric = q.choice(`${prefix}.ym`, readableMetrics, c.metric === 'pick_rate' ? 'count' : 'pick_rate');

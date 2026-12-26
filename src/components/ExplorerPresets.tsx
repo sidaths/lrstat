@@ -39,6 +39,7 @@ function renderPresetIcon(chartType: ChartKind) {
 
 interface ExplorerPresetsProps {
   presets: readonly ExplorerPreset[];
+  recordedTools?: readonly string[];
   active: number;
   unsaved: boolean;
   onLoad: (config: ExplorerChartConfig) => void;
@@ -50,16 +51,24 @@ function outside(event: PointerEvent<HTMLDialogElement>) {
     event.clientY < bounds.top || event.clientY > bounds.bottom;
 }
 
-export function ExplorerPresets({ presets, active, unsaved, onLoad }: ExplorerPresetsProps) {
+export function ExplorerPresets({ presets, recordedTools, active, unsaved, onLoad }: ExplorerPresetsProps) {
   const id = useId();
   const [expanded, setExpanded] = useState(true);
-  // Recompute against this tab's shuffle on entry, without fighting manual paging.
-  const [presetPage, setPresetPage] = useState(() => Math.floor(Math.max(0, active) / PRESETS_PER_PAGE));
   const [query, setQuery] = useState('');
   const [searchPage, setSearchPage] = useState(0);
+  const initialPage = Math.floor(Math.max(0, active) / PRESETS_PER_PAGE);
+  const [presetPage, setPresetPage] = useState(initialPage);
+  const [previousPresets, setPreviousPresets] = useState(presets);
+  // Each subject has a stable list. Start on its matching page, keeping
+  // the search and the user's choice to collapse the panel.
+  if (presets !== previousPresets) {
+    setPreviousPresets(presets);
+    setPresetPage(initialPage);
+    setSearchPage(0);
+  }
   const searchInput = useRef<HTMLInputElement>(null);
   const searching = !!query.trim();
-  const matches = useMemo(() => filterExplorerPresets(presets, query), [presets, query]);
+  const matches = useMemo(() => filterExplorerPresets(presets, query, recordedTools), [presets, query, recordedTools]);
   const pagedPresets = paginatePresets(matches, searching ? searchPage : presetPage);
   const setPage = searching ? setSearchPage : setPresetPage;
   const [pending, setPending] = useState<ExplorerPreset>();

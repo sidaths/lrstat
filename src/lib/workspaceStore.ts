@@ -6,13 +6,16 @@ import type {
   SavedSelection,
   WorkspaceConfig,
 } from '../types/photo';
+import { validActivityRange } from './dateFilters';
+import { isActivityMetric } from './metrics';
 import { validCalendarPeriod } from './activityCalendar';
 import { ACTIVITY_TYPES } from '../types/photo';
 import { validViewLabels } from './chartViews';
 import { checkCleanupInput } from './cleanupValidation';
 import { createDefaultCleanupRules, normalizeCleanupRules } from './defaultCleanupRules';
 import { CHART_TYPES, READABLE_DIMENSIONS, SORT_ORDERS } from './explorerOptions';
-import { normalizeExplorerView, SERIES_ORDERS, validCalendarBreakdown, validDevelopTool, validGroupSize } from './explorerRules';
+import { validDevelopTool, validDevelopTools } from './developToolSelection';
+import { normalizeExplorerView, SERIES_ORDERS, validCalendarBreakdown, validGroupSize } from './explorerRules';
 import { normalizeLensSpecOverrides } from './lensSpecOverrides';
 import { normalizeLensProfiles } from './lensProfiles';
 import { isMedianChoice } from './medianRules';
@@ -102,11 +105,17 @@ function readView(raw: unknown, mode: 'restore' | 'import'): ExplorerViewConfig 
       config.calendarBreakdowns = { ...config.calendarBreakdowns, [activity]: legacyBreakdown };
     }
   }
+  const dated = config.chartType === 'calendar'
+    ? config.calendarMetric === 'develop' || config.calendarMetric === 'exports'
+    : isActivityMetric(config.metric);
   const valid = CHART_TYPES.includes(config.chartType) && READABLE_DIMENSIONS.includes(config.xDim)
     && READABLE_DIMENSIONS.includes(config.yDim)
     && (config.breakdownDim === 'none' || READABLE_DIMENSIONS.includes(config.breakdownDim))
     && typeof config.metric === 'string' && SORT_ORDERS.includes(config.sortOrder)
+    && (config.activityRange === undefined || (dated && validActivityRange(config.activityRange)))
     && (config.developTool === undefined || (config.metric === 'develop_actions' && validDevelopTool(config.developTool)))
+    && (config.developTools === undefined || (config.metric === 'develop_actions' && config.developTool === undefined
+      && validDevelopTools(config.developTools)))
     && (config.chartType !== 'scatter' || (typeof config.yMetric === 'string'
       && (config.minGroupSize === undefined || validGroupSize(config.minGroupSize))
       && (config.scatterRank === undefined || config.scatterRank === 'cropped')

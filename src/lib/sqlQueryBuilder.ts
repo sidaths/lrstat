@@ -7,6 +7,7 @@ import {
   usesSeparateExplorerCategoryLimit,
 } from './explorerRules';
 import type {
+  ActivityDateRange,
   CleanupRules,
   FieldCleanupRules,
   LensDecision,
@@ -21,6 +22,7 @@ import type {
 import { LOCATION_SOURCE_LABELS, OFFLINE_GPS_SOURCES } from '../types/photo';
 import { buildActivityEventSource } from './activityEventQuery';
 import { DEVELOP_TOOL_LABELS } from './developToolLabels';
+import { selectedDevelopTools } from './developToolSelection';
 import { AI_MASK_BITS, SAVED_MASK_TYPES } from './savedMaskTypes';
 import { SAVED_DEVELOP_COLUMNS, SAVED_DEVELOP_TOOLS } from './savedDevelopTools';
 import { parseIsoDate } from './dateFilters';
@@ -1231,27 +1233,47 @@ export function filteredPhotoSource(filters: GlobalFilters): string {
 }
 
 function explorerSource(
-  filters: GlobalFilters, metric: MetricKey, dims: DimensionKey[], developTool?: string,
+  filters: GlobalFilters, metric: MetricKey, dims: DimensionKey[], tools: readonly string[], range?: ActivityDateRange,
+  padToolSeries = false,
 ): string {
   const photos = filteredPhotoSource(filters);
   if (!isActivityMetric(metric)) return photos;
 
   // The photo selection, including capture date, happens before expanding
-  // event hours. A specific tool uses the same raw keys as the history scan.
-  const tool = metric === 'develop_actions' ? developTool : undefined;
-  const byTool = metric === 'develop_actions' && (tool !== undefined || dims.includes('develop_tool'));
-  const events = buildActivityEventSource(metric, byTool, photos);
-  const matchesTool = tool === undefined ? '' : tool === 'masking'
-    ? "(activity_tool = 'masking' OR starts_with(activity_tool, 'mask_'))"
-    : `activity_tool = ${sqlQuote(tool)}`;
-  // Keep periods with other edits visible on the selected tool's timeline.
-  const keepEmptyPeriods = matchesTool && dims.length === 1 && (dims[0] === 'year' || dims[0] === 'year_month');
-  const projection = keepEmptyPeriods
-    ? `* REPLACE (CASE WHEN ${matchesTool} THEN activity_count ELSE 0 END AS activity_count)`
+  // event hours. Tool selection uses the same raw keys as the history scan.
+  const byTool = metric === 'develop_actions' && (tools.length > 0 || dims.includes('develop_tool'));
+  const events = `SELECT *${byTool ? ', activity_tool AS activity_raw_tool' : ''}
+    FROM (${buildActivityEventSource(metric, byTool, photos, range)})
+    WHERE activity_time::DATE BETWEEN DATE '0001-01-01' AND DATE '9999-12-31'`;
+  if (!byTool || tools.length === 0) return `(${events})`;
+
+  const masking = tools.includes('masking');
+  const maskFamily = "starts_with(activity_tool, 'mask_')";
+  const keys = tools.map(sqlQuote).join(', ');
+  const matches = `activity_tool IN (${keys})${masking ? ` OR ${maskFamily}` : ''}`;
+  const compareTools = tools.length > 1 && dims.includes('develop_tool');
+  const projection = masking && compareTools
+    ? `* REPLACE (CASE WHEN ${maskFamily} THEN 'masking' ELSE activity_tool END AS activity_tool)`
     : '*';
-  return `(SELECT ${projection} FROM (${events})
-    WHERE activity_time::DATE BETWEEN DATE '0001-01-01' AND DATE '9999-12-31'
-    ${matchesTool && !keepEmptyPeriods ? `AND ${matchesTool}` : ''})`;
+  const period = dims[0] === 'year' ? 'year' : dims[0] === 'year_month' ? 'month' : null;
+  if (period && dims.length === 1) {
+    // Preserve the original single-axis timeline, including periods with
+    // only nonmatching edits. Zero-weight rows leave activity totals intact.
+    return `(SELECT * REPLACE (CASE WHEN ${matches} THEN activity_count ELSE 0 END AS activity_count)
+      FROM (${events}))`;
+  }
+  if (period && compareTools && padToolSeries) {
+    // Supply one zero-weight placeholder per selected series and recorded
+    // period, even if that tool has no matching actions in the date range.
+    return `(WITH events AS (${events}), periods AS (
+      SELECT DISTINCT date_trunc('${period}', activity_time) AS activity_time FROM events
+    )
+    SELECT ${projection} FROM events WHERE ${matches}
+    UNION ALL BY NAME
+    SELECT activity_time, 0 AS activity_count, activity_tool
+    FROM periods CROSS JOIN UNNEST([${keys}]) AS tools(activity_tool))`;
+  }
+  return `(SELECT ${projection} FROM (${events}) WHERE ${matches})`;
 }
 
 export function buildFromWithUnnest(
@@ -1316,6 +1338,9 @@ function buildTopSeriesCtesSql(config: ExplorerChartConfig): string {
   FROM base
   GROUP BY b_raw
 )`;
+  if (config.breakdownDim === 'develop_tool' && selectedDevelopTools(config).length) {
+    return `${counts},\ntop_series AS (SELECT b_raw FROM series_counts)`;
+  }
   return config.topMode === 'percentile'
     ? `${counts},
 series_ranked AS (
@@ -1435,6 +1460,32 @@ function measurementMedianSql(
   return `SELECT ${key}MEDIAN(${input}) AS y_median FROM ${readings}${bySeries ? ' GROUP BY series_val' : ''}`;
 }
 
+// Accumulate the stored event weights per UTC hour. The two middle ranks
+// also work for odd event counts, where they refer to the same event.
+function activityMedianCtes(source: string, bySeries = false): string {
+  const key = bySeries ? 'series_val, ' : '';
+  const partition = bySeries ? 'PARTITION BY series_val' : '';
+  return `hourly AS (
+  SELECT ${key}activity_time, SUM(activity_count) AS weight
+  FROM ${source}
+  GROUP BY ${key}activity_time
+  HAVING SUM(activity_count) > 0
+),
+positions AS (
+  SELECT *,
+    SUM(weight) OVER (${partition} ORDER BY activity_time ROWS UNBOUNDED PRECEDING) AS cumulative_weight,
+    SUM(weight) OVER (${partition}) AS total_weight
+  FROM hourly
+),
+medians AS (
+  SELECT ${key}(
+    epoch(MIN(activity_time) FILTER (WHERE cumulative_weight >= (total_weight + 1) // 2)) +
+    epoch(MIN(activity_time) FILTER (WHERE cumulative_weight >= (total_weight // 2) + 1))
+  ) / 2 / 86400 AS x_median
+  FROM positions${bySeries ? ' GROUP BY series_val' : ''}
+)`;
+}
+
 // COUNT(column) follows the same NULL rules as the measurement aggregate.
 // Keep COUNT(*) separately so an entirely unmeasured group is still visible.
 function eligibleCountSql(metric: MetricKey): string {
@@ -1526,12 +1577,15 @@ export function buildExplorerQuery(
   const activity = isActivityMetric(config.metric);
   const breakdown = config.breakdownDim !== 'none' && config.breakdownDim !== config.xDim
     ? config.breakdownDim : undefined;
-  const source = explorerSource(filters, config.metric,
-    breakdown ? [config.xDim, breakdown] : [config.xDim], config.developTool);
+  const tools = selectedDevelopTools(config);
+  const source = explorerSource(filters, config.metric, breakdown ? [config.xDim, breakdown] : [config.xDim],
+    tools, config.activityRange, breakdown === 'develop_tool');
   const xSpec = getDimensionSpec(config.xDim, 'x_val', activity);
   const { kind, inputs, rowCountSql = 'COUNT(*)' } = METRIC_DEFINITIONS[config.metric];
   const metricExpr = metricSql(config.metric);
-  const measurement = medianAxis(config) === 'y' ? inputs[0] : undefined;
+  const reference = medianAxis(config);
+  const measurement = reference === 'y' ? inputs[0] : undefined;
+  const activityMedian = activity && reference === 'x';
   const eligibleCount = eligibleCountSql(config.metric);
   const isCumulative = kind === 'running';
   const sortOrder = metricSortOrder(config.metric, config.sortOrder);
@@ -1576,8 +1630,10 @@ export function buildExplorerQuery(
 
     // Keep the original readings available until the chart's category
     // order and limits have been applied. The normal query skips this CTE.
-    const readings = measurement ? `readings AS (
-  SELECT ${xSpec.selectExpr} AS x_val, ${measurement}${xSpec.unnestColumn ? ', id' : ''}
+    const readingColumns = activityMedian ? 'activity_time, activity_count'
+      : measurement ? `${measurement}${xSpec.unnestColumn ? ', id' : ''}` : '';
+    const readings = readingColumns ? `readings AS (
+  SELECT ${xSpec.selectExpr} AS x_val, ${readingColumns}
   ${fromSql}
 ),
 ` : '';
@@ -1585,10 +1641,10 @@ export function buildExplorerQuery(
     const groups = `
 WITH ${readings}agg AS (
   SELECT
-    ${measurement ? 'x_val' : xSpec.selectExpr} AS x_val,
+    ${readings ? 'x_val' : xSpec.selectExpr} AS x_val,
     ${metricExpr} AS metric_val,
     ${rowCountSql} AS row_count${eligibleCount}
-  ${measurement ? 'FROM readings' : fromSql}
+  ${readings ? 'FROM readings' : fromSql}
   GROUP BY 1
 )`;
     const percentile = usePercentile ? `,
@@ -1620,11 +1676,20 @@ SELECT
 FROM ${usePercentile ? 'filtered' : 'agg'}
 ORDER BY ${orderBy}
 ${usePercentile ? '' : limitSql}`.trim();
-    if (!measurement) return `${groups}${percentile}\n${cells}`.trim();
-
     const medianSource = usePercentile || limitSql
       ? 'readings r SEMI JOIN displayed d ON r.x_val IS NOT DISTINCT FROM d.x_val'
       : 'readings';
+    if (activityMedian) return `
+${groups}${percentile},
+displayed AS (
+  ${cells}
+),
+${activityMedianCtes(medianSource)}
+SELECT b.*, m.x_median
+FROM displayed b CROSS JOIN medians m
+ORDER BY ${orderBy}
+`.trim();
+    if (!measurement) return `${groups}${percentile}\n${cells}`.trim();
     const median = measurementMedianSql(measurement, medianSource, {
       bySeries: false, deduplicate: !!xSpec.unnestColumn,
     });
@@ -1654,11 +1719,13 @@ ORDER BY ${orderBy}
 
   const columns = [...inputs, `${xSpec.selectExpr} AS x_val`];
   const repeatedReadings = !!(xSpec.unnestColumn || bSpec.unnestColumn);
-  if (rankUniqueEntries || (measurement && repeatedReadings)) columns.push('id');
+  if (rankUniqueEntries || ((measurement || activityMedian) && repeatedReadings)) columns.push('id');
   // Remove repeated memberships from X ranking without collapsing activity
-  // from the same photo in different hours.
-  if (rankUniqueEntries && activity) columns.push('activity_time');
-  const uniqueKeys = activity ? 'x_val, id, activity_time' : 'x_val, id';
+  // from the same photo in different hours or with different tools.
+  if ((rankUniqueEntries && activity) || activityMedian) columns.push('activity_time');
+  const toolEvents = config.metric === 'develop_actions' && (tools.length > 0 || config.xDim === 'develop_tool');
+  if (toolEvents && (rankUniqueEntries || (activityMedian && repeatedReadings))) columns.push('activity_raw_tool');
+  const uniqueKeys = ['x_val', 'id', ...(activity ? ['activity_time'] : []), ...(toolEvents ? ['activity_raw_tool'] : [])].join(', ');
   const breakdownCtes = [
     buildBreakdownCtes(config, source, xSpec, bSpec, columns.join(', ')),
     remainderLabelCtes(breakdown),
@@ -1785,6 +1852,24 @@ SELECT
 FROM bucketed b
 ${sortByValue ? 'JOIN x_totals t ON t.x_val IS NOT DISTINCT FROM b.x_val' : ''}
 GROUP BY b.x_val, b.series_val${sortColumns}`;
+  if (activityMedian) {
+    // Several memberships may put the same event in the remainder.
+    // Count it there once while keeping each separate hour and tool.
+    const source = repeatedReadings
+      ? `(SELECT DISTINCT series_val, id, activity_time, activity_count${toolEvents ? ', activity_raw_tool' : ''}
+        FROM bucketed)`
+      : 'bucketed';
+    return `
+${ranked},
+displayed AS (${cells}
+),
+${activityMedianCtes(source, true)}
+SELECT b.*, m.x_median
+FROM displayed b
+LEFT JOIN medians m ON m.series_val IS NOT DISTINCT FROM b.series_val
+ORDER BY ${orderBy}
+`.trim();
+  }
   if (!measurement) return `${ranked}${cells}\nORDER BY ${orderBy}\n${pageLimit}`.trim();
 
   // Aggregate the reference per series over the same visible X values.
@@ -1862,7 +1947,7 @@ export function buildAreaExactMedianQuery(
   config: ExplorerChartConfig,
   filters: GlobalFilters
 ): string | null {
-  if (medianAxis(config) !== 'x') return null;
+  if (isActivityMetric(config.metric) || medianAxis(config) !== 'x') return null;
   const spec = EXACT_MEDIAN_SPECS[config.xDim];
   if (!spec) {
     return null;
@@ -1904,9 +1989,11 @@ export function buildHeatmapQuery(
   metric: MetricKey,
   filters: GlobalFilters,
   hideUnknown = true,
-  developTool?: string,
+  developTool?: string | readonly string[],
+  range?: ActivityDateRange,
 ): string {
-  const source = explorerSource(filters, metric, [xDim, yDim], developTool);
+  const tools = typeof developTool === 'string' ? [developTool] : developTool ?? [];
+  const source = explorerSource(filters, metric, [xDim, yDim], tools, range);
   const activity = isActivityMetric(metric);
   const xSpec = getDimensionSpec(xDim, 'x_val', activity);
   const ySpec = getDimensionSpec(yDim, 'y_val', activity);

@@ -2,6 +2,7 @@ import type { ActivityType, ExplorerChartConfig, MediaFilter } from '../types/ph
 import type { ExplorerRow, PopulationCounts } from './duckdbEngine';
 import { DIMENSION_LABELS } from './explorerOptions';
 import { developToolLabel } from './developToolLabels';
+import { selectedDevelopTools } from './developToolSelection';
 import { stackScales } from './explorerRules';
 import { COUNT_LABELS, countPercentage, eventType, isActivityMetric, METRIC_DEFINITIONS } from './metrics';
 
@@ -109,8 +110,11 @@ export function metricLabel(config: ExplorerChartConfig, media: MediaFilter, com
   const metric = METRIC_DEFINITIONS[config.metric];
   if (!metric) return 'Choose a metric';
   if (isActivityMetric(config.metric)) {
-    const label = config.metric === 'develop_actions' && config.developTool
-      ? `${developToolLabel(config.developTool)} Actions` : metric.label;
+    const tools = config.metric === 'develop_actions' ? selectedDevelopTools(config) : [];
+    const toolAxis = [config.xDim, config.chartType === 'heatmap' ? config.yDim : config.breakdownDim]
+      .includes('develop_tool');
+    const label = tools.length === 1 ? `${developToolLabel(tools[0])} Actions`
+      : tools.length > 1 && !toolAxis ? `${tools.length} Selected Tools · ${metric.label}` : metric.label;
     return config.chartType === stackScales(config)?.share ? `${label} (%)` : label;
   }
   if (metric.kind === 'count') return countLabel(config, media);

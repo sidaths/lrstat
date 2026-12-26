@@ -1223,6 +1223,55 @@ test('Explorer keeps the inspected horizontal median across chart layouts', asyn
   await expectLine(defaultSeries, 400, false);
 });
 
+test('Explorer renders activity date medians and saves the date reference on Custom Board', async t => {
+  const route = '#/explorer?sample=1&e.type=area&e.x=year_month&e.by=none&e.m=export_events';
+  const page = await openApp(t, route, { viewport: { width: 1360, height: 900 } });
+  const checkbox = page.getByRole('checkbox', { name: 'Median Export Date (UTC) · vertical line' });
+  const expectReference = async (selector, show) => {
+    const echarts = await page.evaluateHandle(async () => (await import('/src/lib/echartsCore.ts')).echarts);
+    await page.waitForFunction(({ echarts, selector, show }) => {
+      const plot = document.querySelector(selector);
+      const chart = plot && echarts.getInstanceByDom(plot);
+      const series = chart?.getOption()?.series;
+      if (!series?.some(item => item.data?.length)) return false;
+      const reference = series.find(item => item.id?.startsWith('__lrstat_median__:'));
+      if (!show) return !reference;
+      const marker = reference?.markLine?.data[0];
+      return marker?.label.show && /^Median: \d{4}-\d{2}-\d{2} UTC$/.test(marker.label.formatter)
+        && Number.isFinite(marker.xAxis);
+    }, { echarts, selector, show });
+    await echarts.dispose();
+  };
+
+  const preview = '.explorer-preview .chart-host';
+  await expectReference(preview, true);
+  assert.equal(await checkbox.isChecked(), true);
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download underlying data as CSV' }).click();
+  const csv = await readFile(await (await download).path(), 'utf8');
+  assert.match(csv, /^.*median_date_utc\r?\n/);
+  assert.match(csv, /,\d{4}-\d{2}-\d{2}\r?$/m);
+
+  await checkbox.uncheck();
+  await expectReference(preview, false);
+  assert.match(new URL(page.url()).hash, /e\.median=off/);
+  await page.reload();
+  await expectReference(preview, false);
+  assert.equal(await checkbox.isChecked(), false);
+  await checkbox.check();
+  await expectReference(preview, true);
+
+  await page.locator('#exp-save-title').fill('Export history with median');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.getByText('Saved "Export history with median" to Custom Board').waitFor();
+  await page.getByRole('link', { name: 'Custom Board' }).click();
+  const card = page.locator('section.card').filter({ has: page.getByRole('heading', {
+    name: 'Export history with median', exact: true,
+  }) });
+  await card.evaluate(el => { el.dataset.medianTest = 'activity'; });
+  await expectReference('[data-median-test="activity"] .chart-host', true);
+});
+
 test('clicking a Color Labels bar applies and clears the filter on both dashboards', async t => {
   const page = await openApp(t, '#/overview?sample=1');
   await page.setViewportSize({ width: 1360, height: 900 });
