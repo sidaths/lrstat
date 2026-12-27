@@ -87,8 +87,10 @@ function FilterResult({ counts, media }: Pick<FilterBarLayoutProps, 'counts' | '
     : percent.format(share);
   return (
     <>
-      <strong>{matching.toLocaleString()}</strong> of {eligible.toLocaleString()} {unit}
-      {percentage && <span> ({percentage})</span>}
+      <strong>{matching.toLocaleString()}</strong>
+      <span className="filter-summary-eligible"> of {eligible.toLocaleString()}</span>
+      <span className="filter-summary-unit"> {unit}</span>
+      {percentage && <span className="filter-summary-percent"> ({percentage})</span>}
     </>
   );
 }

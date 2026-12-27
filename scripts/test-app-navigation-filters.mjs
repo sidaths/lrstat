@@ -816,7 +816,7 @@ test('desktop filters summarize the applied selection against the eligible media
   await page.setViewportSize({ width: 390, height: 844 });
   await summary.getByText('1 active', { exact: true }).waitFor();
   assert.equal(await summary.locator('.filter-summary-values').isVisible(), false);
-  assert.equal(await result.isVisible(), false);
+  assert.equal(await result.isVisible(), true);
   await button(bar, 'Reset all filters').click();
   await total(page, '3,415');
 });
@@ -971,6 +971,45 @@ test('desktop filters collapse to the applied summary and keep their own disclos
   await controls.waitFor({ state: 'hidden' });
   assert.ok(await reset.isDisabled());
   assert.equal(hash(page), '#/overview?sample=1');
+});
+
+test('phone filter summaries show an unclipped match count inline and when pinned', async t => {
+  const page = await start(t, '#/overview?sample=1', { hasTouch: true });
+  const row = page.locator('.filter-summary');
+  const count = row.getByRole('status');
+  await count.filter({ hasText: /^3,415 of 3,415 photos/ }).waitFor();
+  await page.evaluate(async () => {
+    const { duckdbEngine } = await import('/src/lib/duckdbEngine.ts');
+    const query = duckdbEngine.queryFilterOptions.bind(duckdbEngine);
+    duckdbEngine.queryFilterOptions = async filters => {
+      const options = await query(filters);
+      return {
+        ...options,
+        mediaCounts: { ...options.mediaCounts, photos: 123_456 },
+        mediaTotals: { ...options.mediaTotals, photos: 234_567 },
+      };
+    };
+    location.hash = '#/overview?sample=1&pick=picked';
+  });
+  await count.filter({ hasText: /^123,456 of 234,567 photos/ }).waitFor();
+  // Exercise a 15px classic scrollbar on hosts with overlay scrollbars too.
+  await page.addStyleTag({ content: '@media (max-width: 320px) { body { max-inline-size: 305px; } }' });
+  for (const width of [440, 390, 384, 320]) {
+    await page.setViewportSize({ width, height: 700 });
+    for (const docked of [false, true]) {
+      await page.evaluate(top => window.scrollTo({ top, behavior: 'instant' }), docked ? 800 : 0);
+      await row.and(page.locator(`[data-docked="${docked}"]`)).waitFor();
+      assert.ok(await count.isVisible());
+      assert.ok(await count.evaluate(el => el.scrollWidth <= el.clientWidth));
+      const fit = await row.evaluate(el => ({
+        available: el.clientWidth,
+        used: el.scrollWidth,
+        children: [...el.children].map(child => [child.className, child.getBoundingClientRect().width]),
+      }));
+      assert.ok(fit.used <= fit.available + 1, JSON.stringify({ width, docked, ...fit }));
+      await button(row, 'Compare selections').waitFor();
+    }
+  }
 });
 
 for (const width of [320, 1440]) {

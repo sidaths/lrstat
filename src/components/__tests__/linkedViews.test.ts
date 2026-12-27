@@ -181,6 +181,9 @@ it('keeps both edit criteria and distinguishes pending counts from an empty cata
   const empty = render('ready');
   expect(empty).toContain('1 active filter');
   expect(empty).toContain('Not edited · B&amp;W');
-  expect(empty).toContain('>0</strong> of 0 photos');
+  expect(empty).toContain(
+    '<strong>0</strong><span class="filter-summary-eligible"> of 0</span>' +
+    '<span class="filter-summary-unit"> photos</span>'
+  );
   expect(empty).not.toContain('NaN%');
 });

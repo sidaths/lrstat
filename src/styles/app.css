@@ -641,7 +641,7 @@ html:has(.filter-pin[aria-pressed='true']) {
   color: var(--text-primary);
 }
 
-.filter-summary-count span {
+.filter-summary-percent {
   color: var(--text-muted);
 }
 
@@ -990,9 +990,23 @@ html:has(.filter-pin[aria-pressed='true']) {
   }
 
   .filter-summary > strong,
-  .filter-summary-values,
-  .filter-summary-count {
+  .filter-summary-values {
     display: none;
+  }
+
+  .filter-summary-count {
+    flex-shrink: 0;
+    max-inline-size: 34%;
+    font-size: 11px;
+  }
+
+  .filter-summary-eligible,
+  .filter-summary-percent {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
   }
 
   .filter-bar-heading {
@@ -1038,13 +1052,39 @@ html:has(.filter-pin[aria-pressed='true']) {
     inline-size: max-content;
   }
 
-  /* Keep the heading and all five actions on one row, even with a classic scrollbar. */
-  @container (max-width: 320px) {
-    .filter-summary,
+  /* Keep the active-group count beside its heading and put the matching
+     media below it when sharing the row with the phone-sized actions. */
+  @container (max-width: 460px) {
+    .filter-summary {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 0 4px;
+    }
+
     .filter-bar-heading {
       column-gap: 4px;
     }
 
+    .filter-bar-heading,
+    .filter-summary-values {
+      grid-area: 1 / 1;
+      align-self: end;
+    }
+
+    .filter-summary-count {
+      grid-area: 2 / 1;
+      align-self: start;
+      max-inline-size: 100%;
+      line-height: 1.2;
+    }
+
+    .filter-bar-actions {
+      grid-area: 1 / 2 / span 2;
+    }
+  }
+
+  /* Keep all five actions on one row, even with a classic scrollbar. */
+  @container (max-width: 320px) {
     .filter-bar-actions {
       gap: 0;
     }
