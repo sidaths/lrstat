@@ -836,6 +836,20 @@ test('filter summary indicates extra groups and wheel scrolling stays inside a p
   assert.equal(label, `+${concealed} more`);
   assert.match(await summary.getAttribute('title'), /5 ★ · Picked/);
   assert.match(await summary.getAttribute('title'), /Japan/);
+  await page.evaluate(() => {
+    const observe = ResizeObserver.prototype.observe;
+    window.summaryObservations = 0;
+    ResizeObserver.prototype.observe = function (element, options) {
+      if (element.matches('.filter-summary-values')) window.summaryObservations += 1;
+      observe.call(this, element, options);
+    };
+  });
+  await button(page, 'Saved filters').click();
+  const saved = page.getByRole('dialog', { name: 'Saved filters' });
+  await saved.waitFor();
+  await page.keyboard.press('Escape');
+  await saved.waitFor({ state: 'hidden' });
+  assert.equal(await page.evaluate(() => window.summaryObservations), 0);
 
   await button(page, 'Locations: Japan').click();
   const picker = page.getByRole('dialog', { name: 'Locations filter' });

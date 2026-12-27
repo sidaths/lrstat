@@ -33,6 +33,7 @@ function FilterSummaryValues({ selections }: { selections: FilterSelection[] }) 
   const [kept, setKept] = useState(selections.length);
   const hidden = Math.max(0, selections.length - kept);
   const description = selections.map(selection => selection.label).join(FILTER_GROUP_SEPARATOR);
+  const pickerKey = selections.map(selection => selection.icon).join('/');
   useLayoutEffect(() => {
     const row = container.current;
     if (!row || !marker.current) return;
@@ -48,10 +49,13 @@ function FilterSummaryValues({ selections }: { selections: FilterSelection[] }) 
     };
     const observer = new ResizeObserver(measure);
     observer.observe(row);
+    observer.observe(indicator);
     for (const item of items) observer.observe(item);
     measure();
     return () => observer.disconnect();
-  }, [selections]);
+    // The keyed nodes persist when labels change. Their resize entries cover
+    // new text and fonts without reattaching the observer on every render.
+  }, [pickerKey]);
   return (
     <span ref={container} className="filter-summary-values" title={description}>
       {selections.map(({ icon, label }, index) => (
