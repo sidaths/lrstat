@@ -89,7 +89,7 @@ it('keeps ambiguous format and folder search results open for an explicit choice
   });
 });
 
-it('explains the gap in video counts and why invalid dates include clock resets', () => {
+it('explains video exclusions without counting a virtual copy twice', () => {
   const row = { format: 'MP4', shootName: 'Root', isVideo: true, isVirtualCopy: false };
   const picker = mediaPicker({ ...createDefaultFilters(), media: 'videos' }, {
     ...createEmptyFilterOptions(),
@@ -98,17 +98,23 @@ it('explains the gap in video counts and why invalid dates include clock resets'
       { ...row, dateValid: true, clockReset: true, count: 3 },
       { ...row, dateValid: false, clockReset: false, count: 1 },
       { ...row, dateValid: true, clockReset: true, isVirtualCopy: true, count: 1 },
+      { ...row, shootName: 'Another shoot', dateValid: true, clockReset: false, isVirtualCopy: true, count: 2 },
+      { ...row, format: 'MOV', dateValid: true, clockReset: false, isVirtualCopy: true, count: 3 },
     ],
   }, true);
-  expect(picker.deriveDraft(picker.value)).toMatchObject({
-    matching: 8, warning: 'Video counts exclude 3 possible clock resets and 1 invalid date.',
+  const inScope = { ...picker.value, formats: checkboxValue(['MP4'], false), shoots: checkboxValue(['Root'], false) };
+  expect(picker.deriveDraft(inScope)).toMatchObject({
+    matching: 8, warning: 'Video counts exclude 3 possible clock resets, 1 invalid date, and 1 virtual copy.',
   });
-  const clocks = { ...picker.value, clockResets: { kind: 'toggle' as const, checked: true } };
+  const clocks = { ...inScope, clockResets: { kind: 'toggle' as const, checked: true } };
   expect(picker.deriveDraft(clocks)).toMatchObject({
-    matching: 11, warning: 'Video counts exclude 1 invalid date.',
+    matching: 11, warning: 'Video counts exclude 1 invalid date and 1 virtual copy.',
   });
-  const invalid = { ...picker.value, invalidDates: { kind: 'toggle' as const, checked: true } };
+  expect(picker.deriveDraft({ ...inScope, copies: { kind: 'toggle', checked: true } })).toMatchObject({
+    matching: 8, warning: 'Video counts exclude 4 possible clock resets and 1 invalid date.',
+  });
+  const invalid = { ...inScope, invalidDates: { kind: 'toggle' as const, checked: true } };
   expect(picker.deriveDraft(invalid)).toMatchObject({
-    matching: 12, warning: expect.stringContaining('Year charts can reach back to 1904 or 1970'),
+    matching: 12, warning: expect.stringMatching(/^Video counts exclude 1 virtual copy\..*1904 or 1970/),
   });
 });

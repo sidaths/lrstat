@@ -35,6 +35,7 @@ export function deriveMediaCounts(
   let virtualCopyCount = 0;
   let invalidDateCount = 0;
   let allVideoFormatCount = 0;
+  let videoVirtualCopiesExcluded = 0;
   let videosWithInvalidDatesExcluded = 0;
   let videosWithClockResetsExcluded = 0;
 
@@ -64,9 +65,13 @@ export function deriveMediaCounts(
     }
 
     if (!matchesFormat || !matchesShoot) continue;
-    if (row.isVideo && matchesCopyPolicy && !matchesDatePolicy) {
-      if (row.dateValid && row.clockReset) videosWithClockResetsExcluded += row.count;
-      else videosWithInvalidDatesExcluded += row.count;
+    if (row.isVideo) {
+      // Count each excluded item once, even if a copy also has a date issue.
+      if (!matchesCopyPolicy) videoVirtualCopiesExcluded += row.count;
+      else if (!matchesDatePolicy) {
+        if (row.dateValid && row.clockReset) videosWithClockResetsExcluded += row.count;
+        else videosWithInvalidDatesExcluded += row.count;
+      }
     }
     if (matchesCopyPolicy && matchesDatePolicy) mediaCounts[media] += row.count;
     if (matchesMedia && matchesDatePolicy && row.isVirtualCopy) virtualCopyCount += row.count;
@@ -83,6 +88,6 @@ export function deriveMediaCounts(
     fileFormats: sortedOptions(formatCounts),
     shoots: sortedOptions(shootCounts),
     mediaCounts, suspectedClockResetCount, virtualCopyCount, invalidDateCount,
-    videosWithInvalidDatesExcluded, videosWithClockResetsExcluded,
+    videoVirtualCopiesExcluded, videosWithInvalidDatesExcluded, videosWithClockResetsExcluded,
   };
 }

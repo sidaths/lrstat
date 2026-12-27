@@ -11,6 +11,7 @@ import { catalogCheckboxSection, catalogSelectionSummary } from './catalogSectio
 const mediaLabels: Record<MediaFilter, string> = {
   photos: 'Photos only', all: 'Photos + Videos', videos: 'Videos only',
 };
+const exclusionList = new Intl.ListFormat('en', { type: 'conjunction' });
 
 function formatLabel(value: string) {
   return value === ALL_VIDEO_FORMATS ? 'All video formats' : value;
@@ -114,11 +115,17 @@ export function mediaPicker(filters: GlobalFilters, options: FilterOptions, coun
       const n = counts.videosWithInvalidDatesExcluded;
       exclusions.push(`${n.toLocaleString()} invalid ${n === 1 ? 'date' : 'dates'}`);
     }
-    const warning = !next.excludeInvalidDates && next.media !== 'photos'
-      ? 'This also includes videos with possible clock resets. Year charts can reach back to 1904 or 1970.'
-      : exclusions.length ? `Video counts exclude ${exclusions.join(' and ')}.` : undefined;
+    if (countsReady && counts.videoVirtualCopiesExcluded) {
+      const n = counts.videoVirtualCopiesExcluded;
+      exclusions.push(`${n.toLocaleString()} virtual ${n === 1 ? 'copy' : 'copies'}`);
+    }
+    const warnings = [];
+    if (exclusions.length) warnings.push(`Video counts exclude ${exclusionList.format(exclusions)}.`);
+    if (!next.excludeInvalidDates && next.media !== 'photos') {
+      warnings.push('This also includes videos with possible clock resets. Year charts can reach back to 1904 or 1970.');
+    }
     return {
-      warning,
+      warning: warnings.join(' ') || undefined,
       // Keep any format or shoot selected earlier in the draft editable.
       sections: withMissingSelections(sectionsFor(next, counts), draft),
       matching: countsReady ? counts.mediaCounts[next.media] : undefined,
