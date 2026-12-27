@@ -163,6 +163,8 @@ export function SelectionComparisonDialog({ selections, revision, onApply, onClo
       )}
       {!left || !right ? (
         <p>Save two sets of filters using <strong>Saved</strong> to compare them here.</p>
+      ) : !a || !b ? (
+        <p role="alert">Could not read the filters for selection {!a && !b ? 'A or B' : !a ? 'A' : 'B'}. Choose a different saved filter.</p>
       ) : results === undefined ? (
         <p role="status">Calculating comparison…</p>
       ) : results === null ? (
