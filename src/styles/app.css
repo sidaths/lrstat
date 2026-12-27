@@ -1139,6 +1139,7 @@ html:has(.filter-pin[aria-pressed='true']) {
   box-shadow: var(--shadow-lg);
   color: var(--text-primary);
   overflow: hidden;
+  overscroll-behavior: contain;
 }
 
 /* Keep the selection and month action in view while the calendar is open. */

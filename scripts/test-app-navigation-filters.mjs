@@ -872,6 +872,29 @@ test('filter summary indicates extra groups and wheel scrolling stays inside a p
   await picker.waitFor({ state: 'hidden' });
 });
 
+test('touch scrolling from fixed picker controls stays off the underlying page', async t => {
+  const page = await start(t, '#/overview?sample=1', { hasTouch: true });
+  await page.setViewportSize({ width: 1024, height: 800 });
+  await total(page, '3,415');
+  await page.evaluate(() => { window.scrollTo(0, 800); });
+  await button(page, 'Show filters').tap();
+  await button(page, 'Media: Photos only').tap();
+  const picker = page.getByRole('dialog', { name: 'Media filter' });
+  const cdp = await page.context().newCDPSession(page);
+  for (const selector of ['.sfd-search-wrap', '.sfd-footer']) {
+    const { x, y, width, height } = await picker.locator(selector).boundingBox();
+    const touch = (type, delta) => cdp.send('Input.dispatchTouchEvent', {
+      type, touchPoints: type === 'touchEnd' ? [] : [{ x: x + width / 2, y: y + height / 2 - delta }],
+    });
+    const before = await page.evaluate(() => scrollY);
+    await touch('touchStart', 0);
+    for (let offset = 30; offset <= 180; offset += 30) await touch('touchMove', offset);
+    await touch('touchEnd', 0);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await page.evaluate(() => scrollY), before, selector);
+  }
+});
+
 test('desktop filters collapse to the applied summary and keep their own disclosure state', async t => {
   const page = await start(t,
     '#/overview?sample=1&media=p,v&resets=1&kw=MissingKeyword&cam.exclude=MissingCamera');
