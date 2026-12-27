@@ -828,8 +828,12 @@ test('filter summary indicates extra groups and wheel scrolling stays inside a p
   const summary = page.locator('.filter-summary-values');
   const extra = summary.locator('.filter-summary-more:not([data-measure])');
   await extra.waitFor();
-  const concealed = await summary.locator('.filter-summary-value[data-clipped="true"]').count();
-  assert.equal(await extra.innerText(), `+${concealed} more`);
+  // The result count can resize the summary between separate reads.
+  const { label, concealed } = await extra.evaluate(node => ({
+    label: node.innerText,
+    concealed: node.parentElement.querySelectorAll('.filter-summary-value[data-clipped="true"]').length,
+  }));
+  assert.equal(label, `+${concealed} more`);
   assert.match(await summary.getAttribute('title'), /5 ★ · Picked/);
   assert.match(await summary.getAttribute('title'), /Japan/);
 
@@ -2034,23 +2038,27 @@ test('phone Edits bulk disclosures collapse and expand nested groups without cha
   };
   await waitForScrollPosition('options');
   assert.equal(await localDisclosure.getAttribute('aria-expanded'), 'false');
+  // Keep the checkbox near the bottom so one swipe reaches the actions even if Chrome combines touch moves.
+  await exposure.evaluate(el => el.closest('label').scrollIntoView({ block: 'nearest', behavior: 'instant' }));
   await exposure.check();
   const count = picker.locator('.sfd-footer-meta');
   await count.filter({ hasText: /\d matching/ }).waitFor();
   const matching = await count.innerText();
 
-  // Checking the option can scroll the sheet. Start high enough to keep the
-  // entire drag inside it and wait for the compositor scroll to reach the DOM.
+  // Swipe the length of the sheet without leaving its scrollable body.
   const { x, y, width, height } = await body.boundingBox();
   const offset = await body.evaluate(element => element.scrollTop);
   const inset = 12;
-  const distance = offset + 32;
-  assert.ok(offset > 0 && inset + distance < height, 'The hidden actions can be reached by dragging within the sheet');
+  const distance = height - inset * 2;
+  assert.ok(offset > 0 && offset + 32 <= distance, 'The hidden actions can be reached by dragging within the sheet');
   const client = await page.context().newCDPSession(page);
+  const touch = (type, delta) => client.send('Input.dispatchTouchEvent', {
+    type, touchPoints: delta === undefined ? [] : [{ x: x + width / 2, y: y + inset + delta }],
+  });
   try {
-    await client.send('Input.synthesizeScrollGesture', {
-      x: Math.round(x + width / 2), y: Math.round(y + inset), yDistance: distance, gestureSourceType: 'touch',
-    });
+    await touch('touchStart', 0);
+    for (const fraction of [0.2, 0.4, 0.6, 0.8, 1]) await touch('touchMove', distance * fraction);
+    await touch('touchEnd');
     await waitForScrollPosition('top');
   } finally {
     await client.detach();
