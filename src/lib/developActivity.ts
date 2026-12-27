@@ -4,9 +4,10 @@ import { STANDARD_EDIT_GAP_SECONDS } from './metrics';
 import { buildWhereClause } from './sqlQueryBuilder';
 
 const CUTOFFS = [60, STANDARD_EDIT_GAP_SECONDS, 300] as const;
+const DURATION_COLUMNS = CUTOFFS.map(cutoff => `develop_history_seconds_${cutoff}`);
 const HISTORY_COLUMNS = [
   'develop_history_steps', 'develop_history_tool_counts',
-  ...CUTOFFS.map(cutoff => `develop_history_seconds_${cutoff}`),
+  ...DURATION_COLUMNS,
 ];
 
 export function hasDevelopHistory(columns: ReadonlySet<string>): boolean {
@@ -59,12 +60,13 @@ export function buildDevelopActivityQuery(filters: GlobalFilters): string {
     MEDIAN(develop_history_seconds_${cutoff}) AS median_${cutoff}
   `);
 
-  // Keep the nested tool summaries in photos_raw, joining only the IDs from
-  // the filtered clean table. Expand the tool lists after counting photos.
+  // Use the same validated timings as Explorer. Join only the remaining
+  // history fields from photos_raw and expand the tools after counting photos.
   return `
     WITH matching AS MATERIALIZED (
-      SELECT cleaned.year, ${HISTORY_COLUMNS.map(column => `raw.${column}`).join(', ')}
-      FROM (SELECT id, year, is_video FROM photos_clean ${buildWhereClause(filters)}) cleaned
+      SELECT cleaned.year, raw.develop_history_steps, raw.develop_history_tool_counts,
+        ${DURATION_COLUMNS.map(column => `cleaned.${column}`).join(', ')}
+      FROM (SELECT id, year, is_video, ${DURATION_COLUMNS.join(', ')} FROM photos_clean ${buildWhereClause(filters)}) cleaned
       JOIN photos_raw raw USING (id)
       WHERE NOT cleaned.is_video
     )

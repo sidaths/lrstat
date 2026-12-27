@@ -362,7 +362,7 @@ export function buildCleanupViewSql(
   // missing measurement distinct from a genuine zero throughout analytics.
   const raw = options?.rawColumns;
   const fileExtension = raw?.has('file_extension') ? "NULLIF(TRIM(p.file_extension), '')" : 'NULL::VARCHAR';
-  const sourceFile = raw?.has('source_file_id') ? 'p.source_file_id' : 'NULL::BIGINT';
+  const sourceFile = raw?.has('source_file_id') ? 'CASE WHEN p.source_file_id > 0 THEN p.source_file_id END' : 'NULL::BIGINT';
   const fileSize = raw?.has('source_file_id') && raw.has('file_size_bytes')
     ? 'CASE WHEN p.source_file_id > 0 AND p.file_size_bytes > 0 THEN p.file_size_bytes END'
     : 'NULL::BIGINT';
@@ -1700,6 +1700,7 @@ other AS (
   FROM agg CROSS JOIN remainder_label
   WHERE NOT EXISTS (SELECT 1 FROM visible WHERE visible.x_val IS NOT DISTINCT FROM agg.x_val)
   GROUP BY label
+  HAVING COUNT(metric_val) > 0
 ),
 slices AS (
   SELECT *, NULL::VARCHAR AS remainder_label FROM visible

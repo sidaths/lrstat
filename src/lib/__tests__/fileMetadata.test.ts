@@ -112,6 +112,21 @@ describe('video file formats', () => {
 });
 
 describe('recorded file sizes and last exports', () => {
+  it('treats nonpositive source file IDs as missing', async () => {
+    const encoder = createPhotoArrowAccumulator();
+    const [photo] = createAnalyticsCatalog();
+    for (const [index, id] of [null, -1n, 0n, 1n].entries()) {
+      encoder.append({ ...photo, id: index + 1, source_file_id: id, file_size_bytes: 25_000_000n });
+    }
+    const { engine, close } = await openAnalyticsCatalog(encoder.finish());
+    try {
+      expect(await engine.queryCullingKpis(filters)).toMatchObject({ totalShots: 4, sourceFiles: 1, sizedFiles: 1 });
+      expect(await engine.querySourceSizeCoverage(filters)).toEqual({ knownFiles: 1, measuredFiles: 1, bytes: 25_000_000 });
+    } finally {
+      close();
+    }
+  });
+
   let engine: DuckDbEngine;
   beforeAll(async () => {
     const db = await openAnalyticsCatalog(catalog());

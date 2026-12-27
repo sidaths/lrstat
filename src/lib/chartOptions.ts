@@ -1096,8 +1096,9 @@ export function formatChartDataSummary(
     return `${formatDimensionCount(config.xDim, xCount)} × ${formatDimensionCount(config.yDim, yCount)} (${cellCount.toLocaleString()} ${cellCount === 1 ? 'cell' : 'cells'})`;
   }
 
-  const xCount = new Set(rows.map((r) => r.x_val)).size;
-  const pieOther = config.chartType === 'pie' && rows.find(row => row.series_is_remainder);
+  const plotted = config.chartType === 'pie' ? rows.filter(row => row.metric_val !== null) : rows;
+  const xCount = new Set(plotted.map((r) => r.x_val)).size;
+  const pieOther = config.chartType === 'pie' && plotted.find(row => row.series_is_remainder);
   const categorySummary = (topCategories ? 'Top ' : '') + formatDimensionCount(config.xDim, pieOther ? xCount - 1 : xCount);
   if (pieOther) return `${categorySummary} + ${pieOther.x_val}`;
   const seriesCount = new Set(rows.map((r) => r.series_val)).size;
@@ -2577,7 +2578,8 @@ export function buildSeriesOption(
         ],
       };
     }
-    const legendLayout = computeLegendLayout(categories, containerWidth);
+    const plottedCategories = totals.map(({ name }) => name);
+    const legendLayout = computeLegendLayout(plottedCategories, containerWidth);
     const option: EChartsOption = {
       color: tc.palette,
       tooltip: {
@@ -2588,7 +2590,7 @@ export function buildSeriesOption(
         extraCssText: tc.tooltipShadow,
         formatter: formatSlice,
       },
-      legend: buildLegendOption(categories, tc, containerWidth),
+      legend: buildLegendOption(plottedCategories, tc, containerWidth),
       series: [
         {
           type: 'pie',

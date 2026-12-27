@@ -32,8 +32,9 @@ describe('recorded Develop activity', () => {
       1: history([
         { tool: 'exposure', individual_count: 4, batch_count: 2 }, { tool: 'crop', individual_count: 1, batch_count: 0 },
       ], 8, 92, 92),
-      2: history([{ tool: 'exposure', individual_count: 0, batch_count: 5 }]),
+      2: history([{ tool: 'exposure', individual_count: 0, batch_count: 5 }], -8, Infinity, NaN),
       3: history([]),
+      4: { develop_history_seconds_60: 30, develop_history_seconds_120: 30, develop_history_seconds_300: 30 },
       6: history([
         { tool: 'contrast', individual_count: 1, batch_count: 0 }, { tool: 'exposure', individual_count: 1, batch_count: 0 },
       ], null, 90, 310),
