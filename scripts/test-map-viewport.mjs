@@ -680,8 +680,16 @@ test('MapLibre fills tall panels after zooming and centres the whole world on re
 
 test('ECharts draws both date-line spellings on the visible edge of a cached grid', async t => {
   const { page, errors, button, waitForItems } = await openMap(t, true, '?dateline');
+  // The subtitle can update before ECharts applies the grid. A pan during that gap gets reset by the pending render.
+  const waitForGrid = longitudes => page.waitForFunction(expected => {
+    const series = window.getChart()?.getOption()?.series?.[0];
+    if (series?.type !== 'scatter' || series.data.length !== expected.length) return false;
+    const actual = series.data.map(({ value }) => value[0]).sort((a, b) => a - b);
+    return actual.every((lon, i) => lon === expected[i]);
+  }, longitudes);
   await button('Clusters').click();
   await waitForItems(3);
+  await waitForGrid([-180, 150, 180]);
   await page.evaluate(() => {
     // Pan west without changing zoom. Only the western map edge remains in view.
     const chart = window.getChart();
@@ -690,6 +698,7 @@ test('ECharts draws both date-line spellings on the visible edge of a cached gri
     });
   });
   await waitForItems(2);
+  await waitForGrid([-180, -180, 150]);
   const drawn = await page.evaluate(() => {
     const chart = window.getChart();
     return chart.getOption().series[0].data.filter(({ value }) => {
