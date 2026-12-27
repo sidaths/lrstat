@@ -360,8 +360,8 @@ export function loadWorkspace(): WorkspaceConfig {
 
 // Imports must be validated before normalization. A missing section
 // keeps current settings, whereas a malformed one rejects the whole edit.
-export function parseWorkspaceImport(json: string, current: WorkspaceConfig): WorkspaceConfig {
-  const parsed = parseWorkspaceJson(json);
+export function parseWorkspaceImport(input: string | StoredWorkspace, current: WorkspaceConfig): WorkspaceConfig {
+  const parsed = typeof input === 'string' ? parseWorkspaceJson(input) : input;
   const version = workspaceSourceVersion(parsed);
   if (parsed.cleanupRules !== undefined) {
     if (version < CLEANUP_RULES_VERSION) throw new Error('Unsupported cleanup rules version.');

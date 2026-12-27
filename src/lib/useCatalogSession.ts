@@ -23,6 +23,7 @@ import {
 } from './workspacePublication';
 import {
   loadWorkspace, parseWorkspaceImport, parseWorkspaceJson, recoverySource, restoreWorkspace, saveWorkspace,
+  workspaceSourceVersion, WORKSPACE_VERSION,
 } from './workspaceStore';
 
 export interface BootLoadState {
@@ -116,6 +117,8 @@ export interface WorkspaceImportPreview {
   next: WorkspaceConfig;
   original: string;
   temporary: boolean;
+  migratedFrom?: number;
+  blocked?: string;
 }
 
 // One session owns the live DuckDB worker, cache publication, workspace and
@@ -250,7 +253,7 @@ export function useCatalogSession(
   }, [recoveryGuard]);
 
   async function openTemporarily() {
-    if (!recovery?.source) return;
+    if (!recovery?.source || pending.current) return;
     const { source, original, invalid, guard } = recovery;
     await run('workspace', async () => {
       const temporary = { ...workspace, cleanupRules: invalid.disableInvalid(workspace.cleanupRules) };
@@ -279,11 +282,10 @@ export function useCatalogSession(
         workspaceWrite().save(workspace);
         setRecovery(undefined);
       }));
-      return;
-    } catch {
-      // Access to browser storage may have changed since opening.
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : 'Check available browser storage and try again.';
+      setRecovery({ ...recovery, error: detail });
     }
-    setRecovery({ ...recovery, error: 'Could not save the workspace. Check available browser storage and try again.' });
   }
 
   async function openSample(signal?: AbortSignal) {
@@ -338,15 +340,28 @@ export function useCatalogSession(
     return run('workspace', async () => {
       const json = await file.text();
       guard?.check();
+      const parsed = parseWorkspaceJson(json);
+      const version = workspaceSourceVersion(parsed);
       const temporary = Boolean(recovery && !recovery.source);
-      const { current, original } = temporary
-        ? { current: workspace, original: JSON.stringify(workspace) }
-        : await withWorkspaceLock(() => workspaceWrite());
-      const next = parseWorkspaceImport(json, current);
+      const write = temporary ? undefined : await withWorkspaceLock(() => workspaceWrite());
+      const current = write?.current ?? workspace;
+      const original = write?.original ?? JSON.stringify(workspace);
+      const next = parseWorkspaceImport(parsed, current);
+      guard?.check();
+      const preview = {
+        current, next, original, temporary,
+        migratedFrom: Array.isArray(parsed.savedCharts) && parsed.savedCharts.length > 0 &&
+          version > 0 && version < WORKSPACE_VERSION ? version : undefined,
+      };
+      try {
+        write?.checkSave(next);
+      } catch (error) {
+        return { ...preview, blocked: error instanceof Error ? error.message : String(error) };
+      }
       const engine = await loadCatalogEngine();
       await engine.validateWorkspaceRules(next.cleanupRules, decisionsFor(catalog?.id ?? '', next.lensProfiles));
       guard?.check();
-      return { current, next, original, temporary };
+      return preview;
     });
   }
 
@@ -596,18 +611,24 @@ export function useCatalogSession(
       if (board && card) setRemovedCards(previous => recordCardRemoval(previous, boardId, board.charts, card));
     }
     try {
-      if (recovery) {
+      if (recovery && !recovery.source) {
         const patch = preferencePatch(update, workspace, workspace);
         setWorkspace(prev => syncPreferences(prev, { ...prev, ...patch }));
         rememberRemoval(workspace);
         return true;
       }
-      await withWorkspaceLock(() => {
+      const persist = () => withWorkspaceLock(() => {
         const write = workspaceWrite();
         try {
           const patch = preferencePatch(update, workspace, write.current);
           const next = { ...write.current, ...patch };
-          if (Object.keys(patch).length) write.save(next);
+          if (Object.keys(patch).length) {
+            const saved = write.save(next);
+            // Edits made here still belong to the saved workspace. Advance
+            // the recovery base for our own write while detecting other tabs.
+            setRecovery(current => current?.source && current.original === write.original
+              ? { ...current, original: saved } : current);
+          }
           rememberRemoval(write.current);
           setWorkspace(prev => syncSessionPreferences(prev, next));
         } catch (error) {
@@ -615,6 +636,10 @@ export function useCatalogSession(
           throw error;
         }
       });
+      // A durable preference edit can advance the original recovery bytes.
+      // Finish that edit before allowing the temporary catalog to capture them.
+      if (recovery?.source) await run('workspace', persist);
+      else await persist();
       return true;
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Could not save the workspace.';

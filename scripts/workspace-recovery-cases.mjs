@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { holdWorkspaceLock } from './workspace-lock.mjs';
 
 const button = (page, name) => page.getByRole('button', { name, exact: true });
 const stored = page => page.evaluate(() => localStorage.getItem('lrstat.workspace.v1'));
@@ -96,6 +97,60 @@ export function registerWorkspaceRecoveryTests({
     await page.getByRole('alert').filter({ hasText: /another tab|workspace changed/i }).first().waitFor();
     assert.equal(await stored(page), raw);
     assert.equal(await button(page, 'Save recovered workspace').isVisible(), true);
+  });
+
+  test('a queued pre-open preference change finishes before recovery can open', async t => {
+    const page = await openApp(t);
+    const { raw } = await seed(page);
+    await selectFile(page, snapshot('Selected.lrstat', 3));
+    const open = page.locator('button').filter({ hasText: /^Open temporarily$/ });
+    await open.waitFor();
+
+    await holdWorkspaceLock(page, async () => {
+      await button(page, 'More actions').click();
+      await page.getByRole('menuitemradio', { name: 'Dark', exact: true }).click();
+      await page.waitForFunction(async () => (await navigator.locks.query()).pending
+        .some(lock => lock.name === 'lrstat.workspace.v1'));
+      assert.equal(await stored(page), raw);
+      assert.equal(await open.isDisabled(), true, 'Recovery must wait for its pending preference write');
+    });
+    await page.waitForFunction(() => JSON.parse(localStorage.getItem('lrstat.workspace.v1')).theme === 'dark');
+    await page.keyboard.press('Escape');
+    const original = await stored(page);
+    await openTemporarily(page, original, '(?=Canon)');
+    const download = page.waitForEvent('download');
+    await button(page, 'Download original workspace').click();
+    assert.equal(await readFile(await (await download).path(), 'utf8'), original);
+    const save = button(page, 'Save recovered workspace');
+    await save.click();
+    await save.waitFor({ state: 'hidden' });
+    await page.reload();
+    await page.locator('html[data-theme="dark"]').waitFor();
+    const saved = await readWorkspace(page);
+    assert.equal(saved.theme, 'dark');
+    assert.equal(saved.cleanupRules.camera.regexes[1].enabled, false);
+  });
+
+  test('a pre-open preference edit cannot adopt a recovery base changed by another tab', async t => {
+    const page = await openApp(t);
+    const { raw } = await seed(page);
+    await selectFile(page, snapshot('Selected.lrstat', 3));
+    await button(page, 'Open temporarily').waitFor();
+    await renameChartInOtherTab(page);
+    await button(page, 'More actions').click();
+    await page.getByRole('menuitemradio', { name: 'Dark', exact: true }).click();
+    await page.waitForFunction(() => JSON.parse(localStorage.getItem('lrstat.workspace.v1')).theme === 'dark');
+    await page.keyboard.press('Escape');
+
+    const latest = await stored(page);
+    await openTemporarily(page, latest, '(?=Canon)');
+    const download = page.waitForEvent('download');
+    await button(page, 'Download original workspace').click();
+    assert.equal(await readFile(await (await download).path(), 'utf8'), raw);
+    await button(page, 'Save recovered workspace').click();
+    await page.getByRole('alert').filter({ hasText: 'The saved workspace changed in another tab.' }).waitFor();
+    assert.equal(await stored(page), latest);
+    assert.equal((await readWorkspace(page)).dashboards[0].charts[0].title, 'New title from another tab');
   });
 
   test('workspace recovery keeps a cached catalog usable across a failed save and two reloads', async t => {

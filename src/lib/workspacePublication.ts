@@ -90,9 +90,22 @@ export function workspaceWrite() {
   const current = restoreWorkspace(parsed);
   let written: string | undefined;
   let previousBackup: string | null | undefined;
+  function checkSave(next: WorkspaceConfig) {
+    // Other app versions may know fields or charts that this one cannot
+    // display. Keep untouched sections intact and refuse a lossy edit.
+    if (sourceVersion < WORKSPACE_VERSION || next.dashboards !== current.dashboards ||
+        next.dashboardNavigation !== current.dashboardNavigation) {
+      assertDashboardsReadable(parsed, current);
+    }
+    if (sourceVersion >= CLEANUP_RULES_VERSION && next.savedSelections !== current.savedSelections &&
+        Array.isArray(parsed.savedSelections) && parsed.savedSelections.length !== current.savedSelections?.length) {
+      throw new Error('This workspace contains unreadable selections. Export it before replacing them.');
+    }
+  }
   return {
     original,
     current,
+    checkSave,
     exportConfig() {
       assertDashboardsReadable(parsed, current);
       const { savedCharts: _legacy, ...extra } = parsed;
@@ -102,13 +115,9 @@ export function workspaceWrite() {
       // Another version of the app, or a browser without Web Locks, may
       // have changed storage during the asynchronous table rebuild.
       if (localStorage.getItem(WORKSPACE_STORAGE_KEY) !== original) throw new Error(keepBackup ? STALE_REPLACEMENT : changed);
-      // Other app versions may know fields or charts that this one cannot
-      // display. Keep untouched sections intact and refuse a lossy board edit.
+      checkSave(next);
       const dashboardsChanged = next.dashboards !== current.dashboards;
       const navigationChanged = next.dashboardNavigation !== current.dashboardNavigation;
-      if (sourceVersion < WORKSPACE_VERSION || dashboardsChanged || navigationChanged) {
-        assertDashboardsReadable(parsed, current);
-      }
       const { savedCharts: _legacy, ...persisted } = parsed;
       const output = { ...persisted, ...next };
       if (sourceVersion === WORKSPACE_VERSION) {
@@ -122,9 +131,6 @@ export function workspaceWrite() {
       }
       if (sourceVersion >= CLEANUP_RULES_VERSION) {
         if (next.savedSelections === current.savedSelections) output.savedSelections = parsed.savedSelections;
-        else if (Array.isArray(parsed.savedSelections) && parsed.savedSelections.length !== current.savedSelections?.length) {
-          throw new Error('This workspace contains unreadable selections. Export it before replacing them.');
-        }
         if (next.lensProfiles === current.lensProfiles) output.lensProfiles = parsed.lensProfiles;
         if (next.lensSpecs === current.lensSpecs) output.lensSpecs = parsed.lensSpecs;
         if (next.cleanupRules === current.cleanupRules) output.cleanupRules = parsed.cleanupRules ?? next.cleanupRules;
@@ -146,6 +152,7 @@ export function workspaceWrite() {
       } catch {
         throw new Error(unavailable);
       }
+      return json;
     },
     rollback() {
       if (written !== undefined) {
