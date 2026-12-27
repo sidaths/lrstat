@@ -192,13 +192,13 @@ export function ActivityCalendarCard({
       if (!anchor.matches(':focus-visible')) setInspected(current => current?.anchor === anchor ? undefined : current);
     }, 140);
   }
-  // A link, history change or filter can replace the grid without sending
-  // pointerleave to the old cells or legend.
+  // A link, filter or fullscreen change can replace or move the grid
+  // without sending pointerleave to the old cells or legend.
   useEffect(() => {
     setInspected(undefined);
     setLegend(undefined);
     return () => clearTimeout(hideTimer.current);
-  }, [period, metric, filters, range]);
+  }, [period, metric, filters, range, fullscreen.isFullscreen]);
   useLayoutEffect(() => {
     if (body.current) body.current.scrollTop = 0;
   }, [period, metric]);
@@ -330,8 +330,15 @@ export function ActivityCalendarCard({
         disabled={outside}
         aria-label={`${calendarPeriodLabel(date)}, ${statusFor(date, outside ? undefined : n)}`}
         aria-describedby={preview?.cell === date ? tooltipId : undefined}
-        onPointerEnter={event => {
-          if (event.pointerType !== 'touch') inspect(event.currentTarget, { x: event.clientX, y: event.clientY });
+        onPointerMove={event => {
+          // A cell can move beneath a stationary pointer when fullscreen
+          // opens. Wait for actual movement before displaying its preview.
+          if (event.pointerType === 'touch') return;
+          if (preview?.anchor === event.currentTarget && preview.point) {
+            cancelHide();
+            return;
+          }
+          inspect(event.currentTarget, { x: event.clientX, y: event.clientY });
         }}
         onPointerLeave={event => hidePreview(event.currentTarget)}
         onFocus={event => {

@@ -762,6 +762,25 @@ test('Explorer Calendar links its color scale to the hovered count even without 
   await highlighted.waitFor({ state: 'hidden' });
   await indicator.waitFor({ state: 'hidden' });
 
+  await page.clock.install();
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+  await cell.hover();
+  await tooltip.filter({ hasText: /11 photos/ }).waitFor();
+  const cellBounds = await cell.boundingBox();
+  await page.mouse.move(2, 2);
+  assert.equal(await cell.evaluate(el => el.matches(':hover')), false);
+  await page.mouse.move(cellBounds.x + cellBounds.width / 2, cellBounds.y + cellBounds.height / 2);
+  assert.equal(await cell.evaluate(el => el.matches(':hover')), true);
+  await page.clock.fastForward(180);
+  assert.equal(await tooltip.isVisible(), true);
+  const adjacent = card.locator('.activity-calendar-periods button').nth(1);
+  await adjacent.hover();
+  await tooltip.filter({ hasText: /23 photos/ }).waitFor();
+  await page.mouse.move(2, 2);
+  await page.clock.fastForward(180);
+  await tooltip.waitFor({ state: 'hidden' });
+  await page.clock.resume();
+
   const scale = page.getByRole('group', { name: 'Color scaling mode' });
   const fill = () => cell.evaluate(el => getComputedStyle(el).backgroundColor);
   const adaptive = await fill();
@@ -778,6 +797,35 @@ test('Explorer Calendar links its color scale to the hovered count even without 
   await page.evaluate(() => { location.hash = '#/explorer?sample=1&e.type=calendar&e.period=2024-01&e.by=none'; });
   await card.locator('.activity-calendar-days').waitFor();
   await indicator.waitFor({ state: 'hidden' });
+});
+
+test('Calendar fullscreen closes on Escape without first previewing a tile under the cursor', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=calendar&e.period=all');
+  await page.setViewportSize({ width: 1440, height: 800 });
+  const calendar = page.locator('.activity-calendar-card');
+  const decade = calendar.getByRole('button', { name: '2020s, 3,119 photos' });
+  await decade.waitFor();
+  const expand = button(calendar, 'View Activity Calendar full screen');
+  const exit = button(calendar, 'Exit full screen for Activity Calendar');
+  await expand.click();
+  await exit.and(page.locator(':focus')).waitFor();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await page.keyboard.press('Escape');
+  await expand.and(page.locator(':focus')).waitFor();
+
+  await decade.click();
+  const year = calendar.getByRole('button', { name: /^2024, [\d,]+ photos$/ });
+  await year.waitFor();
+  await expand.click();
+  await page.keyboard.press('Tab');
+  await year.focus();
+  const tooltip = page.getByRole('tooltip');
+  await tooltip.waitFor();
+  await page.keyboard.press('Escape');
+  await tooltip.waitFor({ state: 'hidden' });
+  await exit.waitFor();
+  await page.keyboard.press('Escape');
+  await expand.and(page.locator(':focus')).waitFor();
 });
 
 test('Explorer Calendar shows selection breakdowns on hover and focus and saves them to the Board', async t => {
