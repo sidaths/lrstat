@@ -1109,16 +1109,34 @@ test('Develop tool colours and percentage scale persist when batches reorder too
   assert.equal(outside.max, 80);
   assert.equal(new Set(Object.values(outside.colours)).size, 3);
   await echarts.dispose();
+
+  const switchToTable = tool.getByRole('group', { name: 'Tool use view', exact: true });
+  const region = tool.getByRole('region', { name: 'Recorded Develop Tool Use by Capture Year', exact: true });
+  await switchToTable.getByRole('button', { name: 'Table', exact: true }).click();
+  await region.getByRole('rowheader', { name: '2024' }).waitFor();
+  assert.equal(await tool.evaluate(el => el.clientWidth > el.parentElement.clientWidth * 0.9), true);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const first = region.getByRole('rowheader', { name: '2024' });
+  const before = (await first.boundingBox()).x;
+  await region.focus();
+  await page.keyboard.press('ArrowRight');
+  await page.waitForFunction(el => el.scrollLeft > 0, await region.elementHandle());
+  assert.ok(Math.abs((await first.boundingBox()).x - before) < 2);
+  await page.keyboard.press('Tab');
+  await region.getByRole('button', { name: 'Sort by Capture year', exact: true }).and(page.locator(':focus')).waitFor();
 });
 
-test('city, shoot and collection bars and labels toggle their filters', async t => {
+test('country, city, shoot and collection bars and labels toggle their filters', async t => {
   const page = await openApp(t, '#/travel', { viewport: { width: 390, height: 844 } });
   const longShoot = 'Winter shoot at the northern ridge & the village, first afternoon';
   const longCollection = 'Prints for the summer exhibition + festival, selected photographs';
   const count = 22;
+  const countries = ['Canada', 'France', 'Italy', 'Spain', 'Germany', 'Japan', 'India', 'Kenya', 'Finland',
+    'Norway', 'Sweden', 'Chile', 'Peru', 'Brazil', 'Australia', 'Belgium', 'Thailand', 'Vietnam'];
   await selectFile(page, snapshot('Shoots and collections.lrstat', count, {
     capture_time: Array.from({ length: count }, (_, i) => `${2014 + i % 11}-01-01T12:00:00`),
     city: Array.from({ length: count }, (_, i) => i < 11 ? 'Sample city' : 'Another city'),
+    country_raw: Array.from({ length: count }, (_, i) => countries[i % countries.length]),
     shoot_name: Array.from({ length: count }, (_, i) => i < 11 ? 'Sample shoot' : longShoot),
     collections: Array.from({ length: count }, (_, i) => [i < 11 ? 'Sample collection' : longCollection]),
     is_video: Array(count).fill(false),
@@ -1182,6 +1200,17 @@ test('city, shoot and collection bars and labels toggle their filters', async t 
     await page.waitForURL(url => !new URLSearchParams(url.hash.split('?')[1]).has(key));
   }
 
+  const countryHost = page.locator('.card').filter({
+    has: page.getByRole('heading', { name: 'Top Countries', exact: true }),
+  }).locator('.chart-host');
+  await countryHost.locator('canvas').first().waitFor();
+  await page.waitForFunction(async ({ host, countries }) => {
+    const { echarts } = await import('/src/lib/echartsCore.ts');
+    const display = echarts.getInstanceByDom(host)?.getZr().storage.getDisplayList(true)
+      .filter(item => !item.ignore && !item.invisible).map(item => item.style?.text);
+    return countries.every(country => display?.includes(country));
+  }, { host: await countryHost.elementHandle(), countries });
+  await toggle('Top Countries', 'Canada', 'country');
   await toggle('Top Shoots / Trips', 'Sample shoot', 'shoot');
   await toggle('Top Cities', 'Sample city', 'city');
   await toggle('Top Shoots / Trips', longShoot, 'shoot', { compressed: true });
@@ -1306,8 +1335,17 @@ test('oversized Explorer plots keep the full table and CSV, including unmeasured
   await page.getByRole('button', { name: 'Show Top 10 + Other', exact: true }).click();
   await page.locator('button[title="Save chart screenshot (PNG)"]:enabled').waitFor();
 
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.evaluate(() => { location.hash = '#/explorer?e.type=heatmap&e.x=city&e.y=year&e.m=avg_iso'; });
-  await page.getByRole('status').getByText(/This heatmap has 121 columns × 1 row\./).waitFor();
+  const message = page.getByRole('status').getByText(/This heatmap has 121 columns × 1 row\./);
+  await message.waitFor();
+  assert.equal(await message.evaluate(el => {
+    const area = el.closest('.card').getBoundingClientRect();
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const lines = [...range.getClientRects()];
+    return lines.length > 1 && lines.every(line => line.left >= area.left && line.right <= area.right);
+  }), true);
   assert.equal(await png.isDisabled(), true);
   const show = page.getByRole('button', { name: 'Show underlying data table' });
   if (await show.isVisible()) await show.click();
@@ -1319,6 +1357,55 @@ test('oversized Explorer plots keep the full table and CSV, including unmeasured
   await page.getByRole('button', { name: 'Show up to 24 columns', exact: true }).click();
   await page.locator('button[title="Save chart screenshot (PNG)"]:enabled').waitFor();
   assert.equal((await downloadCsv()).length, 24);
+});
+
+test('narrow Gear histograms and hour charts keep the plotted axes readable', async t => {
+  const page = await openApp(t, '#/gear', { viewport: { width: 1000, height: 900 }, reducedMotion: 'reduce' });
+  const hours = Array.from({ length: 24 }, (_, i) => i);
+  const bucket = (labels) => hours.map(i => labels[i % labels.length]);
+  const epochHour = Date.UTC(2024, 0, 1) / 3_600_000;
+  await selectFile(page, snapshot('Wide exposure range.lrstat', 24, {
+    capture_time: hours.map(i => `2024-01-01T${String(i).padStart(2, '0')}:15:00`),
+    activity_hours: hours.map(i => [{ epoch_hour: epochHour + i, develop_actions: 0, export_events: i + 1 }]),
+    is_video: hours.map(() => false),
+    is_virtual_copy: hours.map(() => false),
+    aperture_bucket: bucket(['<=f/1.4', 'f/1.8–2.0', 'f/2.2–2.8', 'f/3.2–4.0', 'f/4.5–5.6',
+      'f/6.3–8.0', 'f/9–11', 'f/13–16', 'f/18+']),
+    iso_bucket: bucket(['<=100', '125–200', '250–400', '500–800', '1000–1600', '2000–3200', '4000–6400', '8000+']),
+    shutter_seconds: bucket([1 / 8000, 1 / 1000, 1 / 250, 1 / 60, 1 / 10, 0.5, 2, 15]),
+  }));
+  const paintedTicks = async panel => {
+    await panel.locator('button[title="Save chart screenshot (PNG)"]:enabled').waitFor();
+    return panel.locator('.chart-host').evaluate(async host => {
+      const { echarts } = await import('/src/lib/echartsCore.ts');
+      const chart = echarts.getInstanceByDom(host);
+      const [axis] = chart.getOption().xAxis;
+      const ticks = chart.getZr().storage.getDisplayList(true).flatMap(item => {
+        if (item.ignore || item.invisible || !axis.data.includes(item.style?.text)) return [];
+        const rect = item.getBoundingRect().clone();
+        rect.applyTransform(item.getComputedTransform());
+        return [{ label: item.style.text, x: rect.x, right: rect.x + rect.width }];
+      }).sort((a, b) => a.x - b.x);
+      return { count: axis.data.length, ticks };
+    });
+  };
+  for (const title of ['Aperture Distribution', 'Shutter Speed Distribution', 'ISO Sensitivity Distribution']) {
+    const panel = page.locator('.card').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
+    const { count, ticks } = await paintedTicks(panel);
+    assert.ok(count >= 8);
+    assert.equal(new Set(ticks.map(tick => tick.label)).size, count, title);
+  }
+  await page.setViewportSize({ width: 425, height: 844 });
+  for (const metric of ['count', 'export_events']) {
+    await page.evaluate(metric => { location.hash = `#/explorer?e.type=line&e.x=hour&e.m=${metric}&e.sort=dim_asc`; }, metric);
+    const preview = page.locator('.explorer-preview');
+    await preview.getByRole('heading', { name: metric === 'count' ? /Hour of Day/ : /Export Hour/ }).waitFor();
+    const { count, ticks } = await paintedTicks(preview);
+    assert.equal(count, 24);
+    assert.ok(ticks.length >= 5);
+    assert.ok(ticks.every((tick, index) => index === 0 || ticks[index - 1].right <= tick.x),
+      `overlapping hour ticks in ${metric}: ${JSON.stringify(ticks)}`);
+  }
 });
 
 test('Locations combines short lists and narrows a shared city name by country', async t => {

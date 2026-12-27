@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
+import { selectFile } from './browser/catalog-actions.mjs';
 
 const card = (page, name) => page.locator('section.card').filter({
   has: page.getByRole('heading', { name, exact: true }),
@@ -55,6 +56,20 @@ function clearScale(frame, pattern) {
   assert.ok(gap >= 3, `only ${gap.toFixed(1)} px between ticks and scale`);
   assert.ok(frame.scale.bottom <= frame.height, 'clipped colour scale');
   return ticks;
+}
+
+async function heatmapColumns(plot) {
+  const frame = await painted(plot);
+  const expected = await plot.evaluate(async el => {
+    const { echarts } = await import('/src/lib/echartsCore.ts');
+    const [axis] = echarts.getInstanceByDom(el).getOption().xAxis;
+    return axis.data.map(label => axis.axisLabel.formatter?.(label) ?? label);
+  });
+  const ticks = frame.labels.filter(label => expected.includes(label.text)).sort((a, b) => a.x - b.x);
+  inside(frame, ticks);
+  assert.ok(frame.scale.y - Math.max(...ticks.map(tick => tick.bottom)) >= 3);
+  assert.ok(ticks.every((tick, index) => index === 0 || tick.x >= ticks[index - 1].right - 1), JSON.stringify(ticks));
+  return ticks.map(tick => tick.text);
 }
 
 async function scrollSeriesList(list, input) {
@@ -138,30 +153,42 @@ async function checkExport(page, panel, frame, dark) {
   assert.ok(Math.abs(image.centre - image.target) < 2, JSON.stringify(image));
 }
 
-export function registerChartVisualTests(openApp) {
+export function registerChartVisualTests(openApp, snapshot) {
   const sample = '#/overview?sample=1';
   test('chart visuals · twelve city labels fit on desktop and stay readable on a phone', async t => {
     const route = '#/explorer?sample=1&e.type=heatmap&e.x=city&e.y=year&e.hx=12&e.hy=6&e.hxs=frequency_desc&e.hys=dim_desc';
     const page = await openApp(t, route, { viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
     const plot = page.locator('.explorer-layout .chart-host');
-    const cityTicks = async () => {
-      const frame = await painted(plot);
-      const expected = await plot.evaluate(async el => {
-        const { echarts } = await import('/src/lib/echartsCore.ts');
-        const [axis] = echarts.getInstanceByDom(el).getOption().xAxis;
-        return axis.data.map(label => axis.axisLabel.formatter?.(label) ?? label);
-      });
-      const ticks = frame.labels.filter(label => expected.includes(label.text)).sort((a, b) => a.x - b.x);
-      inside(frame, ticks);
-      assert.ok(frame.scale.y - Math.max(...ticks.map(tick => tick.bottom)) >= 3);
-      assert.ok(ticks.every((tick, index) => index === 0 || tick.x >= ticks[index - 1].right - 1));
-      return ticks.map(tick => tick.text);
-    };
-    assert.equal((await cityTicks()).length, 12);
+    assert.equal((await heatmapColumns(plot)).length, 12);
     await page.setViewportSize({ width: 390, height: 844 });
-    assert.ok((await cityTicks()).length < 12);
+    assert.ok((await heatmapColumns(plot)).length < 12);
     await page.setViewportSize({ width: 1280, height: 900 });
-    assert.equal((await cityTicks()).length, 12);
+    assert.equal((await heatmapColumns(plot)).length, 12);
+  });
+
+  test('chart visuals · similar lens names retain distinguishing text without overlapping', async t => {
+    const route = '#/explorer?e.type=heatmap&e.x=lens&e.y=camera';
+    const page = await openApp(t, route, { viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
+    const lenses = Array.from({ length: 10 }, (_, i) => `North Optics ${i + 30}mm Prime Professional Edition`);
+    await selectFile(page, snapshot('Similar lens names.lrstat', lenses.length, {
+      capture_time: lenses.map(() => '2024-06-01T12:00:00'),
+      lens_raw: lenses,
+      camera_raw: lenses.map((_, i) => i % 2 ? 'Camera A' : 'Camera B'),
+      is_video: lenses.map(() => false),
+      is_virtual_copy: lenses.map(() => false),
+    }));
+    const plot = page.locator('.explorer-layout .chart-host');
+    const check = async (minimum, maximum = minimum) => {
+      const labels = await heatmapColumns(plot);
+      assert.ok(labels.length >= minimum && labels.length <= maximum, JSON.stringify(labels));
+      assert.equal(new Set(labels).size, labels.length);
+      assert.ok(labels.every(label => /3[0-9]mm/.test(label)), JSON.stringify(labels));
+    };
+    await check(10);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await check(4, 9);
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await check(10);
   });
   for (const [width, theme] of [[390, 'dark'], [1320, 'light']]) {
     const options = {

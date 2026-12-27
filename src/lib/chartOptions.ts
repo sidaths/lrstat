@@ -841,30 +841,41 @@ function categoryLabelFormatter(labels: readonly string[], width: number) {
 function layoutHeatmapColumns(labels: readonly string[], left: number, availableWidth?: number) {
   let rotate = labels.length > 12 ? 30 : 0;
   let width = rotate ? 84 : undefined;
-  let interval: 0 | 'auto' = 'auto';
-  const longest = labels.reduce((max, label) => Math.max(max, measureChartTextWidth(label)), 0);
+  let interval: number | 'auto' = 'auto';
+  let formatter: ((label: string) => string) | undefined;
+  const labelWidths = labels.map(measureChartTextWidth);
+  const longest = labelWidths.reduce((max, size) => Math.max(max, size), 0);
+  let widestDisplay: number | undefined;
   if (availableWidth && labels.length) {
     const step = (availableWidth - left - HEATMAP_RIGHT) / labels.length;
     const angle = longest <= step - 6 ? 0 : 35;
     const radians = angle * Math.PI / 180;
-    // Allow for the horizontal projection of both the text and its line
-    // height. If the budget is too short to be readable, retain tick culling.
     const budget = Math.floor((step - 6 - 14 * Math.sin(radians)) / Math.cos(radians));
-    if (budget >= Math.min(36, longest)) {
+    if (step > 0 && budget < 84 && labelWidths.filter(size => size > 120).length > 1) {
+      // Give long names room for identifying text. Space their rotated
+      // bounds apart horizontally, even if that means painting fewer ticks.
+      rotate = 60;
+      width = 120;
+      const formatColumn = categoryLabelFormatter(labels, width);
+      formatter = formatColumn;
+      widestDisplay = labels.reduce((max, label) => Math.max(max, measureChartTextWidth(formatColumn(label))), 0);
+      const horizontalSpan = widestDisplay * 0.5 + 14 * Math.sin(Math.PI / 3);
+      interval = Math.max(0, Math.ceil((horizontalSpan + 6) / step) - 1);
+    } else if (budget >= Math.min(36, longest)) {
       rotate = angle;
       width = Math.min(130, budget);
       interval = 0;
     }
   }
   const bottom = HEATMAP_BOTTOM + (rotate && width !== undefined
-    ? Math.ceil(Math.min(width, longest) * (rotate === 30 ? 0.5 : Math.sin(rotate * Math.PI / 180)))
+    ? Math.ceil((widestDisplay ?? Math.min(width, longest)) * Math.sin(rotate * Math.PI / 180))
     : 0);
   return {
     bottom,
     axisLabel: {
       rotate, interval, width, overflow: width === undefined ? undefined : 'truncate' as const,
-      hideOverlap: interval === 0,
-      formatter: width === undefined ? undefined : categoryLabelFormatter(labels, width),
+      hideOverlap: interval !== 'auto',
+      formatter: formatter ?? (width === undefined ? undefined : categoryLabelFormatter(labels, width)),
     },
   };
 }
@@ -2775,17 +2786,24 @@ export function buildSeriesOption(
 
   const hourly = isLine && config.xDim === 'hour';
   const ratingAxis = !isHorizontal && config.xDim === 'rating';
-  const hasRotatedX = !isHorizontal && !hourly && orderedCategories.length > 12;
+  const rankedPlaces = isHorizontal && (config.xDim === 'country' || config.xDim === 'city');
+  const exifHistogram = config.chartType === 'bar' && orderedCategories.length >= 4 && [
+    'focal_length_bucket', 'focal_length_35mm_bucket', 'aperture_bucket',
+    'aperture_35mm_bucket', 'shutter_bucket', 'iso_bucket',
+  ].some(dimension => dimension === config.xDim);
+  const hasRotatedX = exifHistogram || (!isHorizontal && !hourly && orderedCategories.length > 12);
   const categoryAxis: XAXisComponentOption | YAXisComponentOption = {
     type: 'category',
     data: orderedCategories,
     axisLabel: {
       color: tc.text,
       fontSize: ratingAxis || (isHorizontal && orderedCategories.length > 20) ? 11 : 12,
-      rotate: hasRotatedX ? 32 : 0,
+      rotate: exifHistogram ? 45 : hasRotatedX ? 32 : 0,
       width: 130,
       overflow: 'truncate',
       ...(isHorizontal && { formatter: categoryLabelFormatter(orderedCategories, 130) }),
+      ...(rankedPlaces || exifHistogram ? { interval: 0, hideOverlap: true } : {}),
+      ...(hourly && { hideOverlap: true }),
       // There are at most six distinct ratings. The auto interval uses the
       // width of “Unrated” for every step and can drop short star labels.
       ...(ratingAxis && { interval: 0, formatter: (value: string) => value.replace(STAR_RATING_RE, '$1★') }),
@@ -2829,7 +2847,7 @@ export function buildSeriesOption(
 
   const legendLayout =
     seriesNames.length > 1 ? computeLegendLayout(seriesNames, containerWidth) : null;
-  const gridBottom = legendLayout
+  const gridBottom = (legendLayout
     ? legendLayout.rows === 2
       ? hasRotatedX
         ? 96
@@ -2839,7 +2857,7 @@ export function buildSeriesOption(
         : 46
     : hasRotatedX
       ? 64
-      : 34;
+      : 34) + (exifHistogram ? 24 : 0);
 
   const tooltipLabel = config.metric === 'pick_rate' ? 'Pick rate'
     : config.metric === 'rated_3_plus_rate' ? '3★+ rate'

@@ -380,8 +380,8 @@ export function ExplorerView({
     : config.xDim === 'hour' ? 'Median Capture Time'
     : `Median ${xLabel.replace(/ Bucket$/, '')}`;
   const referenceHelp = config.metric === 'develop_actions'
-    ? 'Use the UTC hours of recorded Develop actions, weighted by the number of actions.'
-    : config.metric === 'export_events' ? 'Use the UTC hours of recorded exports, including repeated exports of a photo.'
+    ? 'Find the median UTC date, counting each recorded Develop action once.'
+    : config.metric === 'export_events' ? 'Find the median UTC date, including repeat exports of the same photo.'
     : reference === 'y' ? 'Use individual photo readings across the series.'
     : 'Use the distribution of photos along the X axis.';
   const bLabel =
@@ -660,6 +660,7 @@ export function ExplorerView({
           </div>
           <p id="exp-subject-detail" className="explorer-subject-detail">
             {editTime ? 'Estimated time spent editing the selected photos. Dates filter by capture.' : SUBJECTS[subject].detail}
+            {editTime && filters.editStatus === 'unedited' && ' Reset photos can still have an estimate from prior edits.'}
             {activity !== 'captures' && !capabilities[activity] && ' Reimport the Lightroom catalog to include dated activity.'}
           </p>
         </section>

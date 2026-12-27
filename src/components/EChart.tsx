@@ -865,13 +865,15 @@ export function EChartCard({
           blockSize,
           flex: !bare && isFullscreen ? 1 : undefined,
           display: 'grid',
+          gridTemplateColumns: 'minmax(0, 1fr)',
           placeItems: 'center',
           textAlign: 'center',
+          overflowWrap: 'anywhere',
           paddingInline: 16,
           color: 'var(--text-muted)',
         }}
       >
-        <div className="chart-empty">
+        <div className="chart-empty" style={{ maxInlineSize: '100%' }}>
           <span>{emptyMessage}</span>
           {emptyAction}
         </div>

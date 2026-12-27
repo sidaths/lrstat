@@ -110,7 +110,7 @@ function CountryRankChart({
   const { media } = filters;
   const option = useMemo(() => buildSeriesOption({ ...config, media }, rows, theme), [config, media, rows, theme]);
   const measure = config.metric === 'distinct_days' ? 'shooting days' : MEDIA_NOUNS[media].toLowerCase();
-  const clickLabel = selectedCountry ? 'click again to clear the country filter' : 'click a bar to filter by country';
+  const clickLabel = selectedCountry ? 'select again to clear the country filter' : 'select a bar or label to filter by country';
   return (
     <EChartCard
       title={COUNTRY_TITLE}
@@ -120,7 +120,7 @@ function CountryRankChart({
       emptyMessage={issue ?? (!loading && rows.length === 0 ? NO_COUNTRIES : undefined)}
       headerRight={viewSwitch}
       fullscreen={fullscreen}
-      onPointClick={({ name }) => onSelectCountry(name)}
+      barFilter={{ canSelect: name => Boolean(name) && name !== 'Unknown', select: onSelectCountry }}
       onOpenInExplorer={() => onOpenInExplorer(config)}
       onAddToDashboard={onAddToDashboard?.(config)}
     />

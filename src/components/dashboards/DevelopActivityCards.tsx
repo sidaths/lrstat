@@ -301,7 +301,7 @@ function ToolUseCard({ activity, theme, table, setTable, includeBatches, setIncl
       </label>
     </>
   );
-  const card = { className: 'col-6 develop-activity-card', title: TOOL_TITLE, fullscreen, subtitle, headerRight };
+  const card = { className: `${table ? 'col-12' : 'col-6'} develop-activity-card`, title: TOOL_TITLE, fullscreen, subtitle, headerRight };
   const emptyMessage = !activity.years.some(year => year.covered) ? 'No photos with a capture year and a history summary.'
     : tools.length === 0 ? 'No recognized tool use for this selection.' : undefined;
 
@@ -333,7 +333,7 @@ function EditTimeCard({ activity, theme, view, setView }: ActivityCardProps & {
     </>
   );
   const card = {
-    className: 'col-6 develop-activity-card', title: TIME_TITLE, fullscreen, subtitle,
+    className: `${view === 'Table' ? 'col-12' : 'col-6'} develop-activity-card`, title: TIME_TITLE, fullscreen, subtitle,
     headerRight: (
       <div className="segmented" role="group" aria-label="Edit time view">
         {(['By cutoff', 'By year', 'Table'] as const).map(label => (
