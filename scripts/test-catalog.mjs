@@ -309,6 +309,14 @@ test('Recorded storage charts and tables show decimal units and export raw MB', 
   await filter('1.5 GB', ['DNG', 'JPEG']);
   await filter('>= 1.5 GB', ['JPEG', 'CR3']);
   await filter('1499', ['DNG']);
+  await preview.getByRole('button', { name: 'Filter Recorded File Size, applied 1499', exact: true }).click();
+  const editor = preview.getByRole('searchbox', { name: 'Filter Recorded File Size', exact: true });
+  await editor.fill('MB');
+  await editor.press('Enter');
+  await preview.getByRole('alert').filter({ hasText: 'Use MB by default' }).waitFor();
+  assert.equal(await editor.getAttribute('aria-invalid'), 'true');
+  assert.equal(await preview.locator('tbody tr').count(), 1);
+  await editor.press('Escape');
   const [download] = await Promise.all([
     page.waitForEvent('download'), button(preview, 'Download underlying data as CSV').click(),
   ]);
@@ -322,6 +330,44 @@ test('Recorded storage charts and tables show decimal units and export raw MB', 
   await cell('2 TB', cr3).first().waitFor();
   assert.equal(await cell('2 TB', cr3).count(), 2);
   await filter('2 TB', ['CR3']);
+});
+
+test('Explorer tables accept localized grouped hours and validate malformed durations', async t => {
+  const route = '#/explorer?e.type=table&e.x=city&e.m=total_edit_seconds&e.top=all';
+  const page = await openApp(t, route, { locale: 'de-DE' });
+  await selectFile(page, snapshot('Long editing sessions.lrstat', 3, {
+    capture_time: Array(3).fill('2025-01-01T12:00:00'),
+    is_video: Array(3).fill(false),
+    is_virtual_copy: Array(3).fill(false),
+    city: ['Long', 'Medium', 'Short'],
+    develop_history_steps: [2, 2, 2],
+    develop_history_seconds_120: [1234 * 3600 + 65.5, 1201 * 60, 25],
+  }));
+  const preview = page.locator('.explorer-preview');
+  const long = '1.234h 1m 5,5s';
+  const cell = (value) => preview.getByRole('cell', { name: value, exact: true });
+  await cell(long).waitFor();
+  const input = preview.getByRole('searchbox', { name: 'Filter Total Edit Time', exact: true });
+  const openFilter = () => preview.getByRole('button', { name: /^Filter Total Edit Time(?:, applied .*)?$/ }).click();
+  const apply = async (value, expected) => {
+    await input.fill(value);
+    await input.press('Enter');
+    await page.waitForFunction(expected => {
+      const rows = document.querySelectorAll('.explorer-preview .chart-table[aria-busy="false"] tbody tr td:first-child');
+      return JSON.stringify([...rows].map(cell => cell.textContent)) === JSON.stringify(expected);
+    }, expected);
+  };
+  await openFilter();
+  await apply('> 1,200m', ['Long', 'Medium']);
+  await openFilter();
+  await apply(long, ['Long']);
+  await openFilter();
+  for (const malformed of ['1.23h', '1.2,3s']) {
+    await input.fill(malformed);
+    await input.press('Enter');
+    await preview.getByRole('alert').filter({ hasText: 'Use seconds or a duration' }).waitFor();
+    assert.equal(await preview.locator('tbody tr').count(), 1);
+  }
 });
 
 test('Develop reports crop rate and measured frame retention by lens', async t => {

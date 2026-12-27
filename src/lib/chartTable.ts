@@ -1,5 +1,5 @@
 import type { TableSort } from './reviewTable';
-import { displayedSizeBounds, normalizeSizeNumber, sizeUnitInMegabytes } from './fileSize';
+import { displayedSizeBounds, normalizeUnitNumber, sizeUnitInMegabytes } from './fileSize';
 
 export interface ChartColumn<T> {
   id: string;
@@ -23,22 +23,43 @@ export interface ChartTableQuery {
 export const DEFAULT_TABLE_QUERY: ChartTableQuery = { filters: {} };
 
 const chartNumber = /^(>=|<=|>|<|=)?\s*([+-]?(?:(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]+)?|\.[0-9]+))$/;
-const chartDuration = /^(>=|<=|>|<|=)?\s*(?:([0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)\s*h\s*)?(?:([0-9]+)\s*m\s*)?(?:([0-9]+(?:\.[0-9]+)?|\.[0-9]+)\s*s)?$/i;
+const durationPrefix = /^(>=|<=|>|<|=)?\s*/;
+const durationUnits = 'hms';
+const durationFactors = [3600, 60, 1];
+
+function parseDuration(input: string) {
+  const [prefix, operator] = durationPrefix.exec(input)!;
+  const parts = input.slice(prefix.length).split(/([hms])/i);
+  if (parts.pop() !== '' || !parts.length || parts.length > 6) return;
+  let amount = 0;
+  let previous = -1;
+  for (let i = 0; i < parts.length; i += 2) {
+    const index = durationUnits.indexOf(parts[i + 1].toLowerCase());
+    if (index <= previous) return;
+    const integer = index !== 2;
+    const normalized = normalizeUnitNumber(parts[i].trim(), integer ? 'integer' : 'decimal');
+    if (/^[+\-<>=]/.test(normalized) || !chartNumber.test(normalized)) return;
+    const digits = normalized.replaceAll(',', '');
+    if (integer && digits.includes('.')) return;
+    amount += Number(digits) * durationFactors[index];
+    previous = index;
+  }
+  return { operator, amount };
+}
 
 export function parseChartNumber(query: string, unit?: string) {
   let input = query.trim();
   const size = unit === 'MB' ? /\s*(kB|MB|GB|TB|PB|B)$/i.exec(input) : null;
-  if (size) input = normalizeSizeNumber(input.slice(0, size.index));
+  if (size) input = normalizeUnitNumber(input.slice(0, size.index));
   else if (unit === '%') input = input.replace(/%$/, '').trimEnd();
-  const duration = unit === 's' && /[hms]$/i.test(input) ? chartDuration.exec(normalizeSizeNumber(input)) : null;
-  const match = duration ?? chartNumber.exec(input);
-  if (!match) return;
-  const amount = duration
-    ? Number(duration[2]?.replaceAll(',', '') ?? 0) * 3600 + Number(duration[3] ?? 0) * 60 + Number(duration[4] ?? 0)
-    : Number(match[2].replaceAll(',', ''));
+  const match = chartNumber.exec(input);
+  const reading = match ? { operator: match[1], amount: Number(match[2].replaceAll(',', '')) }
+    : unit === 's' ? parseDuration(input) : undefined;
+  if (!reading) return;
+  const { amount } = reading;
   const value = size ? sizeUnitInMegabytes(size[1], amount) : amount;
   if (value === undefined || !Number.isFinite(value)) return;
-  const operator = match[1] ?? '=';
+  const operator = reading.operator ?? '=';
   if (unit === 's' && operator === '=') {
     const tenths = Math.round(value * 10);
     // Match the formatter's rounding, including ties after multiplication.

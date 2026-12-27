@@ -33,8 +33,9 @@ export function ChartTable<T>({
 }: ChartTableProps<T>) {
   const [localQuery, setLocalQuery] = useState(DEFAULT_TABLE_QUERY);
   const [localPage, setLocalPage] = useState({ rows, index: 0 });
-  const [editor, setEditor] = useState<{ id: string; text: string }>();
+  const [editor, setEditor] = useState<{ id: string; text: string; invalid?: boolean }>();
   const wrap = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLInputElement>(null);
   const editorId = useId();
   const query = page?.query ?? localQuery;
   const { filters, sort } = query;
@@ -92,6 +93,11 @@ export function ChartTable<T>({
   }
 
   function applyFilter(column: ChartColumn<T>, text: string) {
+    if (text && text !== '—' && column.numeric && !parseChartNumber(text, column.unit)) {
+      setEditor({ id: column.id, text, invalid: true });
+      input.current?.focus();
+      return;
+    }
     const next = { ...filters };
     if (text) next[column.id] = text;
     else delete next[column.id];
@@ -112,17 +118,14 @@ export function ChartTable<T>({
             }
           }}>
           <label htmlFor={editorId + '-input'}>{activeColumn.label}</label>
-          <input id={editorId + '-input'} type="search" className="input" autoFocus
+          <input ref={input} id={editorId + '-input'} type="search" className="input" autoFocus
             aria-label={`Filter ${activeColumn.label}`}
+            aria-invalid={editor.invalid || undefined}
+            aria-describedby={editor.invalid ? editorId + '-error' : undefined}
             placeholder={activeColumn.numeric ? `e.g. ${example}` : 'Contains…'}
             title={activeColumn.filterHint ?? (activeColumn.numeric ? numericHint : undefined)}
             value={editor.text}
-            onChange={event => {
-              const value = event.target.value;
-              event.target.setCustomValidity(activeColumn.numeric && value.trim() && value.trim() !== '—'
-                  && !parseChartNumber(value, activeColumn.unit) ? numericHint : '');
-              setEditor({ id: activeColumn.id, text: value });
-            }}
+            onChange={event => setEditor({ id: activeColumn.id, text: event.target.value })}
           />
           <button type="submit" className="btn btn-sm">Apply</button>
           {filters[activeColumn.id] && (
@@ -131,6 +134,7 @@ export function ChartTable<T>({
           <button type="button" className="btn btn-ghost btn-sm" aria-label="Close filter" onClick={() => closeEditor()}>
             <X size={14} aria-hidden="true" />
           </button>
+          {editor.invalid && <p className="chart-table-filter-error" id={editorId + '-error'} role="alert">{numericHint}</p>}
         </form>
       )}
       <div ref={wrap} className="table-wrap explorer-table chart-table" role="region" aria-label={label}

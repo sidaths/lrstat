@@ -75,6 +75,12 @@
   min-inline-size: 0;
 }
 
+.chart-table-filter-error {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--text-primary);
+}
+
 .chart-table .chart-table-empty,
 .chart-table-loading {
   padding-block: 16px;
