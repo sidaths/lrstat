@@ -1366,6 +1366,39 @@ test('hidden pinned filters ignore hover and open on demand without changing the
   assert.ok(await rating.isHidden());
 });
 
+test('an explicit Hide keeps pinned filters closed until the mouse leaves the summary', async t => {
+  const page = await start(t, '#/overview?sample=1');
+  await page.setViewportSize({ width: 1440, height: 800 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await total(page, '3,415');
+  const row = page.locator('.filter-summary[data-docked="true"]');
+  const disclosure = row.locator('.filter-disclosure');
+  await page.evaluate(() => window.scrollTo({ top: 800, behavior: 'instant' }));
+  await button(row, 'Show filters').waitFor();
+  await page.clock.install();
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+
+  // Show by clicking the control, with the default expanded desktop layout.
+  await disclosure.click();
+  assert.equal(await disclosure.getAttribute('aria-expanded'), 'true');
+  await disclosure.click();
+  await row.hover();
+  await page.clock.fastForward(180);
+  assert.equal(await disclosure.getAttribute('aria-expanded'), 'false');
+
+  // The user can still use Show without leaving the summary first.
+  await disclosure.click();
+  assert.equal(await disclosure.getAttribute('aria-expanded'), 'true');
+  await disclosure.click();
+  await page.mouse.move(1, 1);
+  await row.hover();
+  await page.clock.fastForward(180);
+  assert.equal(await disclosure.getAttribute('aria-expanded'), 'true');
+  await page.mouse.move(1, 1);
+  await page.clock.fastForward(600);
+  assert.equal(await disclosure.getAttribute('aria-expanded'), 'false');
+});
+
 test('tabbing out of pinned filters leaves the next chart control unobscured', async t => {
   const page = await start(t, '#/overview?sample=1');
   await page.setViewportSize({ width: 1024, height: 700 });

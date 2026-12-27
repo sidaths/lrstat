@@ -160,6 +160,7 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
   private readonly pinMarker = createRef<HTMLSpanElement>();
   private pinObserver?: IntersectionObserver;
   private hoverTimer?: number;
+  private hoverSuppressed = false;
 
   componentDidMount() {
     this.observePinMarker();
@@ -215,6 +216,7 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
       const docked = entry.boundingClientRect.bottom < 0;
       if (this.state.pinned && docked !== !!this.state.docked) {
         window.clearTimeout(this.hoverTimer);
+        this.hoverSuppressed = false;
         // Reserve the original space until the panel returns inline. If
         // the grid changes height, closing it must not move the chart.
         const inlineHeight = docked ? this.bar.current?.getBoundingClientRect().height ?? 0 : 0;
@@ -241,9 +243,11 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
     }));
   };
 
-  private readonly toggleExpanded = () => {
+  private readonly toggleExpanded = ({ currentTarget }: MouseEvent<HTMLButtonElement>) => {
     if (this.state.docked) {
-      this.setDockExpansion(this.state.dockExpansion ? null : 'explicit');
+      const closing = this.state.dockExpansion !== null;
+      this.hoverSuppressed = closing && !!currentTarget.closest('.filter-surface')?.matches(':hover');
+      this.setDockExpansion(closing ? null : 'explicit');
       return;
     }
     if (this.state.isPhone) {
@@ -260,7 +264,7 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
 
   private canRevealOnHover() {
     const { docked, dockExpansion, isPhone, phoneExpanded, desktopExpanded } = this.state;
-    return docked && !dockExpansion && (isPhone ? phoneExpanded : desktopExpanded) &&
+    return docked && !dockExpansion && !this.hoverSuppressed && (isPhone ? phoneExpanded : desktopExpanded) &&
       !this.disclosure.current?.matches(':hover');
   }
 
@@ -280,6 +284,7 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
 
   private readonly endHover = () => {
     window.clearTimeout(this.hoverTimer);
+    this.hoverSuppressed = false;
     // A picker lives outside the bar. Crossing the gap to it must not
     // dismiss a draft, even when the pointer briefly passes over a chart.
     if (this.state.dockExpansion === 'hover' && !this.openPicker()) {
