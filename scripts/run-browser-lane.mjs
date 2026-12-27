@@ -1,7 +1,7 @@
 import { globSync } from 'node:fs';
 import { relative } from 'node:path';
 import { run } from 'node:test';
-import { tap } from 'node:test/reporters';
+import { countBrowserTests } from './browser/count-tests.mjs';
 
 // Put the longer suites first so both workers stay busy as shorter suites start.
 export const lanes = [
@@ -53,6 +53,75 @@ export function validateLanes(assignments, discovered) {
   if (errors.length) throw new Error(errors.join('\n'));
 }
 
+const cancelled = new Set(['cancelledByParent', 'testAborted', 'testTimeoutFailure']);
+const statusLabels = { passed: 'OK', failed: 'FAIL', cancelled: 'CANCELLED', skipped: 'SKIP', todo: 'TODO' };
+
+function testStatus({ details, skip, todo }) {
+  if (skip !== undefined) return 'skipped';
+  if (todo !== undefined) return 'todo';
+  if (details.passed) return 'passed';
+  if (cancelled.has(details.error?.failureType)) return 'cancelled';
+  return 'failed';
+}
+
+function reportFailure({ details, file, line, name }) {
+  const location = file ? `${relative('.', file)}:${line}` : 'unknown file';
+  console.error(`Chrome test failed (${location}): ${name}`, details.error?.cause ?? details.error);
+}
+
+async function runLane(lane, files) {
+  console.log(`Chrome lane ${lane}: ${files.join(', ')}`);
+  let total;
+  try {
+    total = await countBrowserTests(files);
+  } catch (error) {
+    console.error(error);
+    console.log(`# Chrome lane ${lane}: test discovery failed`);
+    return;
+  }
+
+  let completed = 0;
+  let fileFailures = 0;
+  const counts = { passed: 0, failed: 0, cancelled: 0, skipped: 0, todo: 0 };
+  for await (const { type, data } of run({ files, concurrency: 2 })) {
+    if (type === 'test:complete') {
+      const { details, entryFile, name, skip, todo } = data;
+      if (!entryFile) {
+        // The worker's file-level result can repeat individual test failures.
+        if (!details.passed && details.error?.failureType !== 'subtestsFailed') {
+          fileFailures++;
+          reportFailure(data);
+        }
+        continue;
+      }
+
+      const status = testStatus(data);
+      counts[status]++;
+      const reason = status === 'skipped' ? skip : todo;
+      const annotation = typeof reason === 'string' && reason ? `: ${reason}` : '';
+      // Completion events reach us as tests finish across both workers. Keep each pair together.
+      process.stdout.write(`# Subtest (${++completed}/${total}): ${name}\n  ﹂${statusLabels[status]} (${details.duration_ms}ms)${annotation}\n`);
+      if (status === 'failed' || status === 'cancelled') reportFailure(data);
+    } else if (type === 'test:fail' && data.entryFile && data.testId === undefined) {
+      // A file's after hook can fail without a case completion event.
+      fileFailures++;
+      reportFailure(data);
+    } else if (type === 'test:stderr') {
+      process.stderr.write(data.message);
+    } else if (type === 'test:stdout') {
+      process.stdout.write(data.message);
+    } else if (type === 'test:diagnostic' && data.entryFile) {
+      console.error(data.message);
+    } else if (type === 'test:summary' && !data.file) {
+      const statuses = Object.entries(counts).map(([status, count]) => `${count} ${status}`);
+      if (fileFailures) statuses.push(`${fileFailures} file failures`);
+      console.log(`# Chrome lane ${lane}: ${completed} tests, ${statuses.join(', ')} (${data.duration_ms}ms)`);
+      if (completed !== total) console.error(`Chrome lane ${lane} registered ${total} tests and reported ${completed} completions.`);
+      if (data.success && !fileFailures && completed > 0 && completed === total) process.exitCode = 0;
+    }
+  }
+}
+
 if (import.meta.main) {
   try {
     const [lane, ...extra] = process.argv.slice(2);
@@ -66,20 +135,8 @@ if (import.meta.main) {
       console.log(`Four Chrome lanes cover ${discovered.length} test files exactly once.`);
     } else {
       const files = lanes[Number(lane) - 1].map(file => `scripts/${file}`);
-      console.log(`Chrome lane ${lane}: ${files.join(', ')}`);
       process.exitCode = 1;
-      const tests = run({ files, concurrency: 2 });
-      // TAP reports in file order. Log failures immediately even if an earlier file is still running.
-      tests.on('test:complete', ({ details, file, line, name, todo }) => {
-        if (details?.passed === false && !todo) {
-          const location = file ? `${relative('.', file)}:${line}` : 'unknown file';
-          console.error(`Chrome test failed (${location}): ${name}`, details.error?.cause ?? details.error ?? '');
-        }
-      });
-      tests.on('test:summary', ({ counts, file, success }) => {
-        if (!file && success && counts.tests > 0) process.exitCode = 0;
-      });
-      tests.compose(tap).pipe(process.stdout);
+      await runLane(lane, files);
     }
   } catch (error) {
     console.error(error.message);

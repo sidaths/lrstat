@@ -28,7 +28,7 @@ npm run test:browser
   welcome data, CI tooling and application tests. The build runs the type
   checker and Vite. If a welcome query changed intentionally, review the
   result of `npm run generate:sample -- --showcase-only` and its captions.
-- **Chrome** runs four independent lanes with a 20-minute limit and two test files at a time per runner. The `Chrome` summary runs after all lanes and passes only when all four report success. Read a lane's log for its assertion errors and TAP results. The suites use the bundled sample, synthetic catalogs and simulated Drive requests. The offline suite builds its own preview.
+- **Chrome** runs four independent lanes with a 20-minute limit and two test files at a time per runner. Each lane reports cases as they finish, with their position in the lane and their duration in milliseconds. Failures include the test location and error. The `Chrome` summary runs after all lanes and passes only when all four report success. The suites use the bundled sample, synthetic catalogs and simulated Drive requests. The offline suite builds its own preview.
 - **Privacy** works without installing dependencies. Run
   `npm run check:privacy -- --staged` before committing. Both modes read
   the Git index, so an unstaged edit cannot hide a staged secret. Only
@@ -54,6 +54,8 @@ node scripts/run-browser-lane.mjs 1
 ```
 
 When adding or moving a `scripts/test-*.mjs` file, assign it to one lane in the [runner](../scripts/run-browser-lane.mjs). Each lane validates the entire assignment before starting Chrome. Run `node scripts/run-browser-lane.mjs --check` to check the assignment without launching tests. Use recent run timings to balance the lanes, with longer files first so the two workers stay busy as shorter files start.
+
+The runner counts the lane's top-level `test()` declarations before running them. Register generated cases at module scope and keep browser and server setup in test bodies or hooks so counting the cases only evaluates their declarations.
 
 ## Vite upgrades
 
