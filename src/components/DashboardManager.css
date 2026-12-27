@@ -265,7 +265,17 @@ html.dashboard-manager-grabbing .dashboard-manager::backdrop {
 
 @container dashboard-editor (width < 410px) {
   .dashboard-manager-identity {
-    flex-basis: 166px;
+    flex-basis: 144px;
+  }
+
+  .dashboard-manager-identity label {
+    inline-size: max-content;
+    max-inline-size: 60cqi;
+  }
+
+  .dashboard-manager-form-actions .btn {
+    min-inline-size: 44px;
+    padding-inline: 6px;
   }
 
   .dashboard-editor-action-label {
