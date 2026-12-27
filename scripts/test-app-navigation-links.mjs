@@ -1012,8 +1012,30 @@ test('compact headers keep the menu, navigation and catalog actions reachable', 
   const overflow = button(nav, 'More dashboards');
   const utilities = [link(actions, 'Chart Explorer'), link(actions, 'Cleanup Rules')];
   const settled = () => nav.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  const resize = async width => {
-    await page.setViewportSize({ width, height: 844 });
+  const resize = async (width, height = 844) => {
+    if (width === page.viewportSize().width) {
+      await page.setViewportSize({ width, height });
+    } else {
+      // DashboardNav writes data-nav-wrapped on every measurement, even when
+      // the wrapped state stays the same. Wait for the requested width's write.
+      const measurement = await header.evaluateHandle((element, targetWidth) => {
+        const observer = new MutationObserver(() => {
+          if (window.innerWidth !== targetWidth) return;
+          result.done = true;
+          observer.disconnect();
+        });
+        const result = { done: false, disconnect: () => observer.disconnect() };
+        observer.observe(element, { attributeFilter: ['data-nav-wrapped'] });
+        return result;
+      }, width);
+      try {
+        await page.setViewportSize({ width, height });
+        await page.waitForFunction(result => result.done, measurement);
+      } finally {
+        await measurement.evaluate(result => result.disconnect());
+        await measurement.dispose();
+      }
+    }
     await settled();
   };
   const geometry = () => nav.evaluate(element => {
@@ -1203,7 +1225,7 @@ test('compact headers keep the menu, navigation and catalog actions reachable', 
   await utilities[1].press('Enter');
   await active(page, 'Cleanup Rules');
 
-  await page.setViewportSize({ width: 375, height: 740 });
+  await resize(375, 740);
   await page.getByRole('button', { name: /^Catalog info for / }).click();
   const dialog = page.getByRole('dialog', { name: 'Catalog & Snapshot Info' });
   await dialog.getByRole('button', { name: 'Exit Sample Catalog' }).scrollIntoViewIfNeeded();

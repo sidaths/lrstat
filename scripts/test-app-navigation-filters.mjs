@@ -2007,24 +2007,54 @@ test('phone Edits bulk disclosures collapse and expand nested groups without cha
   const basic = types.getByRole('group', { name: 'Basic (Global)', exact: true });
   const exposure = basic.getByRole('checkbox', { name: /^Global Exposure(?: |$)/ });
   const body = picker.locator('.sfd-body');
-  const atOptions = () => body.evaluate(body => {
-    const actions = body.querySelector('.sfd-group-actions');
-    return actions && body.scrollTop === actions.offsetHeight;
-  });
-  assert.equal(await atOptions(), true);
+  const bodySelector = '[role="dialog"][aria-label="Edits filter"]:not([hidden]) .sfd-body';
+  const waitForScrollPosition = async position => {
+    try {
+      await page.waitForFunction(({ selector, position }) => {
+        const body = document.querySelector(selector);
+        const actions = body?.querySelector('.sfd-group-actions');
+        if (!actions?.offsetHeight) return false;
+        if (position === 'top') return body.scrollTop === 0;
+        // A short, collapsed list can clamp the scroll that hides the action row.
+        const offset = position === 'collapsed options'
+          ? Math.min(actions.offsetHeight, body.scrollHeight - body.clientHeight) : actions.offsetHeight;
+        return Math.abs(body.scrollTop - offset) <= 1;
+      }, { selector: bodySelector, position });
+    } catch (error) {
+      const scroll = await page.evaluate(selector => {
+        const body = document.querySelector(selector);
+        return body && {
+          top: body.scrollTop,
+          toolbarHeight: body.querySelector('.sfd-group-actions')?.offsetHeight ?? null,
+          maxScroll: body.scrollHeight - body.clientHeight,
+        };
+      }, bodySelector);
+      throw new Error(`Edits filter did not scroll to ${position}: ${JSON.stringify(scroll)}`, { cause: error });
+    }
+  };
+  await waitForScrollPosition('options');
   assert.equal(await localDisclosure.getAttribute('aria-expanded'), 'false');
   await exposure.check();
   const count = picker.locator('.sfd-footer-meta');
   await count.filter({ hasText: /\d matching/ }).waitFor();
   const matching = await count.innerText();
 
-  // Drag down to reveal the row above the first group using a touch gesture.
-  const { x, y, width } = await body.boundingBox();
+  // Checking the option can scroll the sheet. Start high enough to keep the
+  // entire drag inside it and wait for the compositor scroll to reach the DOM.
+  const { x, y, width, height } = await body.boundingBox();
+  const offset = await body.evaluate(element => element.scrollTop);
+  const inset = 12;
+  const distance = offset + 32;
+  assert.ok(offset > 0 && inset + distance < height, 'The hidden actions can be reached by dragging within the sheet');
   const client = await page.context().newCDPSession(page);
-  await client.send('Input.synthesizeScrollGesture', {
-    x: Math.round(x + width / 2), y: Math.round(y + 48), yDistance: 800, gestureSourceType: 'touch',
-  });
-  assert.equal(await body.evaluate(body => body.scrollTop), 0);
+  try {
+    await client.send('Input.synthesizeScrollGesture', {
+      x: Math.round(x + width / 2), y: Math.round(y + inset), yDistance: distance, gestureSourceType: 'touch',
+    });
+    await waitForScrollPosition('top');
+  } finally {
+    await client.detach();
+  }
   const collapse = picker.getByRole('button', { name: /^Collapse all \d+ groups$/ });
   const expand = picker.getByRole('button', { name: /^Expand all \d+ groups$/ });
   await collapse.tap();
@@ -2048,12 +2078,15 @@ test('phone Edits bulk disclosures collapse and expand nested groups without cha
   await exposure.waitFor();
   assert.equal(await expand.count(), 0);
   assert.equal(await exposure.isChecked(), true);
-  await button(picker, 'Clear search').tap();
-  assert.equal(await atOptions(), true);
+  const clear = button(picker, 'Clear search');
+  await clear.tap();
+  await clear.waitFor({ state: 'hidden' });
+  await waitForScrollPosition('collapsed options');
   assert.equal(await typesDisclosure.getAttribute('aria-expanded'), 'false');
   await button(picker, 'Cancel').tap();
+  await picker.waitFor({ state: 'hidden' });
   await trigger.tap();
-  assert.equal(await atOptions(), true);
+  await waitForScrollPosition('options');
   assert.equal(await typesDisclosure.getAttribute('aria-expanded'), 'true');
   assert.equal(await exposure.isChecked(), false);
   assert.equal(await localDisclosure.getAttribute('aria-expanded'), 'false');
