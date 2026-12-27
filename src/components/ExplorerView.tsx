@@ -1,4 +1,4 @@
-import { CardFilters, FixedFilterScope, useCardFilters } from './CardFilters';
+import { CardFilters, FixedFilterScope, useEffectiveCardFilters } from './CardFilters';
 import { canCrossFilterCard, readCardFilters, resolveCardFilters } from '../lib/cardFilters';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { BookmarkPlus, Camera, Download, SlidersHorizontal, Table2, Upload } from 'lucide-react';
@@ -186,11 +186,28 @@ export function ExplorerView({
   const subject = explorerSubject(config);
   const presets = getSessionExplorerPresets(subject);
   const activePreset = useMemo(() => findMatchingPresetIndex(config, presets), [config, presets]);
-  const [saveTitle, setSaveTitle] = useState('');
-  const [saveWidth, setSaveWidth] = useState<SavedChartWidth>(editTarget?.card.width ?? DEFAULT_SIZE.width);
-  const [saveHeight, setSaveHeight] = useState<SavedChartHeight>(editTarget?.card.height ?? DEFAULT_SIZE.height);
-  const [baseSize, setBaseSize] = useState<Pick<SavedChart, 'width' | 'height'>>({ width: saveWidth, height: saveHeight });
+  const sourceCard = editTarget?.card;
+  const [saveTitle, setSaveTitle] = useState<string>();
+  const [draftWidth, setDraftWidth] = useState<SavedChartWidth>();
+  const [draftHeight, setDraftHeight] = useState<SavedChartHeight>();
+  const [draftFixedKey, setDraftFixedKey] = useState<string | null>();
+  const [lastSaved, setLastSaved] = useState<{ width: SavedChartWidth; height: SavedChartHeight; fixedFilterKey?: string }>(DEFAULT_SIZE);
   const [saving, setSaving] = useState(false);
+  const base = sourceCard ? {
+    width: sourceCard.width ?? DEFAULT_SIZE.width,
+    height: sourceCard.height ?? DEFAULT_SIZE.height,
+    fixedFilterKey: sourceCard.fixedFilterKey,
+  } : lastSaved;
+  // An explicit draft can equal the old receipt while an update waits to
+  // publish. Drop redundant overrides only after the save settles.
+  if (!saving) {
+    if (draftWidth === base.width) setDraftWidth(undefined);
+    if (draftHeight === base.height) setDraftHeight(undefined);
+    if (draftFixedKey !== undefined && (draftFixedKey ?? undefined) === base.fixedFilterKey) setDraftFixedKey(undefined);
+  }
+  const saveWidth = draftWidth ?? base.width;
+  const saveHeight = draftHeight ?? base.height;
+  const fixedFilterKey = draftFixedKey === undefined ? base.fixedFilterKey : draftFixedKey ?? undefined;
   const presetGeneration = useRef(0);
   const [saveNotice, setSaveNotice] = useState<{ message: string; boardId: string } | null>(null);
   const saveFeedback = useRef<HTMLDivElement>(null);
@@ -202,15 +219,15 @@ export function ExplorerView({
   const firstSave = dashboards.length === 0;
   const editBoard = dashboards.find(board => board.id === editTarget?.boardId);
   const editCard = editBoard?.charts.find(card => card.id === editTarget?.card.id);
-  const { key: fixedFilterKey, setKey: setFixedFilterKey, fixed, effective: filters } =
-    useCardFilters(globalFilters, editTarget?.card.fixedFilterKey);
+  const fixed = useMemo(() => readCardFilters(fixedFilterKey), [fixedFilterKey]);
+  const filters = useEffectiveCardFilters(globalFilters, fixed);
   useLayoutEffect(() => {
     if (!filterScope) return;
     filterScope.current = { fixed, effective: filters };
     return () => { filterScope.current = null; };
   }, [filterScope, fixed, filters]);
-  const [baseFixedKey, setBaseFixedKey] = useState(editTarget?.card.fixedFilterKey);
-  const unsaved = fixedFilterKey !== baseFixedKey || edited || !!saveTitle.trim() || saveWidth !== baseSize.width || saveHeight !== baseSize.height;
+  const changedTitle = saveTitle?.trim() && saveTitle.trim() !== sourceCard?.title;
+  const unsaved = fixedFilterKey !== base.fixedFilterKey || edited || changedTitle || saveWidth !== base.width || saveHeight !== base.height;
 
   useEffect(() => {
     if (saveNotice) saveFeedback.current?.scrollIntoView({ block: 'nearest' });
@@ -230,18 +247,15 @@ export function ExplorerView({
     presetGeneration.current++;
     subjectDrafts.current.clear();
     setShowTable(false);
-    setSaveTitle('');
-    const width = keepCard ? editTarget?.card.width ?? DEFAULT_SIZE.width : DEFAULT_SIZE.width;
-    const height = keepCard ? editTarget?.card.height ?? DEFAULT_SIZE.height : DEFAULT_SIZE.height;
-    setSaveWidth(width);
-    setSaveHeight(height);
-    setBaseSize({ width, height });
+    setSaveTitle(undefined);
+    setDraftWidth(undefined);
+    setDraftHeight(undefined);
     setSaveNotice(null);
     setSaveFailed(null);
     if (keepCard) onChangeConfig(configureExplorer(next));
     else {
-      setFixedFilterKey(undefined);
-      setBaseFixedKey(undefined);
+      setDraftFixedKey(undefined);
+      setLastSaved(DEFAULT_SIZE);
       onLoadPreset(next);
     }
   }
@@ -483,11 +497,11 @@ export function ExplorerView({
   // A generated name such as "View 2" can survive removal of the first tab.
   // A pair of labels like Table / Plot does not identify the saved analysis.
   const titlePreset = multiple && activePreset === -1 ? findMatchingPresetIndex(config, presets, { forTitle: true }) : activePreset;
-  const suggestedTitle = editCard?.title ?? editTarget?.card.title ?? (multiple && titlePreset >= 0 ? presets[titlePreset].label
+  const suggestedTitle = sourceCard?.title ?? (multiple && titlePreset >= 0 ? presets[titlePreset].label
     : views && (multiple || !DEFAULT_VIEW_LABELS.includes(views.labels[0]))
     ? views.labels.join(' / ') : autoTitle);
   const handleSave = async (update: boolean, trigger?: HTMLElement) => {
-    const title = saveTitle.trim() || suggestedTitle;
+    const title = saveTitle?.trim() || suggestedTitle;
     const generation = presetGeneration.current;
     const { destination } = picker;
     if (saving || (update ? !editCard || !editBoard : !firstSave && !destination)) return;
@@ -495,10 +509,9 @@ export function ExplorerView({
     setSaveFailed(null);
     const makeChart = () => ({ ...newDashboardChart(title, config), width: saveWidth, height: saveHeight, fixedFilterKey });
     const finishSave = (board: Pick<Dashboard, 'id' | 'name'>) => {
-      setSaveTitle(current => current === saveTitle ? '' : current);
-      if (update || !editTarget) {
-        setBaseSize({ width: saveWidth, height: saveHeight });
-        setBaseFixedKey(fixedFilterKey);
+      setSaveTitle(current => current === saveTitle ? undefined : current);
+      if (!editTarget) {
+        setLastSaved({ width: saveWidth, height: saveHeight, fixedFilterKey });
       }
       setSaveNotice({
         boardId: board.id,
@@ -519,10 +532,10 @@ export function ExplorerView({
     if (update && editCard && editBoard) {
       const saved = await onUpdateCard(editBoard.id, editCard.id, {
           config,
-          ...(saveTitle.trim() && { title }),
-          ...(saveWidth !== baseSize.width && { width: saveWidth }),
-          ...(saveHeight !== baseSize.height && { height: saveHeight }),
-          ...(fixedFilterKey !== editTarget?.card.fixedFilterKey && { fixedFilterKey }),
+          ...(changedTitle && { title }),
+          ...(saveWidth !== base.width && { width: saveWidth }),
+          ...(saveHeight !== base.height && { height: saveHeight }),
+          ...(fixedFilterKey !== base.fixedFilterKey && { fixedFilterKey }),
       });
       if (saved) board = editBoard;
     } else {
@@ -975,7 +988,7 @@ export function ExplorerView({
               const next = resolveCardFilters(globalFilters, readCardFilters(key));
               if (filterKey(next) !== filterKey(filters)) changeConfig(refitted);
             }
-            setFixedFilterKey(key);
+            setDraftFixedKey(key ?? null);
             setSaveNotice(null);
           }} />
           {editTarget && !editCard && (
@@ -988,7 +1001,7 @@ export function ExplorerView({
                 id="exp-save-title"
                 type="text"
                 placeholder={suggestedTitle}
-                value={saveTitle}
+                value={saveTitle ?? sourceCard?.title ?? ''}
                 onChange={(e) => { setSaveNotice(null); setSaveTitle(e.target.value); }}
               />
             </div>
@@ -1000,7 +1013,7 @@ export function ExplorerView({
                 value={saveWidth}
                 searchable={false}
                 popoverWidth={180}
-                onChange={value => { setSaveNotice(null); setSaveWidth(value); }}
+                onChange={value => { setSaveNotice(null); setDraftWidth(value); }}
               />
               <SearchableSelectDropdown
                 id="exp-save-height"
@@ -1009,7 +1022,7 @@ export function ExplorerView({
                 value={saveHeight}
                 searchable={false}
                 popoverWidth={180}
-                onChange={value => { setSaveNotice(null); setSaveHeight(value); }}
+                onChange={value => { setSaveNotice(null); setDraftHeight(value); }}
               />
             </div>
           </div>

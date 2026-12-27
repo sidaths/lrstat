@@ -753,8 +753,21 @@ test('a stale Explorer edit preserves the draft after another tab publishes a ca
   const boardId = await save.getByLabel('Dashboard', { exact: true }).inputValue();
   await openBoard(page, boardId);
   await button(page, 'Open Shared source in Chart Explorer').click();
+  assert.equal(await title.inputValue(), 'Shared source');
   await title.fill('Unsaved first draft');
   const draftHash = new URL(page.url()).hash;
+  const publication = await page.evaluateHandle(boardId => {
+    const state = { received: false };
+    function observe(event) {
+      if (event.key !== 'lrstat.workspace.v1' || !event.newValue) return;
+      const board = JSON.parse(event.newValue).dashboards?.find(item => item.id === boardId);
+      if (board?.charts[0]?.title !== 'Saved by another tab') return;
+      state.received = true;
+      window.removeEventListener('storage', observe);
+    }
+    window.addEventListener('storage', observe);
+    return state;
+  }, boardId);
 
   const other = await page.context().newPage();
   await openBoard(other, boardId);
@@ -763,8 +776,11 @@ test('a stale Explorer edit preserves the draft after another tab publishes a ca
   await button(other, 'Update card').click();
   await other.getByText('Updated "Saved by another tab" on Shared dashboard', { exact: true }).waitFor();
 
-  // Wait until the first tab has received the new card via the storage event.
-  await title.and(save.getByPlaceholder('Saved by another tab', { exact: true })).waitFor();
+  // The first tab keeps its edit receipt and draft after receiving the write.
+  await page.waitForFunction(state => state.received, publication);
+  await publication.dispose();
+  assert.equal(await title.inputValue(), 'Unsaved first draft');
+  assert.equal(await page.evaluate(() => history.state.explorerSource.card.title), 'Shared source');
   await button(save, 'Update card').click();
   await save.getByRole('alert').filter({ hasText: 'Couldn’t save the card' }).waitFor();
   assert.equal(await title.inputValue(), 'Unsaved first draft');
@@ -1085,6 +1101,7 @@ test('visited Explorer history retains the save receipt when session storage is 
   await save.getByText('Saved "Visited history" to Custom Board', { exact: true }).waitFor();
   await button(save, 'Open dashboard').click();
   await button(page, 'Open Visited history in Chart Explorer').click();
+  assert.equal(await save.getByLabel('Card title').inputValue(), 'Visited history');
   const type = button(page, 'Chart Type');
   await type.click();
   await page.getByRole('option', { name: 'Line', exact: true }).click();
@@ -1098,6 +1115,94 @@ test('visited Explorer history retains the save receipt when session storage is 
   await button(save, 'Update card').click();
   await save.getByText('Updated "Visited history" on Custom Board', { exact: true }).waitFor();
   assert.equal((await dashboard(page, 'custom')).charts[0].config.chartType, 'bar');
+});
+
+test('Explorer restores untouched card fields across entries in one edit session', async t => {
+  const page = await start(t, 'explorer?sample=1&e.type=bar', { emptyBoard: true });
+  const save = page.getByRole('region', { name: 'Save to Dashboard' });
+  await save.getByLabel('Card title').fill('Earlier title');
+  await button(save, 'Save').click();
+  await save.getByText('Saved "Earlier title" to Custom Board', { exact: true }).waitFor();
+  await button(save, 'Open dashboard').click();
+  await button(page, 'Open Earlier title in Chart Explorer').click();
+  const type = button(page, 'Chart Type');
+  await type.click();
+  await page.getByRole('option', { name: 'Line', exact: true }).click();
+  const source = await page.evaluate(() => {
+    const entry = history.state;
+    const source = entry.explorerSource;
+    history.replaceState({
+      ...entry,
+      explorerSource: {
+        ...source, saveSequence: 1,
+        card: { ...source.card, title: 'Later title', width: 'full', height: 'full', fixedFilterKey: 'y=2023' },
+      },
+    }, '', location.href);
+    return source.sessionId;
+  });
+
+  const title = save.getByLabel('Card title');
+  const width = button(save, 'Saved card width');
+  const height = button(save, 'Saved card height');
+  await page.goBack();
+  const first = { title: await title.inputValue(), width: await width.innerText(), height: await height.innerText() };
+  assert.equal(first.title, 'Earlier title');
+  await page.goForward();
+  assert.equal(await page.evaluate(() => history.state.explorerSource.sessionId), source);
+  assert.equal(await title.inputValue(), 'Later title');
+  assert.notEqual(await width.innerText(), first.width);
+  assert.notEqual(await height.innerText(), first.height);
+  await save.locator('summary').getByText('Fixed · Dates: 2023', { exact: true }).waitFor();
+  await page.goBack();
+  assert.deepEqual(
+    { title: await title.inputValue(), width: await width.innerText(), height: await height.innerText() },
+    first,
+  );
+  await save.locator('summary').getByText('Follow global filters', { exact: true }).waitFor();
+});
+
+test('Explorer retains layout and filter edits made while a card update waits', async t => {
+  const page = await start(t, 'explorer?sample=1&e.type=bar&y=2020', { emptyBoard: true });
+  const save = page.getByRole('region', { name: 'Save to Dashboard' });
+  await save.getByLabel('Card title').fill('Layout draft');
+  await button(save, 'Save').click();
+  await button(save, 'Open dashboard').click();
+  await button(page, 'Open Layout draft in Chart Explorer').click();
+
+  const width = button(save, 'Saved card width');
+  const height = button(save, 'Saved card height');
+  const size = async (control, name) => {
+    await control.click();
+    await page.getByRole('option', { name, exact: true }).click();
+  };
+  const summary = save.locator('.card-filter-settings summary');
+  const dates = save.getByRole('checkbox', { name: /Dates.*2020/ });
+  await size(width, 'Full Width');
+  await size(height, 'Full Height');
+  await summary.click();
+  await dates.check();
+  const update = button(save, 'Update card');
+  await holdWorkspaceLock(page, async () => {
+    await update.click();
+    await update.and(page.locator(':disabled')).waitFor();
+    await size(width, '1/2 Width');
+    await size(height, '1/2 Height');
+    await dates.uncheck();
+  });
+
+  const notice = save.getByText('Updated "Layout draft" on Custom Board', { exact: true });
+  await notice.waitFor();
+  let [stored] = (await dashboard(page, 'custom')).charts;
+  assert.deepEqual([stored.width, stored.height, stored.fixedFilterKey], ['full', 'full', 'y=2020']);
+  assert.equal(await width.innerText(), '1/2 Width');
+  assert.equal(await height.innerText(), '1/2 Height');
+  assert.equal(await dates.isChecked(), false);
+
+  await update.click();
+  await page.waitForFunction(() => {
+    const [card] = JSON.parse(localStorage.getItem('lrstat.workspace.v1')).dashboards[0].charts;
+    return card.width === 'half' && card.height === 'half' && card.fixedFilterKey === undefined;
+  });
 });
 
 test('fixed camera cards keep separate populations while following the global year', async t => {
