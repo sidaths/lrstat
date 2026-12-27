@@ -96,9 +96,13 @@ for (const dashboard of dashboards) {
         });
       }
       const summary = duckdbEngine[method].bind(duckdbEngine);
-      duckdbEngine[method] = filters => filters.media === 'videos'
-        ? hold('summary', () => summary(filters))
-        : summary(filters);
+      duckdbEngine[method] = filters => {
+        if (filters.media === 'videos' || window.holdNextDashboardSummary) {
+          window.holdNextDashboardSummary = false;
+          return hold('summary', () => summary(filters));
+        }
+        return summary(filters);
+      };
       const explorer = duckdbEngine.queryExplorer.bind(duckdbEngine);
       duckdbEngine.queryExplorer = (config, filters) => {
         if (config.xDim === 'country' && config.metric === 'count') {
@@ -150,8 +154,16 @@ for (const dashboard of dashboards) {
       assert.equal(await chartCard.locator('.gps-map-stage[data-test-refresh="retained"]').count(), 1);
     }
 
+    // A successful chart response can arrive before the summary for the
+    // same filters. Hold the summary through chart readiness to exercise it.
+    await page.evaluate(() => { window.holdNextDashboardSummary = true; });
     await select('');
+    await page.waitForFunction(() => window.dashboardReads.has('summary'));
     await screenshot(chart).and(page.locator(':enabled')).waitFor();
+    await kpi(label).getByText('Loading…', { exact: true }).waitFor();
+    assert.equal(await value(kpi(label)).innerText(), '—');
+    await page.evaluate(() => window.dashboardReads.get('summary')(false));
+    await kpi(label).locator('.kpi-sub').filter({ hasNotText: 'Loading…' }).waitFor();
     assert.equal(await value(kpi(label)).innerText(), baseline);
 
     if (route === 'overview') {
