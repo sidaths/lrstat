@@ -792,6 +792,42 @@ test('fullscreen Explorer keeps the data and keyboard inside one panel', async t
   assert.ok(await chart.getByTitle('Full screen', { exact: true }).evaluate(el => el === document.activeElement));
 });
 
+test('leaving fullscreen keeps the header inert during a pending catalog clear', async t => {
+  const page = await openApp(t);
+  const file = snapshot('Pending clear.lrstat', 3);
+  await selectFile(page, file);
+  await checkCatalog(page, file, 3);
+  await page.evaluate(async () => {
+    const { localSnapshotStore } = await import('/src/lib/snapshotStore.ts');
+    localSnapshotStore.clearSnapshot = () => new Promise((_, reject) => {
+      window.failClear = () => reject(new Error('Clear failed'));
+    });
+  });
+  page.on('dialog', dialog => dialog.accept());
+  const more = page.locator('header button[aria-label="More actions"]');
+  const canFocusMore = () => more.evaluate(el => {
+    el.focus({ preventScroll: true });
+    return el === document.activeElement;
+  });
+  await page.getByRole('button', { name: 'View Data completeness full screen' }).click();
+  assert.equal(await canFocusMore(), false);
+  const fullscreen = page.getByRole('dialog', { name: 'Data completeness' });
+  await fullscreen.getByRole('button', { name: 'Catalog Info', exact: true }).click();
+  const info = page.getByRole('dialog', { name: 'Catalog & Snapshot Info' });
+  await info.getByRole('button', { name: 'Clear Cache' }).click();
+  await page.waitForFunction(() => !!window.failClear);
+  await page.keyboard.press('Escape');
+  await info.waitFor({ state: 'hidden' });
+  await page.keyboard.press('Escape');
+  await page.locator('.is-fullscreen').waitFor({ state: 'hidden' });
+  assert.equal(await canFocusMore(), false);
+
+  await page.evaluate(() => window.failClear());
+  await page.locator('header:not([inert])').waitFor();
+  assert.equal(await canFocusMore(), true);
+  await checkCatalog(page, file, 3);
+});
+
 test('fullscreen card titles and toolbars stay separate at phone widths', async t => {
   const page = await openApp(t, '#/travel?sample=1');
   await page.setViewportSize({ width: 390, height: 844 });

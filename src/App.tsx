@@ -463,56 +463,59 @@ export function App() {
 
   return (
     <div className="app-shell">
-      <Header
-        cleanupPending={cleanupPending}
-        busy={operation !== null}
-        activeTab={activeTab}
-        tabHref={tabHref}
-        onSelectTab={selectDashboard}
-        pages={visiblePages}
-        onOpenDashboardManager={() => setDashboardManager(true)}
-        metadata={metadata}
-        isSampleCatalog={isSampleCatalog}
-        themePreference={workspace.theme}
-        systemTheme={systemTheme}
-        onChangeTheme={theme => updatePreferences({ theme })}
-        onOpenImport={showImport}
-        onCopyViewLink={() => {
-          setDashboardNotice(undefined);
-          setViewLinkOpen(true);
-        }}
-        onOpenCatalogInfo={() => setCatalogInfoOpen(true)}
-        onDownloadParquet={() => void handleDownloadParquet()}
-        onClearSnapshot={() => void handleClearCachedCatalog()}
-        onExportWorkspace={() => void handleExportWorkspace()}
-        onImportWorkspace={file => void requestWorkspaceImport(file)}
-        onDownloadWorkspaceBackup={hasWorkspaceBackup ? downloadWorkspaceBackup : undefined}
-        cloudConfigured={cloud.isConfigured}
-        cloudDisconnecting={cloud.disconnecting}
-        cloudStatus={cloud.status}
-        cloudAccount={cloud.account}
-        cloudProviderLabel={cloud.providerLabel}
-        onCloudSignIn={() => void cloud.signIn()}
-        onCloudSignOut={cloud.signOut}
-        onCloudDisconnect={() => {
-          if (window.confirm('Disconnect Google Drive? This removes LRStat’s access in Google. Your Drive files will remain.')) {
-            void cloud.disconnect();
-          }
-        }}
-        onOpenCloudDialog={async (mode) => {
-          cloud.clearMessage();
-          // A missing optional chunk must leave the local catalog usable.
-          try {
-            const { CloudStorageDialog } = await import('./components/CloudStorageDialog');
-            cloud.connection.check();
-            setCloudDialog({ mode, Dialog: CloudStorageDialog });
-          } catch {
-            if (!cloud.connection.signal.aborted) {
-              cloud.reportError('Could not load Google Drive. Check your connection and reload LRStat.');
+      {/* The fullscreen panel can make this slot inert independently of the busy header. */}
+      <div>
+        <Header
+          cleanupPending={cleanupPending}
+          busy={operation !== null}
+          activeTab={activeTab}
+          tabHref={tabHref}
+          onSelectTab={selectDashboard}
+          pages={visiblePages}
+          onOpenDashboardManager={() => setDashboardManager(true)}
+          metadata={metadata}
+          isSampleCatalog={isSampleCatalog}
+          themePreference={workspace.theme}
+          systemTheme={systemTheme}
+          onChangeTheme={theme => updatePreferences({ theme })}
+          onOpenImport={showImport}
+          onCopyViewLink={() => {
+            setDashboardNotice(undefined);
+            setViewLinkOpen(true);
+          }}
+          onOpenCatalogInfo={() => setCatalogInfoOpen(true)}
+          onDownloadParquet={() => void handleDownloadParquet()}
+          onClearSnapshot={() => void handleClearCachedCatalog()}
+          onExportWorkspace={() => void handleExportWorkspace()}
+          onImportWorkspace={file => void requestWorkspaceImport(file)}
+          onDownloadWorkspaceBackup={hasWorkspaceBackup ? downloadWorkspaceBackup : undefined}
+          cloudConfigured={cloud.isConfigured}
+          cloudDisconnecting={cloud.disconnecting}
+          cloudStatus={cloud.status}
+          cloudAccount={cloud.account}
+          cloudProviderLabel={cloud.providerLabel}
+          onCloudSignIn={() => void cloud.signIn()}
+          onCloudSignOut={cloud.signOut}
+          onCloudDisconnect={() => {
+            if (window.confirm('Disconnect Google Drive? This removes LRStat’s access in Google. Your Drive files will remain.')) {
+              void cloud.disconnect();
             }
-          }
-        }}
-      />
+          }}
+          onOpenCloudDialog={async (mode) => {
+            cloud.clearMessage();
+            // A missing optional chunk must leave the local catalog usable.
+            try {
+              const { CloudStorageDialog } = await import('./components/CloudStorageDialog');
+              cloud.connection.check();
+              setCloudDialog({ mode, Dialog: CloudStorageDialog });
+            } catch {
+              if (!cloud.connection.signal.aborted) {
+                cloud.reportError('Could not load Google Drive. Check your connection and reload LRStat.');
+              }
+            }
+          }}
+        />
+      </div>
 
       <main ref={main} className="app-main" inert={operation === 'clear' || operation === 'workspace'}>
         {cloud.message && !cloudDialog && (
