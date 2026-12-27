@@ -351,6 +351,7 @@ test('Built-in chart save notices restart, pause for hover and focus, and respec
   const dialog = page.getByRole('dialog', { name: 'Add to dashboard' });
   const toast = page.locator('.info-toast');
   const message = toast.getByRole('status').filter({ hasText: `Saved to ${boardName}.` });
+  const destination = toast.getByRole('link', { name: boardName, exact: true });
   const dismiss = button(toast, 'Dismiss notification');
   const ring = toast.locator('.info-toast-progress');
   const save = async () => {
@@ -377,10 +378,11 @@ test('Built-in chart save notices restart, pause for hover and focus, and respec
   // Seek the actual countdown so the test needn't wait for it to drain.
   await countdown.evaluate(animation => { animation.currentTime = 4000; });
   const closeIcon = dismiss.locator('.info-toast-close-icon');
-  const buttonSize = await dismiss.boundingBox();
+  const buttonSize = () => dismiss.evaluate(el => ({ width: el.offsetWidth, height: el.offsetHeight }));
+  const normalSize = await buttonSize();
   await dismiss.hover();
   await closeIcon.waitFor();
-  assert.deepEqual(await dismiss.boundingBox(), buttonSize);
+  assert.deepEqual(await buttonSize(), normalSize);
   await message.hover();
   const paused = await readCountdown();
   assert.equal(paused.state, 'paused');
@@ -390,12 +392,15 @@ test('Built-in chart save notices restart, pause for hover and focus, and respec
   await closeIcon.waitFor({ state: 'hidden' });
   await page.getByRole('contentinfo').getByRole('link').last().focus();
   await page.keyboard.press('Tab');
+  assert.equal(await destination.evaluate(el => el.matches(':focus-visible')), true);
+  await page.keyboard.press('Tab');
   assert.equal(await dismiss.evaluate(el => el.matches(':focus-visible')), true);
   assert.ok(await closeIcon.isVisible());
-  assert.deepEqual(await dismiss.boundingBox(), buttonSize);
+  assert.deepEqual(await buttonSize(), normalSize);
   await page.mouse.move(1, 1);
   assert.deepEqual(await readCountdown(), paused);
   await message.hover();
+  await page.keyboard.press('Shift+Tab');
   await page.keyboard.press('Shift+Tab');
   assert.deepEqual(await readCountdown(), paused);
   await page.mouse.move(1, 1);
@@ -473,6 +478,31 @@ test('Built-in chart save notices restart, pause for hover and focus, and respec
   await sharing.waitFor({ state: 'hidden' });
   assert.equal(await toast.count(), 0);
   assert.deepEqual(await pageTops(), beforeSave);
+});
+
+test('a chart save at a docked filter summary keeps the summary clear and links to its board', async t => {
+  const page = await start(t, '#/overview?sample=1&y=2023');
+  const pin = button(page, 'Pin filter summary');
+  if (await pin.getAttribute('aria-pressed') !== 'true') await pin.click();
+  const add = button(page, 'Add Shots per Year by Camera Model to dashboard');
+  await add.scrollIntoViewIfNeeded();
+  await add.click();
+  const dialog = page.getByRole('dialog', { name: 'Add to dashboard' });
+  await button(dialog, 'Create dashboard…').click();
+  const manager = page.getByRole('dialog', { name: 'Dashboard Manager' });
+  await manager.getByLabel('Dashboard name').fill('Filter review');
+  await button(manager, 'Create dashboard and save chart').click();
+  await dialog.waitFor({ state: 'hidden' });
+  await page.evaluate(() => window.scrollTo(0, 800));
+  const surface = page.locator('.filter-surface[data-docked="true"]');
+  await surface.waitFor();
+  const toast = page.locator('.info-toast');
+  await toast.waitFor();
+  const [summary, notice] = await Promise.all([surface.locator('.filter-summary').boundingBox(), toast.boundingBox()]);
+  assert.ok(notice.y >= summary.y + summary.height);
+  await toast.getByRole('link', { name: 'Filter review', exact: true }).click();
+  await page.getByRole('heading', { name: 'Filter review', exact: true }).waitFor();
+  assert.match(new URL(page.url()).hash, /y=2023/);
 });
 
 test('long links remain selectable even when clipboard access is blocked', async t => {

@@ -128,7 +128,7 @@ export function App() {
   const [dashboardCardDraft, setDashboardCardDraft] = useState<{
     title: string; config: ExplorerChartConfig; trigger: HTMLElement;
   } | null>(null);
-  const [dashboardNotice, setDashboardNotice] = useState<{ boardName: string; panel: Element | null }>();
+  const [dashboardNotice, setDashboardNotice] = useState<{ boardId: string; boardName: string; panel: Element | null }>();
   useEffect(() => {
     const panel = dashboardNotice?.panel;
     if (!panel) return;
@@ -336,9 +336,10 @@ export function App() {
     return board;
   }
 
-  function reportDashboardSave(boardName: string) {
+  function reportDashboardSave(board: Pick<Dashboard, 'id' | 'name'>) {
     setDashboardNotice({
-      boardName,
+      boardId: board.id,
+      boardName: board.name,
       panel: dashboardCardDraft?.trigger?.closest('.card.is-fullscreen') ?? null,
     });
   }
@@ -443,10 +444,19 @@ export function App() {
   const cleanupPending = !!metadata && !!controls &&
     Object.values(controls.duckdbEngine.cleanupNeeds).some(ids => ids.size > 0);
 
+  const savedDashboard = dashboards.find(board => board.id === dashboardNotice?.boardId);
+  const savedDashboardTab = savedDashboard?.id as ActiveTab | undefined;
   const dashboardToast = dashboardNotice && (
     <InfoToast onDismiss={() => setDashboardNotice(undefined)}>
       <span className="dashboard-save-message" title={dashboardNotice.boardName}>
-        Saved to {dashboardNotice.boardName}.
+        Saved to {savedDashboardTab && savedDashboard ? (
+          <a href={tabHref(savedDashboardTab)} onClick={event => {
+            if (event.button || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+            event.preventDefault();
+            setDashboardNotice(undefined);
+            selectDashboard(savedDashboardTab);
+          }}>{savedDashboard.name}</a>
+        ) : dashboardNotice.boardName}.
       </span>
     </InfoToast>
   );
@@ -805,11 +815,11 @@ export function App() {
             dashboards={dashboards} preferredBoardId={preferredBoardId}
             onSaveChart={async (destination, chart) => {
               const saved = await saveDashboardChart(destination, chart);
-              if (saved) reportDashboardSave(saved.name);
+              if (saved) reportDashboardSave(saved);
               return Boolean(saved);
             }}
             onCreateDashboard={(chart, trigger, onSaved) => createDashboardForChart(chart, trigger, board => {
-              reportDashboardSave(board.name);
+              reportDashboardSave(board);
               onSaved(board);
             })}
             onDismiss={() => setDashboardCardDraft(null)}

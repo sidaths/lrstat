@@ -834,11 +834,18 @@ test('a fullscreen chart can create a dashboard and save to an existing dashboar
   await page.keyboard.press('Escape');
   await expand.and(page.locator(':focus')).waitFor();
   await confirmation.waitFor({ state: 'detached', timeout: 2000 });
-  await openBoard(page, board.id);
+
+  await expand.click();
+  await shortcut.click();
+  await titleInput.fill('Third fullscreen card');
+  await button(add, 'Add card').click();
+  await add.waitFor({ state: 'hidden' });
+  await full.getByRole('link', { name: board.name, exact: true }).click();
+  await full.waitFor({ state: 'hidden' });
   await heading(page, 'First fullscreen card').waitFor();
   await heading(page, 'Second fullscreen card').waitFor();
   assert.deepEqual((await dashboard(page, board.id)).charts.map(chart => chart.title),
-    ['First fullscreen card', 'Second fullscreen card']);
+    ['First fullscreen card', 'Second fullscreen card', 'Third fullscreen card']);
 });
 
 test('an empty dashboard opens Explorer with that dashboard selected', async t => {

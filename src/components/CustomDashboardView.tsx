@@ -1,6 +1,6 @@
 import { FixedFilterScope, useEffectiveCardFilters } from './CardFilters';
 import { canCrossFilterCard, readCardFilters } from '../lib/cardFilters';
-import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
   ArrowDown,
   ArrowLeft,
@@ -308,6 +308,7 @@ export function CustomDashboardView({
   const [editing, setEditing] = useState(false);
   const [dialog, setDialog] = useState<{ chart: SavedChart; command: CardCommand }>();
   const removed = removedCards.filter(item => item.boardId === dashboard.id);
+  const removalId = useId();
   const [focusRemoval, setFocusRemoval] = useState('');
   const [notice, setNotice] = useState('');
   const [failed, setFailed] = useState(false);
@@ -382,7 +383,7 @@ export function CustomDashboardView({
   }
 
   async function remove(chart: SavedChart) {
-    if (await publish(() => onRemoveCard(chart), `Removed “${chart.title}”`)) {
+    if (await publish(() => onRemoveCard(chart))) {
       setFocusRemoval(chart.id);
     }
   }
@@ -410,10 +411,11 @@ export function CustomDashboardView({
       </div>
       {removed.length > 0 && (
         <ul className="dashboard-recent-removals" aria-label={`Cards removed from ${dashboard.name}`}>
-          {removed.map(item => (
+          {removed.map((item, index) => (
             <li key={item.chart.id}>
-              <span>Removed “{item.chart.title}”</span>
+              <span id={`${removalId}-${index}`}>Removed “{item.chart.title}”</span>
               <button type="button" className="btn btn-sm" data-undo-removal={item.chart.id} disabled={pending}
+                aria-describedby={`${removalId}-${index}`}
                 onClick={() => restore(item)}>
                 {removed.length === 1 ? 'Undo removal' : `Restore ${item.chart.title}`}
               </button>
