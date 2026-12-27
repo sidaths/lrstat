@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef, useState, type ReactNode, type PointerEvent } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useModalDialog } from '../lib/useModalDialog';
 import {
   Download,
   RefreshCw,
@@ -82,16 +83,6 @@ function DriveFileRow({ name, details, loadFirst, disabled, onLoad, onReplace, o
   );
 }
 
-function outside(event: PointerEvent<HTMLDialogElement>) {
-  const r = event.currentTarget.getBoundingClientRect();
-  return (
-    event.clientX < r.left ||
-    event.clientX > r.right ||
-    event.clientY < r.top ||
-    event.clientY > r.bottom
-  );
-}
-
 // Keep only the selected section across same-account expiry and reconnect.
 // Every connection gets fresh rows, drafts, progress and error states.
 export function CloudStorageDialog(props: CloudStorageDialogProps) {
@@ -117,7 +108,6 @@ function DriveDialog({
   setSection: (section: ActiveSection) => void;
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const pressedOutside = useRef(false);
   const titleId = useId();
   const panelId = useId();
   const inputId = useId();
@@ -146,12 +136,9 @@ function DriveDialog({
   const canSaveSnapshot = !!catalog && !catalog.sample;
   const activeError = localError?.message ?? (cloud.message?.kind === 'error' ? cloud.message.text : null);
 
+  useModalDialog(dialogRef, true, !isBusy);
   useEffect(() => {
-    const el = dialogRef.current!;
-    if (!el.open) {
-      el.showModal();
-      el.querySelector<HTMLElement>('[data-cloud-initial-focus]')?.focus();
-    }
+    dialogRef.current?.querySelector<HTMLElement>('[data-cloud-initial-focus]')?.focus();
   }, []);
 
   useEffect(() => {
@@ -287,14 +274,6 @@ function DriveDialog({
         if (isBusy) e.preventDefault();
       }}
       onClose={onClose}
-      onPointerDown={(e) => {
-        pressedOutside.current = !('closedBy' in HTMLDialogElement.prototype) && outside(e);
-      }}
-      onPointerUp={(e) => {
-        if (!isBusy && pressedOutside.current && outside(e)) {
-          e.currentTarget.close();
-        }
-      }}
     >
       <div className="dialog-body">
         <div className="dialog-header">

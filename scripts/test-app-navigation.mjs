@@ -285,6 +285,35 @@ test('the modal dismissal fallback checks both pointer endpoints and returns foc
   await dismiss(page.getByRole('dialog', { name: 'Catalog & Snapshot Info' }), more);
 });
 
+test('open catalog and filter dialogs close on history or hash navigation', async t => {
+  const page = await start(t, '#/overview?sample=1');
+  await total(page, '3,415');
+  const navigate = async value => {
+    await page.evaluate(h => { location.hash = h; }, value);
+    await page.waitForURL('**/' + value);
+  };
+  const closed = dialog => dialog.waitFor({ state: 'hidden' });
+  await navigate('#/overview?sample=1&pick=picked');
+  const catalogInfo = page.getByRole('dialog', { name: 'Catalog & Snapshot Info' });
+  await page.getByRole('button', { name: /^Catalog info for / }).click();
+  await catalogInfo.waitFor();
+  await page.goBack();
+  await closed(catalogInfo);
+
+  const importDialog = page.getByRole('dialog', { name: 'Import Lightroom Catalog or Snapshot' });
+  await button(page, 'Import Your Catalog').click();
+  await importDialog.waitFor();
+  await page.goForward();
+  await closed(importDialog);
+
+  const savedFilters = page.getByRole('dialog', { name: 'Saved filters' });
+  await button(page, 'Saved filters').click();
+  await savedFilters.waitFor();
+  // Exercise hashchange independently of Chrome's popstate on hash writes.
+  await page.evaluate(() => window.dispatchEvent(new HashChangeEvent('hashchange')));
+  await closed(savedFilters);
+});
+
 test('the mobile filter sheet contains focus and restores it on dismissal', async t => {
   const page = await start(t, '#/overview?sample=1');
   await page.setViewportSize({ width: 390, height: 844 });
