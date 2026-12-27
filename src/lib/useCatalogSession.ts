@@ -142,6 +142,7 @@ export function useCatalogSession(
   const [recovery, setRecovery] = useState<WorkspaceRecovery>();
   const hasTemporaryWorkspace = Boolean(recovery);
   const [catalog, setCatalog] = useState<Catalog | null>(null);
+  const [workspaceGeneration, setWorkspaceGeneration] = useState(0);
   const [revision, setRevision] = useState(0);
   // A global lens rename and a personal assignment both change the lens
   // list. Only the latest successful edit can offer a reversal.
@@ -222,6 +223,7 @@ export function useCatalogSession(
     });
     if (importing) source.progress({ stage: 'done', percent: 100, message: 'Ready' });
     setCatalog(next);
+    setWorkspaceGeneration(previous => previous + 1);
     advanceRevision();
     setSampleError(null);
     bindCatalog(next.id, importing ? (catalog ? 'replace' : 'first') : source.kind);
@@ -506,7 +508,10 @@ export function useCatalogSession(
       setWorkspace(next);
       setFilterUrlUpdateFailed(urlUpdateFailed);
       setExternalWorkspace(undefined);
-      if (replacement) setRemovedCards([]);
+      if (replacement) {
+        setRemovedCards([]);
+        setWorkspaceGeneration(previous => previous + 1);
+      }
       // A valid, explicitly imported JSON can replace broken settings
       // before the user chooses to open a temporary session.
       if (recovery?.source) setRecovery(undefined);
@@ -661,7 +666,7 @@ export function useCatalogSession(
     incomingFilterKeys.has(selection.id) && incomingFilterKeys.get(selection.id) !== selection.filterKey);
 
   return {
-    workspace, catalog, revision, operation, bootState, sampleError, clear, removedCards,
+    workspace, catalog, revision, workspaceGeneration, operation, bootState, sampleError, clear, removedCards,
     recovery, openTemporarily, saveRecoveredWorkspace, readWorkspaceForExport, prepareWorkspaceImport,
     importFile: (source: FileSource, guard?: PublicationGuard) =>
       run('import', () => requestOpen(source, guard?.signal, guard)),

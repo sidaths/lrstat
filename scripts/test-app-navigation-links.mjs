@@ -224,22 +224,34 @@ test('Explorer keeps a single median label visible and reveals breakdown labels 
   }
 });
 
-test('manual fragment edits and history restore Cleanup without transferring a draft', async t => {
+test('Cleanup fragments keep new rule drafts local to their field and open view', async t => {
   const page = await start(t, '#/cleanup?sample=1&v.field=country');
   const countries = page.getByRole('region', { name: 'Countries', exact: true });
   const search = countries.getByRole('searchbox', { name: 'Search countries', exact: true });
+  const lensRules = button(page.getByRole('region', { name: 'Lenses', exact: true }), 'Lens rules');
+  const draft = 'unfinished-lens-rule';
+  const assertPrivate = async () => assert.equal(await page.evaluate(draft => [
+    location.href, JSON.stringify(history.state), ...Object.values(localStorage), ...Object.values(sessionStorage),
+  ].some(value => value.includes(draft)), draft), false);
   await search.waitFor();
   await page.evaluate(() => { location.hash = '#/cleanup?sample=1&v.field=lens'; });
-  await button(page.getByRole('region', { name: 'Lenses', exact: true }), 'Lens rules').click();
+  await lensRules.click();
   const pattern = page.getByPlaceholder(/^Regex pattern/).first();
-  await pattern.fill('PRIVATE draft');
+  await pattern.fill(draft);
+  await assertPrivate();
   await page.goBack();
   await search.waitFor();
   await button(countries, 'Country rules').click();
   assert.equal(await pattern.inputValue(), '');
+  await assertPrivate();
   await page.goForward();
-  await button(page.getByRole('region', { name: 'Lenses', exact: true }), 'Lens rules').click();
+  await lensRules.click();
+  assert.equal(await pattern.inputValue(), draft);
+  await assertPrivate();
+  await page.reload();
+  await lensRules.click();
   assert.equal(await pattern.inputValue(), '');
+  await assertPrivate();
 });
 
 test('gear links restore an explicit brand plus a model minus an exclusion', async t => {

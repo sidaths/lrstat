@@ -766,7 +766,7 @@ export function App() {
                     selectionFilters={{ active: filters, saved: workspace.savedSelections ?? [] }}
                     field={navigation.cleanup}
                     onChangeField={cleanup => navigate({ cleanup })}
-                    key={snapshotId}
+                    key={session.workspaceGeneration}
                     rules={workspace.cleanupRules}
                     cleanupVersion={revision}
                     lensReview={{

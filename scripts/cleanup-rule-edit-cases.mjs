@@ -65,6 +65,55 @@ export function registerRuleEditTests({ test, openSampleCameras, readWorkspace, 
     assert.deepEqual(await readWorkspace(page), before);
   });
 
+  test('Cleanup keeps new rule drafts in their category and clears them after replacing or resetting the workspace', async t => {
+    const { page, cameras, rules } = await openSampleCameras(t);
+    const categories = page.getByRole('group', { name: 'Rule category' });
+    const pattern = page.getByPlaceholder(/^Regex pattern/).first();
+    const replacement = page.getByPlaceholder('Replacement (empty to strip)').first();
+    const switchToCameras = async () => {
+      await button(categories, 'Camera Models').click();
+      await rules.click();
+    };
+    await rules.click();
+    await pattern.fill('(?=Sony)');
+    await replacement.fill('Unfinished camera');
+    await button(cameras, 'Add Regex').click();
+    await cameras.getByRole('alert').filter({ hasText: /regex|pattern|expression/i }).waitFor();
+
+    await button(categories, 'Lenses').click();
+    await button(page, 'Lens rules').click();
+    assert.equal(await pattern.inputValue(), '');
+    await pattern.fill('^Different lens$');
+    await switchToCameras();
+    assert.equal(await pattern.inputValue(), '(?=Sony)');
+    assert.equal(await replacement.inputValue(), 'Unfinished camera');
+    await button(categories, 'Lenses').click();
+    await button(page, 'Lens rules').click();
+    assert.equal(await pattern.inputValue(), '^Different lens$');
+
+    await page.locator('input[accept*=".lrstat-workspace"]').setInputFiles({
+      name: 'Empty workspace.lrstat-workspace', mimeType: 'application/json', buffer: Buffer.from('{}'),
+    });
+    const preview = page.getByRole('dialog', { name: 'Replace workspace?' });
+    await button(preview, 'Replace workspace').click();
+    await button(page.getByRole('dialog', { name: 'Workspace replaced' }), 'Done').click();
+    await switchToCameras();
+    assert.equal(await pattern.inputValue(), '');
+    assert.equal(await replacement.inputValue(), '');
+
+    await pattern.fill('^Synthetic camera$');
+    await replacement.fill('Test model');
+    await button(cameras, 'Add Regex').click();
+    await button(cameras, 'Edit regex ^Synthetic camera$').waitFor();
+    await pattern.fill('^Another draft$');
+    await button(page, 'Reset all cleanup rules').click();
+    await button(page.getByRole('dialog', { name: 'Reset all cleanup rules?' }), 'Reset all rules').click();
+    await pattern.and(page.locator('[value=""]')).waitFor();
+    const reset = await readWorkspace(page);
+    assert.equal(reset.cleanupRules.camera.regexes.some(rule => rule.pattern === '^Synthetic camera$'), false);
+    assert.equal(await pattern.inputValue(), '');
+  });
+
   test('a conflicting match can be cancelled without losing the add draft or closing fullscreen', async t => {
     const { page, cameras, rules } = await openSampleCameras(t);
     await page.setViewportSize({ width: 320, height: 840 });

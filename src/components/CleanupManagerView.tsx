@@ -22,6 +22,7 @@ const categoryTitles: Record<CleanupField, string> = {
 };
 
 type RuleSection = keyof FieldCleanupRules | 'reset';
+type RuleDrafts = Partial<Record<keyof FieldCleanupRules, RuleDraft>>;
 
 function ResetCleanupRules({ fields, disabled, reset }: {
   fields: CleanupField[]; disabled: boolean; reset: () => void;
@@ -68,9 +69,14 @@ interface CleanupManagerViewProps {
 
 export function CleanupManagerView(props: CleanupManagerViewProps) {
   const categoryToFocus = useRef<CleanupField | null>(null);
-  // Traversal can change fields without a click. Keep unfinished aliases
-  // and regexes scoped to their original field.
-  return <CleanupFieldEditor key={props.field} {...props} categoryToFocus={categoryToFocus} />;
+  const [drafts, setDrafts] = useState<Partial<Record<CleanupField, RuleDrafts>>>({});
+  const { field } = props;
+  // Remount the category's editors and review state, but keep new rules
+  // in their original field and section when the user returns.
+  return <CleanupFieldEditor key={field} {...props} categoryToFocus={categoryToFocus}
+    drafts={drafts[field]} setDraft={(section, value) => setDrafts(previous => ({
+      ...previous, [field]: { ...previous[field], [section]: value },
+    }))} clearDrafts={() => setDrafts({})} />;
 }
 
 function CleanupFieldEditor({
@@ -86,8 +92,15 @@ function CleanupFieldEditor({
   cleanupReceipt,
   reverseCleanupEdit,
   categoryToFocus,
-}: CleanupManagerViewProps & { categoryToFocus: RefObject<CleanupField | null> }) {
-  const [drafts, setDrafts] = useState<Partial<Record<keyof FieldCleanupRules, RuleDraft>>>({});
+  drafts,
+  setDraft,
+  clearDrafts,
+}: CleanupManagerViewProps & {
+  categoryToFocus: RefObject<CleanupField | null>;
+  drafts?: RuleDrafts;
+  setDraft: (section: keyof FieldCleanupRules, value: RuleDraft) => void;
+  clearDrafts: () => void;
+}) {
   const [resetError, setResetError] = useState('');
   const [applying, setApplying] = useState(false);
   const selectedCategory = useRef<HTMLButtonElement>(null);
@@ -111,6 +124,7 @@ function CleanupFieldEditor({
       // A normalized no-op must leave the user's last Undo intact.
       if (next === rules) return true;
       await onChangeRules(next, section !== 'reset' ? { field, kind: section } : undefined);
+      if (section === 'reset') clearDrafts();
       return true;
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
@@ -124,8 +138,8 @@ function CleanupFieldEditor({
   function editor(section: keyof FieldCleanupRules, highlightId?: string) {
     return <CleanupRuleEditor key={section} section={section} field={field} rules={rules}
       revision={cleanupVersion} title={categoryTitles[field]} highlightId={highlightId}
-      adding={drafts[section] ?? { from: '', to: '' }}
-      setAdding={value => setDrafts(previous => ({ ...previous, [section]: value }))}
+      adding={drafts?.[section] ?? { from: '', to: '' }}
+      setAdding={value => setDraft(section, value)}
       busy={applying} apply={(build, fail) => applyRules(section, build, fail)} />;
   }
 
