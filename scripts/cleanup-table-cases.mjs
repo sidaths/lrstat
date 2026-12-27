@@ -52,7 +52,7 @@ export function registerTableTests({ test, openSampleCameras, readWorkspace, ope
       a.from === 'FC7303' ? { ...a, enabled: false } : a));
   });
 
-  test('lens identification and countries fit at tablet width', async t => {
+  test('cleanup controls match their row layout and fit at phone and tablet widths', async t => {
     const { page } = await openSampleCameras(t);
     await page.setViewportSize({ width: 768, height: 850 });
     const categories = page.getByRole('group', { name: 'Rule category' });
@@ -61,6 +61,16 @@ export function registerTableTests({ test, openSampleCameras, readWorkspace, ope
     const filter = lenses.getByLabel('Filter lenses', { exact: true });
     await filter.waitFor();
     assert.equal(await filter.evaluate(select => getComputedStyle(select).appearance), 'none');
+    await button(lenses, /^All groups/).click();
+    const lensHead = lenses.locator('.lens-workspace .review-columns');
+    const toolbarLayout = head => head.evaluate(el => {
+      const style = getComputedStyle(el);
+      const left = el.firstElementChild.getBoundingClientRect().left;
+      return [style.display, Math.abs(left - el.getBoundingClientRect().left) < 1, style.flexWrap];
+    });
+    assert.deepEqual(await toolbarLayout(lensHead), ['flex', true, 'wrap']);
+    await button(lensHead, 'Sort by Items').press('Enter');
+    assert.equal(await lensHead.locator('[aria-sort]').getAttribute('aria-sort'), 'ascending');
     await button(lenses, 'Lens rules').click();
     await button(lenses, /Identification/).click();
     await lenses.getByRole('table').waitFor();
@@ -71,6 +81,24 @@ export function registerTableTests({ test, openSampleCameras, readWorkspace, ope
     const countries = page.getByRole('region', { name: 'Countries', exact: true });
     await button(countries, 'Rename Japan').waitFor();
     for (const selector of ['html', 'main', '.cleanup-categories', '.camera-review']) {
+      assert.ok(await page.locator(selector).evaluate(el => el.scrollWidth <= el.clientWidth + 1), selector);
+    }
+    const mappingHead = countries.locator('.mapping-list .review-columns');
+    assert.equal(await mappingHead.evaluate(el => getComputedStyle(el).display), 'table-row');
+    const columnAlignment = await mappingHead.evaluate(head => {
+      const row = head.closest('table').tBodies[0].rows[0];
+      return [...head.cells].map((cell, index) => {
+        const header = cell.getBoundingClientRect();
+        const body = row.cells[index].getBoundingClientRect();
+        return Math.abs(header.left - body.left) < 1 && Math.abs(header.right - body.right) < 1;
+      });
+    });
+    assert.deepEqual(columnAlignment, [true, true, true, true]);
+    await page.setViewportSize({ width: 390, height: 850 });
+    assert.deepEqual(await toolbarLayout(mappingHead), ['flex', true, 'wrap']);
+    await button(mappingHead, 'Filter Items').press('Enter');
+    await countries.getByRole('searchbox', { name: 'Filter Items' }).waitFor();
+    for (const selector of ['html', 'main', '.camera-review', '.review-columns']) {
       assert.ok(await page.locator(selector).evaluate(el => el.scrollWidth <= el.clientWidth + 1), selector);
     }
   });

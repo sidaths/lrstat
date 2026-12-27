@@ -146,7 +146,9 @@
   .review-columns {
     display: flex;
     flex-wrap: wrap;
-    justify-content: space-between;
+    justify-content: flex-start;
+    gap: 0 8px;
+    border-block-end: 1px solid var(--border-subtle);
   }
 
   .camera-review .review-columns th {
@@ -156,6 +158,34 @@
 
   .review-columns th[data-control] {
     display: none;
+  }
+}
+
+/* Mapping rows still have four columns at this width. Keep a shared table
+   layout until the mapped value moves into the first cell. */
+@container (540px < width <= 710px) {
+  .camera-review .mapping-list .data-table {
+    display: table;
+  }
+
+  .camera-review .mapping-list tbody {
+    display: table-row-group;
+  }
+
+  .mapping-list .review-head {
+    display: table-header-group;
+  }
+
+  .mapping-list :is(.review-columns, .review-queries) {
+    display: table-row;
+  }
+
+  .mapping-list :is(.review-queries td, .review-columns th[data-control]) {
+    display: table-cell;
+  }
+
+  .mapping-list .review-columns th {
+    min-inline-size: auto;
   }
 }
 
