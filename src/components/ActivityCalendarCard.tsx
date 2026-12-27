@@ -402,6 +402,7 @@ export function ActivityCalendarCard({
               title, colors: tc.heatmapRange,
               subtitle: `${periodLabel} · ${ACTIVITIES[metric].label}`,
               filename: `lrstat-calendar-${metric}-${period}.png`,
+              hourlyOption: hourlyChart?.option,
             })}>
             <Camera size={14} aria-hidden="true" />
           </button>

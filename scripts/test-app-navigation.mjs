@@ -720,6 +720,62 @@ test('Explorer Calendar fills decade rows and fits large counts on a phone', asy
   'Five-digit year counts fit at 320px');
 });
 
+test('a narrow hourly Calendar PNG includes every legend page and preserves the live selection', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=table');
+  await page.setViewportSize({ width: 320, height: 800 });
+  const day = '2024-06-14';
+  const labels = Array.from({ length: 10 }, (_, i) => `Field Camera Model ${i + 1}`);
+  await button(page, 'Chart Type').waitFor();
+  await page.evaluate(async ({ day, labels }) => {
+    const { duckdbEngine } = await import('/src/lib/duckdbEngine.ts');
+    duckdbEngine.queryActivityCalendar = async (_metric, _filters, selectedDay) => selectedDay
+      ? [{ date: day, hour: 10, count: labels.length, catalog_count: labels.length },
+        { date: day, hour: null, count: 1, catalog_count: 1 }]
+      : [{ date: day, hour: null, count: labels.length + 1, catalog_count: labels.length + 1 }];
+    duckdbEngine.queryActivityCalendarBreakdown = async () => [
+      ...labels.map(label => ({ cell: '10:00', label, count: 1 })),
+      { cell: 'Unknown hour', label: labels[0], count: 1 },
+    ];
+    location.hash = `#/explorer?sample=1&e.type=calendar&e.period=${day}`;
+  }, { day, labels });
+  const calendar = page.getByRole('region', { name: 'Activity Calendar', exact: true });
+  const chart = calendar.locator('.activity-calendar-hours .chart-host');
+  const next = button(calendar, 'Next legend page');
+  const previous = button(calendar, 'Previous legend page');
+  const png = button(calendar, 'Save Activity Calendar screenshot as PNG');
+  await next.waitFor();
+  const toggle = name => chart.evaluate(async (host, series) => {
+    const { echarts } = await import('/src/lib/echartsCore.ts');
+    echarts.getInstanceByDom(host).dispatchAction({ type: 'legendToggleSelect', name: series });
+  }, name);
+  const download = async () => {
+    const [file] = await Promise.all([page.waitForEvent('download'), png.click()]);
+    assert.equal(file.suggestedFilename(), `lrstat-calendar-captures-${day}.png`);
+    return readFile(await file.path());
+  };
+  const visible = await download();
+  await toggle(labels[0]);
+  await page.evaluate(() => {
+    const fillText = CanvasRenderingContext2D.prototype.fillText;
+    window.hourlyPngText = [];
+    CanvasRenderingContext2D.prototype.fillText = function (text, ...rest) {
+      if (!this.canvas.isConnected) window.hourlyPngText.push(text);
+      fillText.call(this, text, ...rest);
+    };
+  });
+  const firstPage = await download();
+  const labelsDrawn = await page.evaluate(() => window.hourlyPngText);
+  for (const name of labels) assert.ok(labelsDrawn.includes(name), name);
+  assert.ok(labelsDrawn.some(text => text.includes('June 14, 2024')));
+  assert.ok(labelsDrawn.some(text => text.includes('unknown hour')));
+  assert.equal(firstPage.equals(visible), false, 'The PNG honors a hidden series');
+  await next.click();
+  assert.ok((await download()).equals(firstPage), 'The complete PNG is independent of the live legend page');
+  await previous.click();
+  await toggle(labels[0]);
+  assert.ok((await download()).equals(visible), 'Closing export leaves the live selection and pager intact');
+});
+
 test('Explorer Calendar links its color scale to the hovered count even without a breakdown', async t => {
   const page = await start(t, '#/explorer?sample=1&e.type=table');
   await page.emulateMedia({ reducedMotion: 'no-preference' });
