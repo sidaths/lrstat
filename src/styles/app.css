@@ -2628,18 +2628,22 @@ html:has(.filter-pin[aria-pressed='true']) {
   pointer-events: none;
 }
 
-.gps-map-host .maplibregl-ctrl-attrib {
+.gps-map-host .maplibregl-ctrl.maplibregl-ctrl-attrib {
   background: color-mix(in srgb, var(--bg-surface) 88%, transparent);
   color: var(--text-muted);
   border-radius: 12px;
   font-size: 11px;
 }
 
+.gps-map-host .maplibregl-ctrl.maplibregl-ctrl-attrib[open] {
+  background-color: var(--bg-surface);
+}
+
 .gps-map-host .maplibregl-ctrl-attrib a {
   color: var(--text-secondary);
 }
 
-.gps-map-host .maplibregl-ctrl-attrib-button {
+.gps-map-host .maplibregl-ctrl-attrib summary.maplibregl-ctrl-attrib-button {
   background-color: color-mix(in srgb, var(--bg-surface) 92%, transparent);
   color: var(--text-primary);
 }

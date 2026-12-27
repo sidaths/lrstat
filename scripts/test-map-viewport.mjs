@@ -224,6 +224,24 @@ for (const hasTouch of [false, true]) {
     await credit.waitFor();
     await osm.waitFor();
     assert.equal(await attribution.evaluate(el => el.open), true);
+    assert.ok(await credit.evaluate(link => {
+      const context = new OffscreenCanvas(1, 1).getContext('2d');
+      const luminance = (color, underlying) => {
+        context.fillStyle = underlying;
+        context.fillRect(0, 0, 1, 1);
+        context.fillStyle = color;
+        context.fillRect(0, 0, 1, 1);
+        const [r, g, b] = [...context.getImageData(0, 0, 1, 1).data].map(byte => {
+          const s = byte / 255;
+          return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      };
+      const background = getComputedStyle(link.closest('details')).backgroundColor;
+      const dark = luminance(background, '#fff');
+      const text = luminance(getComputedStyle(link).color, background);
+      return (text + 0.05) / (dark + 0.05) >= 4.5;
+    }), 'expanded dark attribution links should meet 4.5:1 contrast');
     if (!hasTouch) {
       await page.keyboard.press('Tab');
       assert.equal(await credit.evaluate(el => el === document.activeElement), true);
