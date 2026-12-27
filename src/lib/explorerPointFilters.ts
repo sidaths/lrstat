@@ -1,7 +1,8 @@
 import type { ExplorerChartConfig, GlobalFilters } from '../types/photo';
-import { createDateFilters, formatIsoYear, isDateFilterYear } from './dateFilters';
+import { createDateFilters, formatIsoYear, isDateFilterYear, resolveDatePreset } from './dateFilters';
 import type { ExplorerRow } from './duckdbEngine';
 import { coveredByBrand, type GearBrands } from './gearBrands';
+import { isCullingRateStack } from './explorerRules';
 import { isActivityMetric, METRIC_DEFINITIONS } from './metrics';
 import { SAVED_DEVELOP_TOOLS } from './savedDevelopTools';
 
@@ -10,12 +11,13 @@ const savedToolsByLabel = new Map(SAVED_DEVELOP_TOOLS.map(({ id, label }) => [la
 function narrowToYear(filters: GlobalFilters, label: string): Partial<GlobalFilters> | undefined {
   const year = Number(label);
   if (!isDateFilterYear(year) || String(year) !== label) return undefined;
-  if (filters.dateFrom !== null || filters.dateTo !== null) {
+  const dates = filters.datePreset ? resolveDatePreset(filters.datePreset) : filters;
+  if (dates.dateFrom !== null || dates.dateTo !== null) {
     const first = `${formatIsoYear(year)}-01-01`;
     const last = `${formatIsoYear(year)}-12-31`;
-    const dateFrom = filters.dateFrom && filters.dateFrom > first ? filters.dateFrom : first;
-    const dateTo = filters.dateTo && filters.dateTo < last ? filters.dateTo : last;
-    if (dateFrom > dateTo || (dateFrom === filters.dateFrom && dateTo === filters.dateTo)) return undefined;
+    const dateFrom = dates.dateFrom && dates.dateFrom > first ? dates.dateFrom : first;
+    const dateTo = dates.dateTo && dates.dateTo < last ? dates.dateTo : last;
+    if (dateFrom > dateTo || (dateFrom === dates.dateFrom && dateTo === dates.dateTo)) return undefined;
     return createDateFilters({ dateFrom, dateTo });
   }
   if (filters.yearFrom === year && filters.yearTo === year) return undefined;
@@ -27,9 +29,12 @@ export function explorerPointFilters(
 ): ReadonlyMap<string, Partial<GlobalFilters>> | undefined {
   const { chartType, xDim, breakdownDim, metric } = config;
   const savedTools = xDim === 'saved_develop_tool';
-  // A segment can encode a different population from the whole category.
-  // A cumulative bar also includes preceding categories.
-  if ((chartType !== 'bar' && chartType !== 'hbar' && !(savedTools && chartType === 'table')) || breakdownDim !== 'none'
+  const rateStack = isCullingRateStack(config);
+  const singleSeries = breakdownDim === 'none' &&
+    (chartType === 'bar' || chartType === 'hbar' || (savedTools && chartType === 'table'));
+  // Annual rate stacks use the same gear population throughout. Other
+  // segments and cumulative bars can represent a different population.
+  if ((!rateStack && !singleSeries)
     // A global year filter would narrow capture dates, not activity dates.
     || (xDim === 'year' && isActivityMetric(metric))
     || METRIC_DEFINITIONS[metric]?.kind === 'running'
@@ -41,7 +46,7 @@ export function explorerPointFilters(
   const selectedBrands = new Set(xDim === 'lens' ? filters.lensBrands : filters.cameraBrands);
   const actions = new Map<string, Partial<GlobalFilters>>();
   for (const { x_val: name, metric_val: value, series_is_remainder } of rows) {
-    if (series_is_remainder || value === null || !Number.isFinite(value) || value === 0
+    if ((!rateStack && series_is_remainder) || value === null || !Number.isFinite(value) || value === 0
       || !name.trim() || name.trim().toLowerCase() === 'unknown' || name.includes('\0')) continue;
     if (xDim === 'year') {
       const patch = narrowToYear(filters, name);

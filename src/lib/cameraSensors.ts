@@ -167,19 +167,6 @@ export function lookupCameraMetadata(
   return null;
 }
 
-/**
- * Resolves a camera body's sensor crop factor (relative to 35mm full-frame)
- * against the pruned camera sensor database using raw, cleaned, and brand-prefixed variants.
- */
-export function lookupCropFactor(
-  db: CameraSensorDb | null,
-  cameraRaw: string,
-  cameraClean?: string,
-  cameraBrand?: string
-): number | null {
-  return lookupCameraMetadata(db, cameraRaw, cameraClean, cameraBrand)?.cropFactor ?? null;
-}
-
 let cachedDbPromise: Promise<CameraSensorDb | null> | null = null;
 
 function resolveDbUrl(): string {

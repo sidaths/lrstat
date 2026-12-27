@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import { createEmptyFilterOptions } from '../../lib/duckdbEngine';
-import { resolveSearchEnter, toggleCheckboxOption } from '../../lib/filterDropdownState';
+import { EDIT_FEATURE_DEFS } from '../../lib/editFeatures';
+import { bulkUpdateShown, matchesSearch, resolveSearchEnter, toggleCheckboxOption } from '../../lib/filterDropdownState';
 import { buildWhereClause, createDefaultFilters } from '../../lib/sqlQueryBuilder';
 import { filterKey, readSelectionFilters } from '../../lib/urlState';
 import type { GlobalFilters } from '../../types/photo';
@@ -72,4 +73,36 @@ it('finds the B&W style by name and leaves overlapping mix tools for manual sele
     id: 'features', kind: 'checkbox', label: 'Edit Types',
     options: [{ value: 'global_bw_mix', label: 'Global Black & White Mix' }],
   }], picker.value, 'Black & White')).toEqual({ applied: false, nextValue: picker.value });
+});
+
+it('places each edit type in a group, including styles from a legacy mixed selection', () => {
+  const filters: GlobalFilters = { ...createDefaultFilters(), editFeatures: ['bw', 'hdr_edit', 'masks'] };
+  const picker = editPicker(filters, createEmptyFilterOptions().editCounts, true);
+  const section = picker.sections.filter(s => s.kind === 'checkbox').find(s => s.id === 'features')!;
+  expect(section.options.map(option => option.value)).toEqual(EDIT_FEATURE_DEFS.map(feature => feature.key));
+  expect(section.groups?.flatMap(group => section.options.filter(option => option.group === group.id))
+    .map(option => option.value).sort()).toEqual(EDIT_FEATURE_DEFS.map(feature => feature.key).sort());
+  for (const feature of EDIT_FEATURE_DEFS) {
+    const option = section.options.find(option => option.value === feature.key)!;
+    expect(matchesSearch(option, feature.label)).toBe(true);
+  }
+  expect(section.options).toContainEqual(expect.objectContaining({ value: 'bw', label: 'B&W (edit type)' }));
+  expect(picker.apply(picker.value)).toEqual(filters);
+});
+
+it('combines choices in separate groups as alternatives and releases the last restriction', () => {
+  const filters: GlobalFilters = { ...createDefaultFilters(), editStatus: 'edited', onlyHdr: true,
+    developKpis: ['masks'] };
+  const picker = editPicker(filters, createEmptyFilterOptions().editCounts, true);
+  const section = picker.sections.filter(s => s.kind === 'checkbox').find(s => s.id === 'features')!;
+  expect(section.options.some(option => option.value === 'masks')).toBe(false);
+  const keys = ['global_exposure', 'local_exposure'];
+  const both = bulkUpdateShown(picker.sections, picker.value, section.id, keys, 'select');
+  const applied = picker.apply(both);
+  expect(applied).toMatchObject({ editFeatures: keys, editStatus: 'all', onlyHdr: true, developKpis: ['masks'] });
+  expect(buildWhereClause(applied))
+    .toContain('(((saved_develop_global_1 & 1) <> 0) = TRUE OR ((saved_develop_local & 1) <> 0) = TRUE)');
+  const cleared = bulkUpdateShown(picker.sections, both, section.id, keys, 'deselect');
+  expect(picker.apply(cleared)).toMatchObject({ editFeatures: [], editFeaturesMatchNone: false, onlyHdr: true,
+    developKpis: ['masks'] });
 });

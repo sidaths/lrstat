@@ -1,13 +1,18 @@
 import { WORLD_PHOTO_COVERAGE, WORLD_PHOTO_MAP } from './mapConfig';
-import { CROP_SCATTER_CONFIG } from './scatterConfig';
-import type { ExplorerChartConfig, ExplorerViewConfig } from '../types/photo';
-import { DEFAULT_EXPLORER_CONFIG } from './explorerOptions';
-import { dashboardViews } from './chartViews';
+import { CROP_SCATTER_VIEWS } from './scatterConfig';
+import type { ActivityType, ExplorerChartConfig, ExplorerViewConfig } from '../types/photo';
+import { DEFAULT_EXPLORER_CONFIG, DEVELOP_TOOL_KEYWORDS } from './explorerOptions';
+import { dashboardViews, selectChartView } from './chartViews';
+import { DEFAULT_GROUP_SIZE } from './explorerRules';
 import { explorerPanelKey } from './urlState';
+import { explorerSubject } from './explorerSubjects';
+import { developToolLabel } from './developToolLabels';
+import { SAVED_DEVELOP_TOOLS } from './savedDevelopTools';
 
 export interface ExplorerPreset {
   label: string;
   config: ExplorerChartConfig;
+  keywords?: readonly string[];
 }
 
 export const PRESETS_PER_PAGE = 10;
@@ -42,6 +47,7 @@ const EQUIVALENT_FOCAL_LENGTH: ExplorerViewConfig = {
 const PICKS_BY_FOCAL_LENGTH: ExplorerViewConfig = {
   ...EQUIVALENT_FOCAL_LENGTH,
   metric: 'pick_rate',
+  minGroupSize: DEFAULT_GROUP_SIZE,
 };
 
 const FOCAL_LENGTH_BY_CAMERA: ExplorerViewConfig = {
@@ -59,15 +65,19 @@ const TOP_CITIES_TREEMAP: ExplorerViewConfig = {
   topN: 25,
 };
 
-const PICKS_BY_HOUR: ExplorerViewConfig = {
+const PHOTOS_BY_HOUR: ExplorerViewConfig = {
   chartType: 'line',
   xDim: 'hour',
   yDim: 'month',
   breakdownDim: 'none',
-  metric: 'pick_rate',
+  metric: 'count',
   topN: 24,
   sortOrder: 'dim_asc',
   hideUnknown: true,
+};
+
+const PICKS_BY_HOUR: ExplorerViewConfig = {
+  ...PHOTOS_BY_HOUR, metric: 'pick_rate', minGroupSize: DEFAULT_GROUP_SIZE,
 };
 
 const EXPORT_RATE_BY_FLAG: ExplorerViewConfig = {
@@ -115,6 +125,12 @@ const EXPOSURE_THIRDS: ExplorerViewConfig = {
   breakdownDim: 'none',
 };
 
+const EXPORTS_BY_YEAR: ExplorerViewConfig = {
+  ...DEFAULT_EXPLORER_CONFIG, chartType: 'bar', breakdownDim: 'none', metric: 'export_events',
+};
+
+const DEVELOP_BY_YEAR: ExplorerViewConfig = { ...EXPORTS_BY_YEAR, metric: 'develop_actions' };
+
 export const EXPLORER_PRESETS: readonly ExplorerPreset[] = [
   {
     label: 'Camera Models / Year (100%)',
@@ -126,15 +142,58 @@ export const EXPLORER_PRESETS: readonly ExplorerPreset[] = [
   },
   {
     label: 'Exports by Year',
-    config: { ...DEFAULT_EXPLORER_CONFIG, chartType: 'bar', breakdownDim: 'none', metric: 'export_events' },
+    config: EXPORTS_BY_YEAR,
+  },
+  {
+    label: 'Exports by Month',
+    config: { ...EXPORTS_BY_YEAR, chartType: 'line', xDim: 'year_month' },
+  },
+  {
+    label: 'Exports by Camera',
+    config: { ...EXPORTS_BY_YEAR, chartType: 'hbar', xDim: 'camera', sortOrder: 'metric_desc', topN: 10 },
+  },
+  {
+    label: 'Export Year × Capture Year',
+    config: { ...EXPORTS_BY_YEAR, chartType: 'heatmap', yDim: 'capture_year' },
+  },
+  {
+    label: 'Export Calendar',
+    config: { ...DEFAULT_EXPLORER_CONFIG, chartType: 'calendar', breakdownDim: 'none', calendarMetric: 'exports' },
+  },
+  {
+    label: 'Develop Actions by Edit Year',
+    config: DEVELOP_BY_YEAR,
+  },
+  {
+    label: 'Total Edit Time by Shoot',
+    config: {
+      ...DEVELOP_BY_YEAR, chartType: 'hbar', xDim: 'shoot_name', metric: 'total_edit_seconds',
+      sortOrder: 'metric_desc',
+    },
+    keywords: ['estimate', 'duration', 'trip', 'folder', 'ranking', 'most editing'],
+  },
+  {
+    label: 'Compare Develop Tools',
+    config: { ...DEVELOP_BY_YEAR, chartType: 'line', breakdownDim: 'develop_tool', topN: 5 },
+    keywords: [...DEVELOP_TOOL_KEYWORDS, 'line', 'trend', 'edit year', 'median'],
   },
   {
     label: 'Develop Tools by Edit Year',
-    config: { ...DEFAULT_EXPLORER_CONFIG, chartType: 'stacked_bar', breakdownDim: 'develop_tool', metric: 'develop_actions' },
+    config: { ...DEVELOP_BY_YEAR, chartType: 'stacked_bar', breakdownDim: 'develop_tool' },
+    keywords: DEVELOP_TOOL_KEYWORDS,
+  },
+  {
+    label: 'Develop Actions by Weekday and Hour',
+    config: { ...DAY_HOUR_HEATMAP, metric: 'develop_actions' },
+  },
+  {
+    label: 'Develop Calendar',
+    config: { ...DEFAULT_EXPLORER_CONFIG, chartType: 'calendar', breakdownDim: 'none', calendarMetric: 'develop' },
   },
   {
     label: 'Saved Develop Tools',
     config: SAVED_DEVELOP_TOOLS_CONFIG,
+    keywords: ['settings', 'adjustments', 'slider', ...SAVED_DEVELOP_TOOLS.map(tool => tool.label)],
   },
   {
     label: 'Saved Mask Types',
@@ -223,6 +282,7 @@ export const EXPLORER_PRESETS: readonly ExplorerPreset[] = [
       yDim: 'month',
       breakdownDim: 'none',
       metric: 'pick_rate',
+      minGroupSize: DEFAULT_GROUP_SIZE,
       topN: 15,
       sortOrder: 'metric_desc',
       hideUnknown: true,
@@ -344,6 +404,7 @@ export const EXPLORER_PRESETS: readonly ExplorerPreset[] = [
       yDim: 'year',
       breakdownDim: 'none',
       metric: 'rated_3_plus_rate',
+      minGroupSize: DEFAULT_GROUP_SIZE,
       topN: 12,
       sortOrder: 'dim_asc',
       hideUnknown: true,
@@ -368,7 +429,9 @@ export const EXPLORER_PRESETS: readonly ExplorerPreset[] = [
   },
   {
     label: 'Crop Aggressiveness by Lens',
-    config: CROP_SCATTER_CONFIG,
+    config: dashboardViews(CROP_SCATTER_VIEWS.map(({ label, config }) => ({
+      label, config: { ...config, minGroupSize: undefined },
+    }))),
   },
   {
     label: 'World Photo Map',
@@ -541,6 +604,7 @@ export const EXPLORER_PRESETS: readonly ExplorerPreset[] = [
       yDim: 'month',
       breakdownDim: 'none',
       metric: 'pick_rate',
+      minGroupSize: DEFAULT_GROUP_SIZE,
       topN: 15,
       sortOrder: 'metric_desc',
       hideUnknown: true,
@@ -619,6 +683,7 @@ export const EXPLORER_PRESETS: readonly ExplorerPreset[] = [
       yDim: 'month',
       breakdownDim: 'none',
       metric: 'pick_rate',
+      minGroupSize: DEFAULT_GROUP_SIZE,
       topN: 10,
       sortOrder: 'dim_asc',
       hideUnknown: true,
@@ -697,7 +762,7 @@ export const EXPLORER_PRESETS: readonly ExplorerPreset[] = [
         active: 0,
         labels: ['Day × Hour', 'Photos by Hour', 'Pick Rate by Hour'],
         alternates: [
-          { ...PICKS_BY_HOUR, metric: 'count' },
+          PHOTOS_BY_HOUR,
           PICKS_BY_HOUR,
         ],
       },
@@ -759,7 +824,11 @@ export const EXPLORER_PRESETS: readonly ExplorerPreset[] = [
   },
 ];
 
-let cachedSessionPresets: readonly ExplorerPreset[] | null = null;
+const featuredCaptures = [
+  'Camera Models / Year (100%)', 'Activity Calendar', 'Saved Develop Tools', 'Saved Mask Types',
+  'Shooting Rhythm', 'Develop Intensity by Flag',
+];
+const cachedSessionPresets = new Map<ActivityType, readonly ExplorerPreset[]>();
 
 /**
  * Returns a shuffled copy of `items` using Fisher-Yates without mutating input.
@@ -777,26 +846,48 @@ export function shufflePresets<T>(
 }
 
 /**
- * Returns the presets shuffled once per session so order stays stable across
- * re-renders and tab switches.
+ * Feature common starting points first. Rotate the rest of Captures across
+ * sessions while keeping each subject's order stable during the session.
  */
-export function getSessionExplorerPresets(): readonly ExplorerPreset[] {
-  if (!cachedSessionPresets) {
-    // Make one example with named tabs easy to discover on every page.
-    const presets = shufflePresets(EXPLORER_PRESETS.filter(p => !p.config.viewSwitch));
-    const examples = shufflePresets(EXPLORER_PRESETS.filter(p => p.config.viewSwitch));
-    examples.forEach((preset, page) => presets.splice(page * PRESETS_PER_PAGE, 0, preset));
-    cachedSessionPresets = presets;
+export function getSessionExplorerPresets(subject: ActivityType): readonly ExplorerPreset[] {
+  const cached = cachedSessionPresets.get(subject);
+  if (cached) return cached;
+
+  const matching = EXPLORER_PRESETS.flatMap(preset => {
+    const { config } = preset;
+    if (explorerSubject(config) === subject) return [preset];
+    // Keep every view of a mixed preset and open it on a view of this subject.
+    for (const index of config.viewSwitch?.labels.keys() ?? []) {
+      const view = selectChartView(config, index);
+      if (explorerSubject(view) === subject) return [{ ...preset, config: view }];
+    }
+    return [];
+  });
+  if (subject !== 'captures') {
+    cachedSessionPresets.set(subject, matching);
+    return matching;
   }
-  return cachedSessionPresets;
+  const featured = featuredCaptures.map(label => matching.find(preset => preset.label === label)!);
+  const remaining = matching.filter(preset => !featured.includes(preset));
+  const presets = [...featured, ...shufflePresets(remaining.filter(preset => !preset.config.viewSwitch))];
+  const examples = shufflePresets(remaining.filter(preset => preset.config.viewSwitch));
+  examples.forEach((preset, index) => presets.splice((index + 1) * PRESETS_PER_PAGE, 0, preset));
+  cachedSessionPresets.set(subject, presets);
+  return presets;
 }
 
-export function filterExplorerPresets(presets: readonly ExplorerPreset[], query: string): readonly ExplorerPreset[] {
+export function filterExplorerPresets(
+  presets: readonly ExplorerPreset[], query: string, recordedTools?: readonly string[],
+): readonly ExplorerPreset[] {
   const text = query.trim().toLowerCase();
   if (!text) return presets;
   const terms = text.split(/\s+/);
-  return presets.filter(({ label, config }) => {
-    const names = [label, ...(config.viewSwitch?.labels ?? [])].join(' ').toLowerCase();
+  const tools = recordedTools?.map(developToolLabel).join(' ');
+  return presets.filter(({ label, config, keywords }) => {
+    const names = [
+      label, ...(config.viewSwitch?.labels ?? []), ...(keywords ?? []),
+      config.breakdownDim === 'develop_tool' ? tools : '',
+    ].join(' ').toLowerCase();
     return terms.every(term => names.includes(term));
   });
 }
@@ -821,13 +912,25 @@ export function paginatePresets<T>(
   };
 }
 
-/**
- * Returns the index of the first matching preset, or `-1` if none match.
- */
+// A chart can keep the preset title when its threshold or control placement changes.
+function presetTitleFields({ minGroupSize, showThreshold, showExcludeUnrated, ...view }: ExplorerViewConfig) {
+  return view;
+}
+
+function panelKeyForTitle({ viewSwitch, ...view }: ExplorerChartConfig) {
+  return explorerPanelKey({
+    ...presetTitleFields(view),
+    ...(viewSwitch && { viewSwitch: { ...viewSwitch, alternates: viewSwitch.alternates.map(presetTitleFields) } }),
+  });
+}
+
+/** Returns the index of the first matching preset, or `-1` if none match. */
 export function findMatchingPresetIndex(
   config: ExplorerChartConfig,
-  presets: readonly ExplorerPreset[]
+  presets: readonly ExplorerPreset[],
+  { forTitle = false }: { forTitle?: boolean } = {},
 ): number {
-  const key = explorerPanelKey(config);
-  return presets.findIndex(preset => explorerPanelKey(preset.config) === key);
+  const panelKey = forTitle ? panelKeyForTitle : explorerPanelKey;
+  const key = panelKey(config);
+  return presets.findIndex(preset => panelKey(preset.config) === key);
 }

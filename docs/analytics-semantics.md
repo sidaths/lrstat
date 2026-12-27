@@ -4,6 +4,10 @@ Use these rules when changing the SQL, filters, dashboard labels or sample.
 A single catalog can legitimately have several totals. Each number should make
 clear which entries it describes.
 
+## Recorded file sizes
+
+Catalog and chart displays use decimal units, with 1 GB equal to 1,000 MB and 1 TB equal to 1,000 GB. Explorer calculations, sort order and CSV values use decimal MB. Size column filters accept a bare number in MB, a comparison with a unit such as `>= 1.5 GB`, or `—` for a missing size. An explicit equality such as `1.5 GB` also matches readings rounded to that display value.
+
 ## Counting entries
 
 | Question | Population | Bundled sample |
@@ -62,10 +66,13 @@ clear which entries it describes.
   and a four-star pick to both. The rates overlap and need not sum to 100%.
   Compare them independently in Culling or Explorer. A percentage for a group
   cannot serve as the number of observations for a median.
+- Each capture year contributes its qualifying entries divided by all matching entries for that camera or lens. For 20 matching entries with two picks in one year and three in another, the segments show 10% and 15%, giving a bar of 25%. The chart names up to 20 years by matching entry count across the displayed gear and orders them chronologically. **Other years** groups the remaining dated entries and **Unknown** includes entries without a date when allowed by the filters. **Threshold** applies to the total for each camera or lens across all of its years.
+- The **Threshold** control on each Culling camera and lens rate card and on single-axis rate bars, lines, areas and tables in Explorer defaults to **50+**. **None** disables the floor. A floor of **50+** or **100+** keeps groups with at least that many observations in the rate denominator after the global filters. Apply the floor before Top N or percentile selection. The rate and count of a retained group stay the same. Recorded Export Rate uses entries with available export metadata as its sample. Shared links and saved charts retain the choice. In Explorer, **Show on chart** adds the Threshold dropdown to that view’s header. The same option is available for **Exc. Unrated** on rating distributions. Each saved view retains its own settings, and changing a control directly on a custom dashboard saves the updated value.
 - The sample's default 3,415 photos include 817 picks and 1,129 rated at
   least three stars. The welcome lens ranking uses pick flags alone. Saved
   charts using the old combined `keeper_rate` ask for a new metric because
   either interpretation would change the meaning of the saved chart.
+- **Exc. Unrated** removes the zero-star group from Overview's Ratings Distribution and single-axis rating counts in Explorer. The one- to five-star counts stay literal, and the rest of the dashboard still uses the full global selection. The setting intersects active rating filters, applies to the median when shown, and carries into linked and saved views.
 - Culling counts rejected flags independently of stars. **With Keywords**
   and **In Collections** count entries with at least one recorded membership.
   A photo with two keywords and three collections adds one to each card.
@@ -84,6 +91,8 @@ clear which entries it describes.
   count distinct known city names. Two places sharing a name count once.
   Ignore blank names and case variants of `Unknown` in city and country
   rankings. Keep the raw spelling for exports and country cleanup rules.
+- **Locations** shows Countries and Cities together. Cities matches the named city shown in Travel, including tags supplied without GPS. Select several names to include any of them. Country, city, GPS status and map area selections intersect. Cities with the same recorded name can be narrowed using Countries. All cities also includes entries without a city tag.
+- **Dates → Quick ranges** use the browser's local calendar. This year and Last year cover their full calendar years. Last 12 months starts the day after the prior year's anniversary and includes today. A leap-day anniversary uses the previous February's last day. The picker shows the calculated boundaries. Saved selections, fixed cards and links retain the range name and recalculate it when used.
 - Travel's **Top Country** shows the name and count from the first row of Top
   Countries, breaking ties alphabetically. **With City Tag** counts entries
   with a named city, even without GPS. **Days with GPS** counts distinct
@@ -102,6 +111,7 @@ clear which entries it describes.
   exposures contributes once to the **HDR Merge / Panos** total. The caption
   counts those HDR panoramas. They also contribute to the HDR Merge and
   Panorama bars in the Photo Merge & AI Enhance chart.
+- A Develop KPI filters to the entries counted in its headline. In Masks, the AI count has its own filter. KPI selections intersect the other filters and each other. Select an active tile again or remove it in Edits to clear that choice. Unavailable metadata supplies no positive match, and an active zero-count selection remains removable.
 - **External / PS Edits** divides flagged entries by all matching entries,
   including those without Develop adjustments. During Lightroom import a
   PSD file or an `Edit` marker in the filename sets `is_external_edit`.
@@ -132,7 +142,8 @@ The recorded size can be stale. LRStat does not inspect the files on disk
 or measure how much space deleting catalog entries would free.
 
 **Recorded File Size (MB)** sums known sizes once per source file within
-each group after filtering. A virtual copy contributes its source even
+each group after filtering. If copies disagree, each group uses the largest
+positive reading for that file. A virtual copy contributes its source even
 if the original is filtered out. The same file can belong to several
 keywords or export months, so avoid adding overlapping groups. Culling
 shows coverage by distinct source file. Explorer's measured counts refer
@@ -146,6 +157,11 @@ once, including virtual copies when selected. Explorer offers the month
 and date in UTC. These describe the latest catalog timestamp per item,
 so repeated exports do not increase the count. A missing timestamp leaves
 export history unknown. Date filters still apply to capture dates.
+**Recorded Export Rate** is unavailable when the Lightroom catalog has no
+last-export timestamp column. New snapshots omit that field in this case.
+A catalog with the field and no timestamps gives a measured 0%. For
+existing snapshots an all-null stored field continues to represent 0%,
+since it cannot identify whether the original catalog supplied the column.
 
 Older snapshots open with their original orientation values and missing
 file and export fields. Reimport the Lightroom catalog to refresh them.
@@ -371,6 +387,10 @@ Photos without an eligible gap or without a readable summary have unknown
 edit time. All views respect media, virtual copies and the other filters.
 Videos are outside the Develop history population.
 
+In Chart Explorer, choose **Develop → Total Edit Time by Shoot** to rank shoot and trip folders by the total estimated time spent editing their photos. Total and average use recorded Develop gaps of up to two minutes, and average and median describe only photos with an estimate. A group with no estimates has a missing value. Date filters select photos by capture date. The tooltip and underlying data show how many entries contributed to each estimate.
+
+When grouping by keywords, collections or other dimensions where a photo can belong to more than one group, each group receives the full estimate for that photo. A Develop tool saved on a photo identifies its group membership. The duration describes the photo's editing history as a whole.
+
 ## Filter options
 
 Each facet shows counts with its own selection removed and the other filters
@@ -444,6 +464,8 @@ Single-style links open in Edit style. Older selections that combine
 styles and other types as alternatives stay together under **Edit Types
 (any match)** so restoring them preserves the original results.
 
+**Edit Types** groups adjustments by tool, including global Basic controls and Local Adjustments. **Masks** contains the option for any mask, manual mask types and **Unknown Mask Type**. **AI Masks** contains the option for any AI mask and known AI mask types. An item can match any selected type across the groups. Search shows matching options in folded groups and accepts full labels such as “Local Exposure”.
+
 Checkbox groups offer **All** before a search. It removes one field's
 restriction, including rows with no recorded value. Unticking the last
 choice also restores All for that field. For example, removing Japan from
@@ -453,17 +475,11 @@ The picker offers no action to deliberately empty the whole result.
 Brands and models share the same inclusion rule, so clearing the final
 inclusion across both restores All. Explicit model exclusions stay in effect.
 
-When a checkbox list has matches, collapse groups of two or more unchecked
-zero-count options behind one control in its heading. Reveal them in their
-original positions so numerical ranges keep their order. Keep checked values,
-models included by a brand, and exclusions visible so each can be undone.
-Search always uses the full list. Clearing search restores each group's
-expansion until the picker closes. This changes neither the query nor the URL.
+Every named group in the global filter pickers can fold independently. When the picker opens, groups with more than 20 choices start folded. Count the full list before paging and skip unchecked zero-count choices already folded by the control below. In a picker with several groups, scroll up past the first group to reveal **Collapse all** and **Expand all**. Their counts include nested groups. Folded headings summarize selections, and search temporarily shows matches from any group. Clearing search restores the previous expansion state. Folding leaves the draft and applied filters intact.
 
-Show all choices when counts are pending, failed or all zero. A draft change
-in another field can also invalidate a zero until Apply. For example, changing
-Videos to Photos can bring back file formats. Gear counts already omit both
-brands and models, and edit types omit the alternative edit status.
+When a checkbox list has matches, collapse groups of two or more unchecked zero-count options behind one control in its heading. Reveal them in their original positions so numerical ranges keep their order. Keep checked values, models included by a brand, and exclusions visible in the expanded group so each can be undone. Search always uses the full list.
+
+Keep zero-count choices available when counts are pending, failed or all zero. A draft change in another field can also invalidate a zero until Apply. For example, changing Videos to Photos can bring back file formats. Gear counts already omit both brands and models, and edit types omit the alternative edit status.
 
 During search, **Select shown** and **Deselect shown** add or remove
 only the visible options in a list. They preserve explicit choices outside
@@ -514,23 +530,11 @@ status once, then recompute the draft in memory. A flagged copy qualifies
 only if both the copy policy and the date policy admit it. It contributes
 once. Apply commits all Media choices together as one filter.
 
-**Shoots / Folders** uses the same shoot name as Travel. If a relative path
-ends in a date folder such as `2026-05-03`, LRStat uses its parent when
-available. Otherwise it uses the first path component, falling back to the
-root name for an empty path. Folders with the same shoot name count together.
-Choose **All shoots / folders** to keep the rest of the Media choices.
+**Shoots / Folders** uses the same shoot name as Travel. If a relative path ends in a date folder such as `2026-05-03`, LRStat uses its parent when available. Otherwise it uses the first path component, falling back to the root name for an empty path. Folders with the same shoot name count together. An item can match any selected shoot. Choose **All shoots / folders** to keep the rest of the Media choices.
 
-**Ratings & Tags** accepts one keyword and one collection alongside the
-rating, flag and color choices. Each selected field must match. When the
-picker opens, count each item once per distinct name in each list. Show
-alternatives with the other filters applied. If another field changes
-during editing, hide the affected counts until Apply. The matching total
-continues to preview the whole draft.
+**Ratings & Tags** accepts multiple keywords and one collection alongside the rating, flag and color choices. An item must match any selected keyword and every other restricted field. When the picker opens, count each item once per distinct name in each list. A photo with two selected keywords counts once in the matching total. Show alternatives with the other filters applied. If another field changes during editing, hide the affected counts until Apply. The matching total continues to preview the whole draft.
 
-Search covers every shoot, keyword and collection, including names beyond
-the first page. Selecting a bar in Travel or Culling updates the same
-picker as an existing `shoot`, `kw` or `col` link. Use the corresponding
-**All** option to clear a single field, even for an unavailable name.
+Search covers every shoot, keyword and collection, including names beyond the first page. Selecting a bar in Travel or Culling selects its category in the corresponding field. Links and saved filters use one `shoot` or `kw` parameter per name and accept existing single-name parameters. Use the corresponding **All** option to clear a single field, even for an unavailable name.
 
 The filter summary shows one icon per applied filter, in picker order.
 Use ` / ` between filters in both the row and its tooltip. A middle dot
@@ -541,14 +545,7 @@ Camera Models and Lenses each show the number of exclusions. Reopen the
 picker to undo an individual exclusion. Editing a draft leaves the applied
 summary unchanged.
 
-Collapsing the desktop panel leaves the applied summary, counts and
-Reset all available. Hide the extra filter controls with the pickers, but
-keep catalog warnings visible so an ineffective exclusion is still clear.
-Phones keep the active groups handy, or Dates and Camera Models by default.
-The two layouts remember their expansion choices separately while mounted.
-When changing layouts mid-edit, expand the destination so the picker stays
-attached to its button and keeps the draft. These choices leave the filter
-link and browser history untouched.
+Collapsing the desktop panel leaves the applied summary, counts and **Reset** available. Hide the extra filter controls with the pickers, but keep catalog warnings visible so an ineffective exclusion is still clear. Phones keep the active groups handy, or Dates and Camera Models by default. The two layouts remember their expansion choices separately while mounted. When changing layouts mid-edit, expand the destination so the picker stays attached to its button and keeps the draft. These choices leave the filter link and browser history untouched.
 
 Keep the pickers above the summary at every width. Pin the summary by
 default so active filters stay visible while browsing charts. Unpinning
@@ -652,6 +649,8 @@ categories in the selected sort order. This lets dashboard cards, Explorer
 and its CSV use the same rows. Fixed axes such as hours and EXIF buckets
 have their own ordering and ignore the ranking control.
 
+Changing a chart to Doughnut carries over the primary category limit and sort when the chart has an explicit category choice. Otherwise, it starts with the ten largest categories and groups the rest in Other. Category limits also work for fixed axes in a doughnut. Turn off **Group remaining categories in Other** to show only the selected categories. The legend, table and CSV use a distinct remainder label if the data already contain a category named Other. The remainder adds unrounded amounts of the displayed metric and preserves the count unit. For example, a photo with two omitted keywords contributes two keyword assignments. Existing doughnuts keep their saved selection.
+
 Choose the primary categories before ranking breakdown series. With cities
 on X and cameras in the breakdown, **All** ranks cameras across all matching
 cities. Select three cities and the series ranking, remainder and medians
@@ -721,7 +720,7 @@ when included. If more than 50 years contribute, the years outside the
 50 most frequent share an Other segment. Clicking a segment filters the
 keyword or collection across years. Explorer retains both limits.
 
-Explorer and Custom Board display 200 grouped rows per table page.
+Explorer and custom dashboards display 200 grouped rows per table page.
 Compute series, percentages and cumulative totals before paging, with
 stable secondary ordering for ties. Standalone tables request one page
 from DuckDB. Downloading CSV fetches all filtered groups on demand.
@@ -758,6 +757,8 @@ A 100% stack of total megapixels represents the share of measured MP.
 Show the original amount with its MP unit and the measurement coverage.
 Use the same rounding for each segment and the visible total.
 
+A 100% stack of Total Edit Time represents each segment's share of the estimated duration within its bar. The tooltip also shows the original duration and its coverage. In the underlying data and CSV each segment retains its duration.
+
 For shares and rates, round once in hundredths of a percent. Multiplying
 the numerator by 10,000 before division keeps exact halfway cases aligned
 in DuckDB and the browser. For example, 23 of 4,000 gives 0.575% and
@@ -780,6 +781,7 @@ the matching rows in that group. Four additional fields explain them.
 | `eligible_count` | Rows with a measurement for a mean, median, megapixel sum or recorded size, including zero if all are missing |
 | `denominator_count` | Total used to compute a share or rate, before rounding |
 | `denominator_scope` | `selection` before a category limit, `within_<dimension>` for breakdowns, `all_cells` for heatmaps or `group` for culling rates |
+| `metric` | The metric key in edit-time exports. `metric_value` is the raw duration in seconds. Scatter exports name the two metric keys in the value-column headers. |
 
 Leave inapplicable fields empty. A running count accumulates previous
 periods while `row_count` describes only the current period.
@@ -800,6 +802,8 @@ may be smaller than the sum of the underlying counts.
 Month of Year, Focal Length (35mm) and Aperture Bucket retain their full
 axis order in dashboards, Explorer and saved cards. Empty buckets reserve
 space in the chart. Table and CSV rows describe cells with matching entries.
+A rendering limit checks both axes and their product, including empty
+intersections. The limit leaves query rows, summary counts and CSV intact.
 
 Each cell has a metric and a separate row count. For two entries at ISO 100
 and 300, the table and CSV must show an average of 200 and a count of 2.
@@ -812,6 +816,14 @@ the filters and Hide Unknown setting. This makes each percentage a share of
 the displayed grid. Rounding to two decimals may leave a small difference
 from 100%. On keyword and collection axes a photo can contribute to several
 cells, so these shares describe memberships.
+
+Each Explorer heatmap axis can show All categories or the first N in its own sort order. Frequency uses the observation counts across the full filtered grid. Metric order recomputes the measurement over those observations for each category, including rates, medians and distinct counts. For example, rank cameras by the median ISO of all their observations even when the other axis displays only the newest month. Membership axes account for every observed pair. Ties use the dimension’s natural ascending order, then the original label.
+
+The two limits intersect after ranking. An empty row or column remains visible if it earned its place on the axis, and the table and CSV list only populated intersections, including groups with missing measurements. Shares use the combined count in cells retained by both axes. An unlimited axis in dimension order keeps its standard empty buckets. Older heatmaps had no active axis limits, so an old link or saved card opens with All on both axes.
+
+When a heatmap or doughnut exceeds its plot limits, Explorer continues to offer the full result in its table and CSV. The suggested reduction applies only when selected. It limits large heatmap axes to 24 columns or 16 rows, keeping an existing axis sort where available. It limits a doughnut to the ten largest groups plus Other. Browser Back restores the previous selection.
+
+Long horizontal charts in Explorer and saved cards show 24 rows at a time. The row controls show which part of the chart is visible and move by a page. The last window stays full and can overlap the preceding page. Drag the chart’s scrollbar or focus the plot and use the arrow, Page Up, Page Down, Home and End keys to move within the result. The table and CSV retain the full selected result. Heatmap and horizontal axes shorten long labels in the middle or show the part that distinguishes otherwise identical labels. Wider plots, including fullscreen, give those labels more room. Tooltips, tables and CSV retain the full labels.
 
 ## How to verify changes
 
@@ -909,7 +921,7 @@ trade-offs and rules for invalidating cached results.
 
 ## Missing measurements and 35mm equivalents
 
-An absent measurement has no numeric value. Explorer and Custom Board leave
+An absent measurement has no numeric value. Explorer and custom dashboards leave
 a chart gap, the table shows a dash and CSV leaves the metric empty. Counts
 distinguish matching rows from those with a reading. A missing series in an observed period
 means zero entries, but it cannot establish an average, median or rate.
@@ -1045,16 +1057,15 @@ Store this choice with the card and in `e.median` on shared links.
    several series remain visible. The reference itself ignores pointer
    events so crossing it cannot change the highlighted series.
 
-See the query fixtures in `measurementMedians.test.ts`, rendered axis
-checks in `medianLines.test.ts` and browser coverage in `test-app-navigation.mjs`
-and `test-offline.mjs`.
+See the query fixtures in `measurementMedians.test.ts`, rendered axis checks in `medianLines.test.ts` and browser coverage in `test-app-navigation-links.mjs` and `test-offline.mjs`.
 
 ## Explorer event types
 
-Each Explorer view selects one event type. This determines what contributes
-to a count, the meaning of its time axes and which fields describe the event.
+Each Explorer view selects a subject under **Explore by**. This determines
+what contributes to a count, the meaning of its time axes and which fields
+describe the event.
 
-| Event type | What contributes | Time fields | Event detail |
+| Subject | What contributes | Time fields | Available detail |
 | --- | --- | --- | --- |
 | Captures | One matching catalog item, including virtual copies if selected | Capture time on the camera clock | Exposure, camera, lens, focal length and other photo metadata |
 | Develop | Each dated, recognized tool action outside likely batches | UTC hour of the edit | Develop Tool, including separate global and local sliders |
@@ -1068,32 +1079,72 @@ other changeable metadata reflect the catalog at scan time. They cannot
 establish what was true when an older edit happened. The explicit Last
 Export dimensions always describe the item's most recent recorded export.
 
+**Edit dates** and **Export dates** narrow only the activity in the current
+Explorer view. Both ends are inclusive UTC dates. For example, use Dates
+for 2020 and Edit dates for 2021 to count work done in 2021 on photos
+taken in 2020. Switching between Develop and Exports keeps the activity
+range. Returning to Captures removes it.
+
+Charts, tables and Calendar apply the range before grouping the events.
+Saved views and browser history keep it. Copy view link omits the range
+unless you include filters. A restricted CSV records the two bounds in
+`activity_from_utc` and `activity_to_utc`. A blank bound is open.
+
 Activity queries expand only the relevant hourly lists and sum their
 counts. Top series, Other, percentage stacks and CSV use these same counts.
 Grouping by several keywords, collections or saved mask types can count
-the same action in several groups. The Tool picker lists the recorded
-tools across the catalog.
-When a single tool is selected on a Year or Year-Month timeline without
-a breakdown, a zero means other tools have recorded activity in that period.
-Periods with no dated Develop activity supply no observation.
+the same action in several groups. The **Tools** picker lists the recorded
+tools across the catalog, including separate global and local adjustments.
+Choosing multiple tools selects **Develop Tool** as the breakdown on charts
+that support it. An explicit tool selection bypasses the usual ranking
+of tools. Changing the breakdown to Camera, for example, then groups all
+the chosen actions by camera. The mask family and its individual types
+are mutually exclusive to prevent counting the same action twice.
+
+On a Year or Year-Month timeline, a zero for a selected tool means that
+other tools have recorded activity in that period. Periods with no dated
+Develop activity supply no observation. The selection is stored per view.
+Links retain `e.tool` for a single choice and use `e.tools` for a list.
+CSV keeps the chosen keys in the `develop_tool` column.
 
 The two date bases remain explicit in activity CSV dimension labels.
-Activity charts skip the capture-year click filter and photo medians.
+Activity charts skip the capture-year click filter.
 Edit time estimates and the recorded export rate remain item measurements.
 One cannot allocate a lifetime duration to edit years using action counts.
+
+### Median edit and export dates
+
+Chronological Year and Year-Month line and area charts show a vertical
+median date by default, in either date order. Each series has its own
+median after photo filters, activity dates and chart limits. The optional
+CSV column `median_date_utc` follows the chart toggle. A series with no
+actions has a blank date and no line.
+
+Count each recorded action or export once, including repeats. For example,
+three exports in January and one in May place the median in January.
+For an even count, take the midpoint of the two central UTC hours, then
+display its UTC date. The snapshot stores hourly totals, so the midpoint
+can fall between hours or in a month without any events. Zero-filled
+periods add no weight. If two keywords put a photo into Other, its actions
+count once in that median. Two different tools used on it in the same
+hour still contribute separately.
+
+Up to ten lines are visible together. The highest-volume named series
+take priority. Hover, tap or use ↑ and ↓ on the focused chart to inspect
+any series with activity, including one outside the first ten.
 
 ## Explorer compatibility
 
 [Explorer rules](../src/lib/explorerRules.ts) apply in the editor and on
-Custom Board. Keep charts, the underlying table and exports at the same
+custom dashboards. Keep charts, the underlying table and exports at the same
 level of aggregation. A percentage or median calculated per camera cannot
 be summed to recover a year's value.
 
 | Chart | Dimensions | Eligible metrics |
 | --- | --- | --- |
 | Bar, line, area, table | X and optional breakdown | All, subject to the running count rule |
-| Stacked bars | X and optional breakdown, required for 100% | Count or total megapixels. With a breakdown use the 100% scale for shares. Without one, % of total is available. |
-| Pie and treemap | One category | Count or total megapixels |
+| Stacked bars | X and optional breakdown, required for 100% | Counts, total megapixels, or total estimated edit time. With a breakdown use the 100% scale for shares. Without one, % of total is available for counts. |
+| Pie and treemap | One category | Counts, total megapixels, or total estimated edit time |
 | World map | Country, one value per country | Capture metrics except cumulative |
 | GPS clusters | Viewport and zoom-dependent grid | Count of geotagged entries |
 | Scatter plot and its paired table | One grouping dimension, two numeric axes | Two distinct capture metrics, excluding cumulative counts and shares of the selection |
@@ -1232,8 +1283,7 @@ and `e.alt3.*`. A default single view needs no extra fields. When `e.view`
 is present, `e.n` gives the tab count and defaults to two for earlier links.
 The address bar and workspace keep custom names. Copy view link uses
 numbered names unless the user opts into sharing personal details.
-The [navigation tests](../scripts/test-app-navigation.mjs) cover editing,
-reload, sharing, tab removal and keyboard focus across chart types.
+The navigation tests cover saved and shared views in [navigation links](../scripts/test-app-navigation-links.mjs) and editing, reload, tab removal and keyboard focus across chart types in [navigation filters](../scripts/test-app-navigation-filters.mjs).
 
 ## Calendar dates and exposures
 
@@ -1439,12 +1489,15 @@ even though a missing brand alone would not prompt for identification.
 Omit missing descriptions and respect deliberate unresolved decisions.
 **All groups** remains available for inspecting or correcting them.
 
+**Cleanup Rules → Lens Brands → Needs review** lists recorded lens descriptions whose maker is unresolved, including a fixed lens with complete focal length and aperture metadata. The badge counts report groups across the snapshot. Blank or placeholder labels and reports covered by a saved decision or an explicit brand mapping are omitted.
+
 **Same body** requires a named, confirmed lens on the same recorded
 camera and nonempty body serial, with matching focal and maximum aperture
 ranges. Show the dates and counts of those other items so a photographer
-can judge the match. **Decide now** would cover the whole report. Offer
-it only when every item has a known body serial and each body supports the
-same model and brand. Leave partial evidence available in the scope editor.
+can judge the match. **Apply match** proposes the whole report and opens
+the decision form with the affected scope and item count. Offer it only
+when every item has a known body serial and each body supports the same
+model and brand. Leave partial evidence available in the scope editor.
 Competing identities still matter when reopening a decision.
 
 **Possible matches** uses [optical comparisons](../src/lib/lensSuggestions.ts)
@@ -1558,7 +1611,7 @@ and keeps any explicit location filter.
 Their totals can differ because a country label alone has no coordinates.
 
 The [map card](../src/components/WorldPhotoCoverageCard.tsx) owns the
-live viewport for Travel, Explorer and Custom Board. Travel also records
+live viewport for Travel, Explorer and custom dashboards. Travel also records
 camera changes in its own history. Opening a map in Explorer passes the
 current bounds in memory. The saved card records its selected mode.
 Moving a board card keeps its camera by card ID until the board closes.
@@ -1569,6 +1622,9 @@ Country tables and CSV use the same rows as the colors. Clusters have
 no stable row unit for export because their grid depends on the zoom
 and extends beyond the visible area. Use the exact viewport query for
 the count and date span. Both modes support PNG.
+Embedded maps on primary-touch devices allow a single-finger page scroll.
+MapLibre uses cooperative gestures. The ECharts fallback allows pinch zoom
+and the zoom controls while embedded, with drag panning in full screen.
 
 Selecting a country on a map, a single-country cluster or a
 **Top Countries** bar narrows the country filter to that name. Selecting
@@ -1707,6 +1763,8 @@ Preserve the full applied location filter until the user changes it.
 
 ### Map checks before changing the renderer or atlas
 
+Countries starts with adaptive colouring. Travel and Explorer also offer linear and log colouring. Log maps measured values with `log(1 + value)`, so zero stays at the start of the ramp and small values can use more of the range. Missing measurements retain the no-data colour. Legend readouts, tooltips and exports use the original values. Travel keeps the scale in its link and passes it to Explorer and saved dashboard cards.
+
 - Open Clusters, switch to Countries, zoom in and return to Clusters.
   Check that the points stay visible as streets replace the local map.
   Repeat at phone width and watch the top edge of the map while the
@@ -1721,15 +1779,7 @@ Preserve the full applied location filter until the user changes it.
   and apply **Filter view**. Going offline, switching modes and reconnecting
   should retain the same bounds and seven selected photos. With both
   clusters visible, the Clusters subtitle should report seven items.
-- Compare the same country metric in Travel, Explorer and a saved card.
-  Check hovering, keyboard and pointer legend controls, theme changes,
-  fullscreen and PNG export. Changing a legend handle should leave the
-  underlying rows alone. Check a fractional percentage and a missing value.
-  Hover the colour scale on both linear and adaptive maps. The 12-pixel
-  band follows ECharts and compares positions on the rendered scale. The
-  label shows the original metric. Only countries inside the selected
-  range should light up. Leaving the scale should restore their colours
-  without moving either handle or changing any filter.
+- Compare the same country metric in Travel, Explorer and a saved card. Check hovering, keyboard and pointer legend controls, theme changes, fullscreen and PNG export. Changing a legend handle should leave the underlying rows alone. Check a fractional percentage and a missing value. Hover the colour scale on linear, adaptive and log maps. The 12-pixel band follows ECharts and compares positions on the rendered scale. The label shows the original metric. Only countries inside the selected range should light up. Leaving the scale should restore their colours without moving either handle or changing any filter.
 - Test a phone-sized map and a wide desktop card at reset. Block WebGL
   separately from blocking tile requests to exercise both fallback paths.
   In Countries, try zooming out past reset with the wheel and keyboard.

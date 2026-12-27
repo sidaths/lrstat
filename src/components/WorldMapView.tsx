@@ -75,6 +75,7 @@ interface WorldMapViewProps {
   theme: ResolvedTheme;
   height: number;
   isFullscreen: boolean;
+  cooperativeTouch: boolean;
   loading: boolean;
   onViewportChange?: (info: WorldMapViewport, userAction: boolean) => void;
   onCountryClick?: (country: string) => void;
@@ -209,12 +210,20 @@ export default function WorldMapView(props: WorldMapViewProps) {
         pitchWithRotate: false,
         touchPitch: false,
         attributionControl: { compact: true },
+        cooperativeGestures: latest.current.props.cooperativeTouch,
       });
     } catch {
       latest.current.props.onFallback('webgl');
       return;
     }
     mapRef.current = map;
+    // MapLibre's tap-and-drag zoom can consume a single-finger move even
+    // with cooperative panning enabled. Keep that move available to the
+    // browser, while letting taps and two-finger gestures reach the map.
+    const allowPageScroll = (event: TouchEvent) => {
+      if (latest.current.props.cooperativeTouch && event.touches.length === 1) event.stopPropagation();
+    };
+    container.addEventListener('touchmove', allowPageScroll, { capture: true, passive: true });
     // MapLibre expands the first time it enters compact mode, which can
     // happen when street source metadata loads. Start compact and closed
     // so later style and layout changes leave the user's choice alone.
@@ -398,6 +407,7 @@ export default function WorldMapView(props: WorldMapViewProps) {
       exportPng: () => exportMap(map, latest.current.props, latest.current.range),
     });
     return () => {
+      container.removeEventListener('touchmove', allowPageScroll, true);
       tooltip.remove();
       clearHoverRef.current = null;
       latest.current.props.onReady?.(null);
@@ -405,6 +415,13 @@ export default function WorldMapView(props: WorldMapViewProps) {
       map.remove();
     };
   }, []);
+
+  useEffect(() => {
+    const gestures = mapRef.current?.cooperativeGestures;
+    if (!gestures || props.cooperativeTouch === gestures.isEnabled()) return;
+    if (props.cooperativeTouch) gestures.enable();
+    else gestures.disable();
+  }, [props.cooperativeTouch]);
 
   useEffect(() => {
     const map = mapRef.current;

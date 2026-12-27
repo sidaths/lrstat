@@ -5,7 +5,7 @@ import { boundsNearlyEqual, isSubGlobalBounds } from '../lib/gpsMapUtils';
 interface MapViewportFilterProps {
   bounds?: GpsViewportBounds;
   applied: GpsViewportBounds | null;
-  onChange: (bounds: GpsViewportBounds | null) => void;
+  onChange?: (bounds: GpsViewportBounds | null) => void;
   onReturn: () => void;
 }
 
@@ -17,15 +17,16 @@ export function MapViewportFilter({ bounds, applied, onChange, onReturn }: MapVi
   const matches = boundsNearlyEqual(bounds, applied, 1e-6);
   const moved = applied !== null && !matches;
   const disabled = !matches && !isSubGlobalBounds(bounds);
+  if (!onChange && !moved) return null;
   const action = matches ? clearLabel : moved
     ? 'Update map area filter to current view'
     : 'Filter catalog to items in current map view';
 
   return (
-    <div className="segmented map-viewport-filter" role="group" aria-label="Map viewport filter">
-      <button
+    <div className="map-viewport-filter" role="group" aria-label="Map viewport filter">
+      {onChange && <button
         type="button"
-        className="map-viewport-filter-btn"
+        className="btn btn-ghost btn-sm map-viewport-filter-btn"
         aria-pressed={matches}
         disabled={disabled}
         title={disabled ? 'Zoom in to filter by map area' : action}
@@ -35,24 +36,30 @@ export function MapViewportFilter({ bounds, applied, onChange, onReturn }: MapVi
           else if (bounds && !disabled) onChange(bounds);
         }}
       >
-        {matches && <FilterX size={13} aria-hidden="true" />}
-        {!applied && <Filter size={13} aria-hidden="true" />}
+        {matches && <FilterX size={14} aria-hidden="true" />}
+        {!applied && <Filter size={14} aria-hidden="true" />}
         {matches ? 'Clear filter' : moved ? 'Update area' : 'Filter view'}
-      </button>
+      </button>}
       {moved && (
         <>
-          <button type="button" aria-label={returnLabel} title={returnLabel} onClick={onReturn}>
-            <LocateFixed size={13} aria-hidden="true" />
-          </button>
           <button
             type="button"
-            className="map-viewport-filter-clear"
+            className="btn btn-ghost btn-sm"
+            aria-label={returnLabel}
+            title={returnLabel}
+            onClick={onReturn}
+          >
+            <LocateFixed size={14} aria-hidden="true" />
+          </button>
+          {onChange && <button
+            type="button"
+            className="btn btn-ghost btn-sm map-viewport-filter-clear"
             aria-label={clearLabel}
             title={clearLabel}
             onClick={() => onChange(null)}
           >
-            <X size={13} aria-hidden="true" />
-          </button>
+            <X size={14} aria-hidden="true" />
+          </button>}
         </>
       )}
     </div>

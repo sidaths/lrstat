@@ -23,6 +23,7 @@ export interface SearchableSelectDropdownProps<T extends string = string> {
   id: string;
   ariaLabel?: string;
   ariaLabelledBy?: string;
+  ariaDescribedBy?: string;
   groups: SelectOptionGroup<T>[];
   value: T;
   placeholder?: string;
@@ -31,6 +32,9 @@ export interface SearchableSelectDropdownProps<T extends string = string> {
   searchPlaceholder?: string;
   popoverWidth?: number;
   className?: string;
+  popoverClassName?: string;
+  autoFocus?: boolean;
+  disabled?: boolean;
 }
 
 interface PopoverCoords {
@@ -46,6 +50,7 @@ export function SearchableSelectDropdown<T extends string = string>({
   id,
   ariaLabel,
   ariaLabelledBy,
+  ariaDescribedBy,
   groups,
   value,
   placeholder,
@@ -54,6 +59,9 @@ export function SearchableSelectDropdown<T extends string = string>({
   searchPlaceholder = 'Filter options...',
   popoverWidth = 340,
   className = '',
+  popoverClassName = '',
+  autoFocus,
+  disabled,
 }: SearchableSelectDropdownProps<T>) {
   const reactId = useId();
   const popoverId = `ssd-popover-${id}-${reactId}`;
@@ -67,6 +75,7 @@ export function SearchableSelectDropdown<T extends string = string>({
   const boxRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
+  const backdropRef = useRef<HTMLDivElement | null>(null);
   const listboxRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const optionRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
@@ -124,10 +133,24 @@ export function SearchableSelectDropdown<T extends string = string>({
     searchInputRef.current?.focus({ preventScroll: true });
   }, [resetSearch]);
 
+  const handleEscape = useCallback((e: KeyboardEvent | ReactKeyboardEvent) => {
+    const native = 'nativeEvent' in e ? e.nativeEvent : e;
+    if (e.key !== 'Escape' || e.defaultPrevented || native.isComposing) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.repeat) return;
+    if (searchInputRef.current?.value) clearSearch();
+    else closePopover(true);
+  }, [clearSearch, closePopover]);
+
   const openPopover = () => {
     resetSearch();
     setOpen(true);
   };
+
+  useEffect(() => {
+    if (disabled && open) closePopover(false);
+  }, [disabled, open, closePopover]);
 
   const commitValue = useCallback(
     (nextValue: T) => {
@@ -199,9 +222,9 @@ export function SearchableSelectDropdown<T extends string = string>({
     };
   }, [open, updatePosition]);
 
-  const isSheet = open && coords?.placement === 'sheet';
+  const isSheet = open && !disabled && coords?.placement === 'sheet';
   const isPositioned = coords !== null;
-  useDropdownSheet(isSheet);
+  useDropdownSheet(isSheet, backdropRef);
 
   useLayoutEffect(() => {
     const listbox = listboxRef.current;
@@ -238,28 +261,18 @@ export function SearchableSelectDropdown<T extends string = string>({
       closePopover(isSheet);
     };
 
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        if (e.defaultPrevented || e.isComposing) return;
-        e.preventDefault();
-        if (e.repeat) return;
-        if (searchInputRef.current?.value) clearSearch();
-        else closePopover(true);
-      }
-    };
-
     const onNavigate = () => closePopover(isSheet);
     window.addEventListener('popstate', onNavigate);
     window.addEventListener('hashchange', onNavigate);
     document.addEventListener('pointerdown', onPointerDown);
-    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('keydown', handleEscape);
     return () => {
       window.removeEventListener('popstate', onNavigate);
       window.removeEventListener('hashchange', onNavigate);
       document.removeEventListener('pointerdown', onPointerDown);
-      document.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('keydown', handleEscape);
     };
-  }, [clearSearch, closePopover, isSheet, open]);
+  }, [handleEscape, closePopover, isSheet, open]);
 
   const scrollOptionIntoView = (index: number) => {
     const opt = flatOptions[index];
@@ -278,6 +291,7 @@ export function SearchableSelectDropdown<T extends string = string>({
   };
 
   const handleTriggerKeyDown = (e: ReactKeyboardEvent<HTMLButtonElement>) => {
+    if (open) handleEscape(e);
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       if (!open) {
@@ -288,6 +302,10 @@ export function SearchableSelectDropdown<T extends string = string>({
 
   const handlePopoverKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
     if (e.nativeEvent.isComposing) return;
+    if (e.key === 'Escape') {
+      handleEscape(e);
+      return;
+    }
     if (e.key === 'Tab') {
       // Resume native tab order at the trigger, outside the portalled picker.
       flushSync(() => closePopover(false));
@@ -360,9 +378,12 @@ export function SearchableSelectDropdown<T extends string = string>({
         className="sfd-trigger ssd-trigger"
         aria-label={ariaLabel}
         aria-labelledby={ariaLabelledBy}
+        aria-describedby={ariaDescribedBy}
         aria-haspopup="listbox"
-        aria-expanded={open}
-        aria-controls={open ? popoverId : undefined}
+        aria-expanded={open && !disabled}
+        aria-controls={open && !disabled ? popoverId : undefined}
+        autoFocus={autoFocus}
+        disabled={disabled}
         onClick={() => (open ? closePopover(false) : openPopover())}
         onKeyDown={handleTriggerKeyDown}
       >
@@ -373,6 +394,7 @@ export function SearchableSelectDropdown<T extends string = string>({
       </button>
 
       {open &&
+        !disabled &&
         coords &&
         createPortal(
           (() => {
@@ -392,7 +414,7 @@ export function SearchableSelectDropdown<T extends string = string>({
               <div
                 ref={popoverRef}
                 id={popoverId}
-                className={`sfd-popover ssd-popover${isSheetMode ? ' sfd-placement-sheet' : ''}`}
+                className={`sfd-popover ssd-popover${isSheetMode ? ' sfd-placement-sheet' : ''} ${popoverClassName}`}
                 style={popoverStyle}
                 tabIndex={-1}
                 onKeyDown={handlePopoverKeyDown}
@@ -447,7 +469,7 @@ export function SearchableSelectDropdown<T extends string = string>({
                           key={group.id}
                           className="sfd-section"
                           role="group"
-                          aria-labelledby={groupHeadingId}
+                          aria-labelledby={group.label ? groupHeadingId : undefined}
                         >
                           {group.label && (
                             <div className="sfd-section-header">
@@ -514,7 +536,8 @@ export function SearchableSelectDropdown<T extends string = string>({
 
             return isSheetMode ? (
               <div
-                className="sfd-sheet-backdrop"
+                ref={backdropRef}
+                className={`sfd-sheet-backdrop ${popoverClassName}`}
                 onPointerDown={(e) => {
                   backdropPointerDownRef.current = e.target === e.currentTarget;
                   if (e.target === e.currentTarget) e.stopPropagation();
@@ -536,7 +559,7 @@ export function SearchableSelectDropdown<T extends string = string>({
               popoverNode
             );
           })(),
-          document.body
+          boxRef.current?.closest('dialog, .card.is-fullscreen') ?? document.body
         )}
     </div>
   );

@@ -1,14 +1,15 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
+import { explorerCsv } from '../../lib/explorerCsv';
 import { DEFAULT_EXPLORER_CONFIG } from '../../lib/explorerOptions';
 import { ExplorerTable } from '../ExplorerTable';
 
 const config = { ...DEFAULT_EXPLORER_CONFIG, chartType: 'table' as const, breakdownDim: 'none' as const };
 
-const firstPage = { label: 'Underlying data', pagination: { index: 0, total: 1, onChange: () => {} } };
+const firstPage = { label: 'Underlying data' };
 
-const headers = (html: string) => Array.from(html.matchAll(/<th[^>]*>([^<]*)<\/th>/g), match => match[1]);
+const headers = (html: string) => Array.from(html.matchAll(/<th [^>]*aria-label="([^"]+)"/g), match => match[1]);
 
 it.each([
   ['photos', 'Photo Count'],
@@ -32,6 +33,10 @@ it('renders a measurement and its media count using the shared headings', () => 
     rows: [{ x_val: 'January', series_val: 'Sony', metric_val: null, row_count: 4, eligible_count: 0 }],
   }));
   expect(headers(html)).toEqual(['Month of Year', 'Camera Brand', 'Average Focal Length (Actual)', 'Items measured']);
+  expect(html).toContain('aria-label="Sort by Avg Focal Length (Actual)" title="Sort Average Focal Length (Actual) ascending"');
+  expect(html).toContain('aria-label="Sort by Items measured"');
+  expect(html).toContain('>Avg Focal Length (Actual)<svg');
+  expect(html).toContain('>Measured<svg');
   expect(html).toContain('<td class="num">—</td><td class="num">0 of 4</td>');
 });
 
@@ -70,4 +75,23 @@ it('uses the whole grid for heatmap shares, ignoring a stale breakdown', () => {
   }));
   expect(headers(html)).toEqual(['Year', 'Hour of Day', '% of videos', 'Video Count']);
   expect(html).toContain('2 of 8');
+});
+
+it('shows elapsed durations in the table and exports raw seconds with the metric key', () => {
+  const editTime = { ...config, metric: 'total_edit_seconds', xDim: 'shoot_name' } as const;
+  const rows = [
+    { x_val: 'Night market', series_val: 'Total', metric_val: 7384.612, row_count: 9, eligible_count: 7 },
+    { x_val: 'Waterfront', series_val: 'Total', metric_val: null, row_count: 2, eligible_count: 0 },
+  ];
+  const html = renderToStaticMarkup(createElement(ExplorerTable, {
+    ...firstPage, config: editTime, media: 'photos', rows,
+  }));
+  expect(headers(html).slice(1)).toEqual(['Total Edit Time', 'Photos with an estimate']);
+  expect(html).toContain('<td class="num">2h 3m 4.6s</td><td class="num">7 of 9</td>');
+  expect(html).toContain('<td class="num">—</td><td class="num">0 of 2</td>');
+  expect(explorerCsv(editTime, rows, 'photos').split('\n')).toEqual([
+    'x_value,series,metric_value,row_count,count_unit,eligible_count,denominator_count,denominator_scope,metric',
+    '"Night market","Total",7384.612,9,photos,7,,,total_edit_seconds',
+    '"Waterfront","Total",,2,photos,0,,,total_edit_seconds',
+  ]);
 });

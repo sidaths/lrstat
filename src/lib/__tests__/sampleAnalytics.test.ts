@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import type { ExplorerChartConfig, GlobalFilters } from '../../types/photo';
 import { buildSeriesOption } from '../chartOptions';
 import { ISO_BUCKET_ORDER } from '../exifFormat';
-import type { DuckDbEngine } from '../duckdbEngine';
+import type { DevelopStats, DuckDbEngine, ExplorerRow, FilterOptions } from '../duckdbEngine';
 import { SAVED_MASK_TYPES } from '../savedMaskTypes';
 import {
   SAMPLE_COUNTRY_ROWS,
@@ -34,6 +34,12 @@ describe('bundled sample snapshot', () => {
   let columns: Awaited<ReturnType<typeof openSnapshot>>['columns'];
   let countMatching: Awaited<ReturnType<typeof openSnapshot>>['countMatching'];
   const defaults = createDefaultFilters();
+  // The fixture never changes the snapshot. Only read a shared result when a selected case needs it.
+  let focalComparison: ExplorerRow[] | undefined;
+  let defaultStats: DevelopStats | undefined;
+  let defaultOptions: FilterOptions | undefined;
+  const readDefaultOptions = async () => defaultOptions ??= await engine.queryFilterOptions(defaults);
+
   const allEntries = {
     ...defaults, media: 'all' as const, excludeVirtualCopies: false, excludeInvalidDates: false,
   };
@@ -44,6 +50,15 @@ describe('bundled sample snapshot', () => {
     columns = catalog.columns;
     countMatching = catalog.countMatching;
     return catalog.close;
+  });
+
+  it('recognizes the Fujinon lens maker without renaming the recorded model', async () => {
+    const fujinon = { ...defaults, lenses: ['Fujinon 23mm f/2'] };
+    expect(await engine.queryFilterCount(fujinon)).toBe(582);
+    expect(await engine.queryExplorer({
+      chartType: 'bar', xDim: 'lens_brand', yDim: 'month', breakdownDim: 'none',
+      metric: 'count', topN: 10, sortOrder: 'dim_asc', hideUnknown: false,
+    }, fujinon)).toMatchObject([{ x_val: 'Fujifilm', row_count: 582 }]);
   });
 
   it('accounts for the full catalog before applying the photo and original filters', async () => {
@@ -57,9 +72,9 @@ describe('bundled sample snapshot', () => {
   it('reproduces the default Overview', async () => {
     expect(await engine.querySummaryKpis(defaults)).toEqual({
       totalShots: 3415, pickedCount: 817, rated3PlusCount: 1129,
-      camerasCount: 7, lensesCount: 19, cameraBrandsCount: 7, lensBrandsCount: 8,
+      camerasCount: 7, lensesCount: 19, cameraBrandsCount: 7, lensBrandsCount: 9,
       countriesCount: 22, citiesCount: 26, shootingDays: 1913, datedCount: 3415,
-      medianIso: 400, isoCount: 3415, editedCount: 1938, editedPct: 56.7, minYear: 2019, maxYear: 2026,
+      isoCount: 3415, editedCount: 1938, editedPct: 56.7, firstCaptureDate: '2019-01-01', lastCaptureDate: '2026-12-27',
       clockCount: 3415, gpsCount: 3008, exposureBiasCount: 2887, stillCount: 3415, timedEditCount: 1665,
       cameraModelCount: 3415, lensLabelCount: 3415, focalLengthCount: 3415, focalLength35mmCount: 3415,
       apertureCount: 3415, shutterCount: 3415,
@@ -92,6 +107,23 @@ describe('bundled sample snapshot', () => {
     });
   });
 
+  it('offers alternative cities and intersects city names with country and GPS filters', async () => {
+    const cities = ['Tokyo', 'Paris'];
+    const selected = { ...defaults, cities };
+    expect(await engine.queryFilterCount(selected))
+      .toBe(countMatching(defaults, "city IN ('Tokyo', 'Paris')"));
+
+    const scoped = { ...selected, countries: ['Japan'], gps: 'with_gps' as const };
+    const count = await engine.queryFilterCount(scoped);
+    expect(count).toBeGreaterThan(0);
+    expect(count).toBe(countMatching(defaults, "city = 'Tokyo' AND country = 'Japan' AND has_gps"));
+    const facets = await engine.queryCityOptions(scoped);
+    expect(facets).toContainEqual({ value: 'Tokyo', count });
+    expect(facets).toContainEqual({ value: 'Paris', count: 0 });
+    expect(facets.every(facet => facet.value && facet.value !== 'Unknown')).toBe(true);
+    expect(await engine.queryFilterCount({ ...defaults, citiesMatchNone: true })).toBe(0);
+  });
+
   it('accounts for every default photo in the shutter and ISO heatmap', async () => {
     const cells = await engine.queryHeatmap('shutter_bucket', 'iso_bucket', 'count', defaults);
     expect(cells).toHaveLength(45);
@@ -111,6 +143,25 @@ describe('bundled sample snapshot', () => {
       '>1/2000–1/500s': [248, 257, 162, 81, 37, 54, 0, 0],
       '>1/4–1s': [0, 0, 11, 8, 18, 17, 25, 11],
     });
+  });
+
+  it('narrows to each Develop KPI count while retaining the applied edit population', async () => {
+    const base: GlobalFilters = { ...defaults, editFeatures: ['cropped', 'masks', 'ai_denoise', 'hdr_merge', 'pano'] };
+    const stats = await engine.queryDevelopStats(base);
+    const counts = {
+      adjusted: stats.adjusted, cropped: stats.cropped, masks: stats.masks, ai_masks: stats.aiMasks,
+      generative_remove: stats.generativeRemove, merged: stats.merged, ai_denoise: stats.aiDenoise,
+      hdr_edit: stats.hdrEdit, external_edit: stats.externalEdit,
+    } as const;
+    expect(counts.merged).toBe(stats.hdrMerge + stats.pano - stats.hdrPano);
+    expect(counts.masks).toBeGreaterThan(0);
+    expect(counts.ai_denoise).toBeGreaterThan(0);
+    for (const key of Object.keys(counts) as (keyof typeof counts)[]) {
+      expect(await engine.queryFilterCount({ ...base, developKpis: [key] })).toBe(counts[key]);
+    }
+    expect(await engine.queryFilterCount({ ...base, developKpis: ['masks', 'ai_denoise'] }))
+      .toBe(countMatching(base, 'has_masks AND is_ai_denoise'));
+    expect(await engine.queryFilterCount({ ...defaults, media: 'videos', developKpis: ['ai_denoise'] })).toBe(0);
   });
 
   it('accounts for every default photo in the 96 populated months', async () => {
@@ -278,7 +329,7 @@ describe('bundled sample snapshot', () => {
     [SONY, 35, 223, 603],
   ] as const)('matches the welcome focal chart, median and long shots for %s', async (camera, median, long, total) => {
     const { config, filters } = SHOWCASE_QUERIES.focal;
-    const rows = await engine.queryExplorer(config, filters);
+    const rows = focalComparison ??= await engine.queryExplorer(config, filters);
     expect(rows).toEqual(SAMPLE_FOCAL_BY_CAMERA_ROWS);
     const cameraRows = rows.filter(row => row.series_val === camera);
     expect(countRows(cameraRows)).toBe(total);
@@ -325,14 +376,16 @@ describe('bundled sample snapshot', () => {
   });
 
   it('reports all matching copies without changing the default Develop total', async () => {
-    expect((await engine.queryDevelopStats(defaults)).total).toBe(3415);
+    const stats = defaultStats ??= await engine.queryDevelopStats(defaults);
+    expect(stats.total).toBe(3415);
     expect(await engine.queryCullingKpis(defaults)).toMatchObject({
       totalShots: 3415, virtualCopies: 53, totalIncludingVirtualCopies: 3468,
     });
   });
 
   it('demonstrates saved global and local adjustments across capture years', async () => {
-    expect((await engine.queryDevelopStats(defaults)).savedDevelopCoverage).toEqual({
+    const stats = defaultStats ??= await engine.queryDevelopStats(defaults);
+    expect(stats.savedDevelopCoverage).toEqual({
       stills: 3415, complete: 3415, partial: 0,
     });
     const cells = await engine.queryHeatmap('year', 'saved_develop_tool', 'count', defaults, false);
@@ -368,14 +421,14 @@ describe('bundled sample snapshot', () => {
   it('keeps Lens Blur available as an edit filter for Develop', async () => {
     const blurred = countMatching(defaults, 'has_lens_blur');
     expect(blurred).toBeGreaterThan(0);
-    expect((await engine.queryFilterOptions(defaults)).editCounts.features.lens_blur).toBe(blurred);
+    expect((await readDefaultOptions()).editCounts.features.lens_blur).toBe(blurred);
     const stats = await engine.queryDevelopStats({ ...defaults, editFeatures: ['lens_blur'] });
     expect(stats.total).toBe(blurred);
   });
 
   it('counts Edit style intersections and restores older style alternatives', async () => {
     const styles = { hdr_edit: 278, bw: 187, both: 28 };
-    expect((await engine.queryFilterOptions(defaults)).editCounts.styles).toEqual(styles);
+    expect((await readDefaultOptions()).editCounts.styles).toEqual(styles);
     expect(await engine.queryFilterCount({ ...defaults, onlyHdr: true, onlyBw: true })).toBe(styles.both);
     expect(await engine.queryFilterCount({ ...defaults, editFeatures: ['hdr_edit', 'bw'] }))
       .toBe(styles.hdr_edit + styles.bw - styles.both);
@@ -468,26 +521,26 @@ describe('bundled sample snapshot', () => {
     }
   );
 
-  it('materializes lens optical specs in photos_clean, populates filter options, and supports filtering & Explorer dimensions', async () => {
+  it('materializes lens optical categories in photos_clean, populates filter options, and supports filtering & Explorer dimensions', async () => {
     const cleanCols = columns('photos_clean');
-    expect(cleanCols).not.toContain('lens_projection');
+    for (const col of [
+      'lens_projection', 'lens_model_source', 'lens_reason', 'lens_focal_min', 'lens_focal_max',
+      'lens_max_aperture_wide', 'lens_max_aperture_tele', 'lens_spec_source', 'sensor_crop_factor_source',
+    ]) {
+      expect(cleanCols).not.toContain(col);
+    }
     for (const col of [
       'lens_type',
-      'lens_focal_min',
-      'lens_focal_max',
       'lens_focal_class',
       'lens_focal_classes',
-      'lens_max_aperture_wide',
-      'lens_max_aperture_tele',
       'lens_speed_class',
       'lens_aperture_type',
       'lens_traits',
-      'lens_spec_source',
     ]) {
       expect(cleanCols).toContain(col);
     }
 
-    const opts = await engine.queryFilterOptions(defaults);
+    const opts = await readDefaultOptions();
     expect(opts.lensTypes.length).toBeGreaterThan(0);
     expect(opts.lensSpeedClasses.length).toBeGreaterThan(0);
     expect(opts.lensApertureTypes.length).toBeGreaterThan(0);

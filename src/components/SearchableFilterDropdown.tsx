@@ -1,17 +1,20 @@
-import { isDateFilterYear } from '../lib/dateFilters';
+import { DATE_PRESET_LABELS, isDateFilterYear } from '../lib/dateFilters';
 import { useDropdownSheet } from '../lib/useDropdownSheet';
+import { useLocalDay } from '../lib/useLocalDay';
 import {
   Fragment,
   createContext,
   useCallback,
   useContext,
   useEffect,
+  useEffectEvent,
   useId,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type CSSProperties,
+  type ReactNode,
   type RefObject,
 } from 'react';
 import { createPortal } from 'react-dom';
@@ -25,7 +28,13 @@ import {
   clearGearInclusions,
   createDefaultDropdownValue,
   filterDatePresets,
+  filterSectionInitiallyExpanded,
+  filterSectionSelectionSummary,
+  filterSelectionSummary,
   getDateDraftError,
+  isFilterGroupInitiallyExpanded,
+  isFilterSectionActive,
+  matchingRelativePresets,
   selectedPresetYears,
   isDropdownValueActive,
   matchesSearch,
@@ -43,13 +52,23 @@ import {
   type FilterSectionConfig,
 } from '../lib/filterDropdownState';
 import { GlobalFilterIcon } from './GlobalFilterIcon';
-import { DateRangeFields } from './DateRangeFields';
+import type { GlobalFilters } from '../types/photo';
+import { DateRangeFields, dateRangeLabel } from './DateRangeFields';
 
-type DraftOptions = (draft: FilterDropdownValue) => {
+export type DraftOptions = (draft: FilterDropdownValue, base: {
+  sections: FilterSectionConfig[];
+  applied: FilterDropdownValue;
+  countsReady: boolean;
+}) => {
   sections: FilterSectionConfig[];
   matching?: number;
   warning?: string;
 };
+
+interface DraftCount {
+  scope: { filters: GlobalFilters; revision: number };
+  query: (draft: FilterDropdownValue) => Promise<number>;
+}
 
 interface SearchableFilterDropdownProps {
   id: string;
@@ -62,7 +81,7 @@ interface SearchableFilterDropdownProps {
   deriveDraft?: DraftOptions;
   value: FilterDropdownValue;
   onApply: (next: FilterDropdownValue) => void;
-  getDraftCount?: (draft: FilterDropdownValue) => Promise<number>;
+  draftCount?: DraftCount;
   searchPlaceholder: string;
 }
 
@@ -138,6 +157,49 @@ function AllOption({ label, count, active, onSelect }: {
   );
 }
 
+function FilterGroup({ label, listId, expanded, onToggle, active, description, headerAction, radio, contentClass, retainContent, children }: {
+  label: string;
+  listId: string;
+  expanded: boolean;
+  onToggle?: () => void;
+  active?: boolean;
+  description?: string;
+  headerAction?: ReactNode;
+  radio?: boolean;
+  contentClass?: string;
+  retainContent?: boolean;
+  children: ReactNode;
+}) {
+  const summary = !expanded && description;
+  return (
+    <div className="sfd-section" role="group" aria-label={label}>
+      <div className={active ? 'sfd-section-header is-active' : 'sfd-section-header'}>
+        {onToggle ? (
+          <button
+            type="button"
+            id={`${listId}-disclosure`}
+            className="sfd-section-disclosure"
+            aria-label={label}
+            aria-controls={listId}
+            aria-expanded={expanded}
+            aria-describedby={summary ? `${listId}-selected` : undefined}
+            onClick={onToggle}
+          >
+            <ChevronDown size={14} aria-hidden="true" />
+            <span className="sfd-section-title">{label}</span>
+            {summary && <span className="sfd-count" id={`${listId}-selected`} title={summary}>{summary}</span>}
+          </button>
+        ) : <span className="sfd-section-title">{label}</span>}
+        {headerAction}
+      </div>
+      <div id={listId} hidden={!expanded} className={contentClass}
+        role={radio ? 'radiogroup' : undefined} aria-label={radio ? label : undefined}>
+        {(expanded || retainContent) && children}
+      </div>
+    </div>
+  );
+}
+
 export function SearchableFilterDropdown({
   id,
   label,
@@ -149,7 +211,7 @@ export function SearchableFilterDropdown({
   deriveDraft,
   value,
   onApply,
-  getDraftCount,
+  draftCount,
   searchPlaceholder,
 }: SearchableFilterDropdownProps) {
   const { fallbackFocus, controlLocation, countsReady } = useContext(FilterControlsContext);
@@ -177,7 +239,13 @@ export function SearchableFilterDropdown({
   }, [open, loadDraftOptions]);
 
   const derive = deriveDraft ?? (loadedOptions?.load === loadDraftOptions ? loadedOptions?.derive : undefined);
-  const draftOptions = useMemo(() => open ? derive?.(draft) : undefined, [derive, draft, open]);
+  // A deferred picker can use fresh facet data without reloading its linked options.
+  const baseOptions = useMemo(() => ({ sections: suppliedSections, applied: value, countsReady }),
+    [suppliedSections, value, countsReady]);
+  const appliedOptions = useMemo(() => open ? derive?.(value, baseOptions) : undefined,
+    [baseOptions, derive, open, value]);
+  const draftOptions = useMemo(() => open ? (draft === value ? appliedOptions : derive?.(draft, baseOptions)) : undefined,
+    [appliedOptions, baseOptions, derive, draft, open, value]);
   const optionsUnavailable = Boolean(loadDraftOptions && !draftOptions);
   const sections = useMemo(
     () => open && !optionsUnavailable
@@ -187,14 +255,36 @@ export function SearchableFilterDropdown({
   );
   const [searchQuery, setSearchQuery] = useState('');
   const [expandedZeros, setExpandedZeros] = useState<Record<string, boolean>>({});
-  const [radioLimits, setRadioLimits] = useState<Record<string, number>>({});
-  const [liveCount, setLiveCount] = useState<{ draft: FilterDropdownValue; count: number } | null>(null);
+  const [optionLimits, setOptionLimits] = useState<Record<string, number>>({});
+  const [sectionExpansion, setSectionExpansion] = useState<{
+    all?: boolean;
+    overrides: Record<string, boolean>;
+  }>({ overrides: {} });
+  const [groupActionsUsed, setGroupActionsUsed] = useState(false);
+  // Base the defaults on the applied scope. Selecting an option can change
+  // the draft counts or available rows, but must never flip these disclosures.
+  const initiallyExpanded = useMemo(() => {
+    if (!open || optionsUnavailable) return new Map<string, boolean>();
+    const appliedSections = withMissingSelections(appliedOptions?.sections ?? suppliedSections, value);
+    const canCollapseZeros = appliedOptions?.matching !== undefined || countsReady;
+    return new Map(appliedSections.map(section => [
+      section.id, filterSectionInitiallyExpanded(section, value, canCollapseZeros),
+    ]));
+  }, [appliedOptions, countsReady, open, optionsUnavailable, suppliedSections, value]);
+  const [liveCount, setLiveCount] = useState<{
+    draft: FilterDropdownValue;
+    day: string | undefined;
+    scope: DraftCount['scope'];
+    count: number;
+  } | null>(null);
+  const countScope = draftCount?.scope;
   const [coords, setCoords] = useState<PopoverCoords | null>(null);
 
   const boxRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const bodyRef = useRef<HTMLDivElement | null>(null);
+  const groupActionsRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const backdropPointerDownRef = useRef(false);
   const presetAnchor = useRef<readonly number[] | undefined>(undefined);
@@ -202,7 +292,11 @@ export function SearchableFilterDropdown({
   const isActive = useMemo(() => isDropdownValueActive(sections, value), [sections, value]);
   const isDraftActive = useMemo(() => isDropdownValueActive(sections, draft), [sections, draft]);
   const draftError = getDraftError(draft);
-  const matching = draftOptions?.matching ?? (liveCount?.draft === draft ? liveCount.count : undefined);
+  const relativeDraft = draft.dates?.kind === 'date-range' && !!draft.dates.datePreset;
+  const draftDay = useLocalDay(open && relativeDraft);
+  const matching = draftOptions?.matching ??
+    (liveCount?.draft === draft && liveCount.scope === countScope && liveCount.day === draftDay
+      ? liveCount.count : undefined);
 
   const restoreTriggerFocus = useCallback(() => {
     requestAnimationFrame(() => {
@@ -231,7 +325,9 @@ export function SearchableFilterDropdown({
     setLoadedOptions(null);
     setSearchQuery('');
     setExpandedZeros({});
-    setRadioLimits({});
+    setOptionLimits({});
+    setSectionExpansion({ overrides: {} });
+    setGroupActionsUsed(false);
     setLiveCount(null);
     presetAnchor.current = undefined;
     setOpen(true);
@@ -312,15 +408,29 @@ export function SearchableFilterDropdown({
   }, [isHidden, open, updatePosition]);
 
   const isSheet = open && !isHidden && coords?.placement === 'sheet';
+  const hasPopover = open && !isHidden && coords !== null;
+  useEffect(() => {
+    const panel = popoverRef.current;
+    const body = bodyRef.current;
+    if (!hasPopover || !panel || !body) return;
+    const stopChaining = (event: WheelEvent) => {
+      if (event.ctrlKey || !event.deltaY) return;
+      if (body.contains(event.target as Node) && body.scrollHeight > body.clientHeight) return;
+      // Fixed controls do not scroll. Keep a wheel gesture over them in
+      // the picker, where the normal body boundary behavior still applies.
+      event.preventDefault();
+      const deltaUnit = event.deltaMode === 2 ? body.clientHeight : event.deltaMode === 1 ? 16 : 1;
+      body.scrollTop += event.deltaY * deltaUnit;
+    };
+    panel.addEventListener('wheel', stopChaining, { passive: false });
+    return () => panel.removeEventListener('wheel', stopChaining);
+  }, [hasPopover, isSheet]);
   useDropdownSheet(isSheet);
-
-  useLayoutEffect(() => {
-    if (bodyRef.current) bodyRef.current.scrollTop = 0;
-  }, [searchQuery]);
 
   const changeSearch = useCallback((query: string) => {
     setSearchQuery(query);
-    setRadioLimits({});
+    setOptionLimits({});
+    setGroupActionsUsed(false);
   }, []);
 
   const clearSearch = useCallback(() => {
@@ -396,12 +506,14 @@ export function SearchableFilterDropdown({
     };
   }, [clearSearch, closeDiscard, fallbackFocus, isHidden, isSheet, open]);
 
+  // A new set of option labels or counts does not change the SQL population.
+  const queryDraftCount = useEffectEvent((value: FilterDropdownValue) => draftCount?.query(value));
   useEffect(() => {
-    if (!open || !getDraftCount || draftError) return;
+    if (!open || !countScope || draftError) return;
     let active = true;
-    getDraftCount(draft)
-      .then((count) => {
-        if (active) setLiveCount({ draft, count });
+    queryDraftCount(draft)
+      ?.then((count) => {
+        if (active) setLiveCount({ draft, day: draftDay, scope: countScope, count });
       })
       .catch(() => {
         // Ignore transient query errors during rapid draft updates
@@ -409,9 +521,32 @@ export function SearchableFilterDropdown({
     return () => {
       active = false;
     };
-  }, [draft, draftError, getDraftCount, open]);
+  }, [countScope, draft, draftDay, draftError, open]);
 
   const queryActive = searchQuery.trim().length > 0;
+
+  const groupCount = useMemo(() => {
+    if (!open || queryActive || optionsUnavailable) return 0;
+    return sections.reduce((count, section) => {
+      if (section.kind === 'toggle' && !section.label) return count;
+      if (section.kind === 'date-range') {
+        const { decades, years } = filterDatePresets(section.availableYears, '');
+        count += Number(!!section.relativePresets) + Number(decades.length > 0) + Number(years.length > 0);
+      }
+      if (section.kind === 'checkbox' && section.groups?.length) {
+        const groupsWithOptions = new Set(section.options.map(option => option.group));
+        count += section.groups.filter(group => groupsWithOptions.has(group.id)).length;
+      }
+      return count + 1;
+    }, 0);
+  }, [open, optionsUnavailable, queryActive, sections]);
+  const hasGroupActions = groupCount > 1;
+
+  useLayoutEffect(() => {
+    if (hasPopover && bodyRef.current) {
+      bodyRef.current.scrollTop = groupActionsRef.current?.offsetHeight ?? 0;
+    }
+  }, [hasGroupActions, hasPopover, isSheet, searchQuery]);
 
   const visibleSections = useMemo<
     { sec: FilterSectionConfig; filteredOptions: FilterOptionItem[] | null }[]
@@ -456,6 +591,23 @@ export function SearchableFilterDropdown({
   const gear = sections.some(sec => sec.kind === 'checkbox' && sec.gear)
     ? gearSelection(draft) : null;
 
+  function groupControls(groupId: string, defaultExpanded = true) {
+    const expanded = queryActive || (sectionExpansion.overrides[groupId] ?? sectionExpansion.all
+      ?? initiallyExpanded.get(groupId) ?? defaultExpanded);
+    return {
+      listId: `${popoverId}-options-${groupId}`,
+      expanded,
+      onToggle: queryActive ? undefined : () => setSectionExpansion(prev => ({
+        ...prev, overrides: { ...prev.overrides, [groupId]: !expanded },
+      })),
+    };
+  }
+
+  function setAllGroupsExpanded(expanded: boolean) {
+    setGroupActionsUsed(true);
+    setSectionExpansion({ all: expanded, overrides: {} });
+  }
+
   const renderCheckboxSection = (
     sec: CheckboxSectionConfig,
     filteredOptions: CheckboxSectionConfig['options']
@@ -463,31 +615,93 @@ export function SearchableFilterDropdown({
     if (queryActive && filteredOptions.length === 0) return null;
 
     const state = draft[sec.id];
-    const listId = `${popoverId}-options-${sec.id}`;
+    const group = groupControls(sec.id);
+    const { listId } = group;
     const expanded = expandedZeros[sec.id] ?? false;
-    const { rows, zeroCount } = checkboxRows(sec, filteredOptions, draft, {
-      canCollapse: !queryActive && (
+    const { rows, zeroCount } = !group.expanded ? { rows: [], zeroCount: 0 } : checkboxRows(sec, filteredOptions, draft, {
+      canCollapse: !sec.groups?.length && !queryActive && (
         draftOptions?.matching !== undefined || (countsReady && sectionCountsCurrent(sec, draft, value))
       ),
       expanded,
     });
+    const pageSize = sec.optionPageSize ?? rows.length;
+    const limit = optionLimits[sec.id] ?? pageSize;
+    const shownRows = rows.filter((row, index) => index < limit || row.checked);
+    const hasMore = shownRows.length < rows.length;
+    const pageAction = hasMore ? 'Show more' : 'Show fewer';
     const shownValues = queryActive
-      ? filteredOptions.map(o => o.value) : [];
+      ? shownRows.map(({ option }) => option.value) : [];
 
     // Undoing a zero-count selection or exclusion can remove the focused row.
     const restoreListFocus = (control: HTMLElement) => {
-      if (expanded || queryActive || control !== document.activeElement) return;
+      if (control !== document.activeElement) return;
       requestAnimationFrame(() => {
         if (!control.isConnected && document.activeElement === document.body) {
-          document.getElementById(`${listId}-toggle`)?.focus();
+          const fallback = document.getElementById(`${listId}-toggle`)
+            ?? document.getElementById(`${listId}-page`)
+            ?? document.getElementById(`${listId}-disclosure`) ?? searchInputRef.current;
+          fallback?.focus();
         }
       });
     };
 
+    const renderRow = ({ option: opt, checked, covered, isExcluded }: (typeof shownRows)[number]) => (
+      <div
+        key={opt.value}
+        className={`sfd-option-row${opt.count === 0 ? ' is-zero' : ''}`}
+      >
+        <label className="sfd-option">
+          <input
+            type="checkbox"
+            disabled={covered}
+            checked={checked}
+            onChange={event => {
+              if (checked) restoreListFocus(event.currentTarget);
+              setDraft(prev => toggleCheckboxOption(sections, prev, sec.id, opt.value));
+            }}
+          />
+          <span className="sfd-option-label" title={opt.accessibleLabel ?? opt.label}>
+            {opt.accessibleLabel ? <>
+              <span className="visually-hidden">{opt.accessibleLabel}</span>
+              <span aria-hidden="true">{opt.label}</span>
+            </> : opt.label}
+          </span>
+          {covered && !isExcluded && <span className="sfd-count">via brand</span>}
+          {opt.count !== undefined && (
+            <span className="sfd-count">{opt.count.toLocaleString()}</span>
+          )}
+        </label>
+        {sec.gear === 'model' && (
+          <button
+            type="button"
+            className="sfd-link-btn"
+            aria-label={isExcluded ? `Undo exclusion of ${opt.label}` : `Exclude ${opt.label}`}
+            onClick={event => {
+              if (opt.count === 0 && isExcluded) restoreListFocus(event.currentTarget);
+              setDraft(prev => toggleModelExclusion(prev, opt.value));
+            }}
+          >
+            {isExcluded ? 'Excluded ×' : 'Exclude'}
+          </button>
+        )}
+        <button
+          type="button"
+          className="sfd-only-btn"
+          aria-label={`Select only ${opt.accessibleLabel ?? opt.label}`}
+          onClick={() =>
+            setDraft((prev) => selectOnlyOption(sections, prev, sec.id, opt.value))
+          }
+        >
+          (only)
+        </button>
+      </div>
+    );
+
     return (
-      <div key={sec.id} className="sfd-section" role="group" aria-label={sec.label}>
-        <div className="sfd-section-header">
-          <span className="sfd-section-title">{sec.label}</span>
+      <FilterGroup key={sec.id} label={sec.label} {...group} contentClass="sfd-option-list"
+        active={isFilterSectionActive(sec, state)}
+        description={group.expanded ? undefined : filterSectionSelectionSummary(sec, state)}
+        headerAction={<>
           {zeroCount > 0 && (
             <button
               type="button"
@@ -530,68 +744,44 @@ export function SearchableFilterDropdown({
               </button>
             </div>
           )}
-        </div>
-
-        <div className="sfd-option-list" id={listId}>
-          {sec.unrestricted && !queryActive && (
-            <AllOption
-              {...sec.unrestricted}
-              active={state?.kind === 'checkbox' && state.mode === 'all'}
-              onSelect={() => setDraft(prev => ({
-                ...prev, [sec.id]: checkboxValue([], false),
-              }))}
-            />
-          )}
-          {rows.map(({ option: opt, checked, covered, isExcluded }) => (
-            <div
-              key={opt.value}
-              className={`sfd-option-row${opt.count === 0 ? ' is-zero' : ''}`}
-            >
-              <label className="sfd-option">
-                <input
-                  type="checkbox"
-                  disabled={covered}
-                  checked={checked}
-                  onChange={event => {
-                    if (opt.count === 0 && checked) restoreListFocus(event.currentTarget);
-                    setDraft(prev => toggleCheckboxOption(sections, prev, sec.id, opt.value));
-                  }}
-                />
-                <span className="sfd-option-label" title={opt.label}>
-                  {opt.label}
-                </span>
-                {covered && !isExcluded && <span className="sfd-count">via brand</span>}
-                {opt.count !== undefined && (
-                  <span className="sfd-count">{opt.count.toLocaleString()}</span>
-                )}
-              </label>
-              {sec.gear === 'model' && (
-                <button
-                  type="button"
-                  className="sfd-link-btn"
-                  aria-label={isExcluded ? `Undo exclusion of ${opt.label}` : `Exclude ${opt.label}`}
-                  onClick={event => {
-                    if (opt.count === 0 && isExcluded) restoreListFocus(event.currentTarget);
-                    setDraft(prev => toggleModelExclusion(prev, opt.value));
-                  }}
-                >
-                  {isExcluded ? 'Excluded ×' : 'Exclude'}
-                </button>
-              )}
-              <button
-                type="button"
-                className="sfd-only-btn"
-                aria-label={`Select only ${opt.label}`}
-                onClick={() =>
-                  setDraft((prev) => selectOnlyOption(sections, prev, sec.id, opt.value))
-                }
-              >
-                (only)
-              </button>
-            </div>
-          ))}
-        </div>
-      </div>
+        </>}>
+        {sec.unrestricted && !queryActive && (
+          <AllOption
+            {...sec.unrestricted}
+            active={state?.kind === 'checkbox' && state.mode === 'all'}
+            onSelect={() => setDraft(prev => ({
+              ...prev, [sec.id]: checkboxValue([], false),
+            }))}
+          />
+        )}
+        {shownRows.filter(({ option }) => !option.group).map(renderRow)}
+        {sec.groups?.map(({ id, label, initiallyExpanded = false }) => {
+          const options = shownRows.filter(row => row.option.group === id);
+          if (!options.length) return null;
+          const selected = sec.options.filter(option => option.group === id &&
+            state?.kind === 'checkbox' && state.selected.includes(option.value));
+          const controls = groupControls(`${sec.id}-${id}`, initiallyExpanded);
+          return <FilterGroup key={id} label={label} {...controls} contentClass="sfd-option-list"
+            active={selected.length > 0}
+            description={selected.length ? filterSelectionSummary(selected.map(option => option.label)) : undefined}>
+            {controls.expanded && options.map(renderRow)}
+          </FilterGroup>;
+        })}
+        {(hasMore || limit > pageSize) && (
+          <button
+            type="button"
+            className="sfd-section-action"
+            id={`${listId}-page`}
+            aria-controls={listId}
+            aria-label={`${pageAction} ${sec.label.toLowerCase()}`}
+            onClick={() => setOptionLimits(prev => ({
+              ...prev, [sec.id]: hasMore ? limit + pageSize : pageSize,
+            }))}
+          >
+            {pageAction}
+          </button>
+        )}
+      </FilterGroup>
     );
   };
 
@@ -702,47 +892,60 @@ export function SearchableFilterDropdown({
             </div>
 
             <div ref={bodyRef} className="sfd-body">
-              {gear && !queryActive && (
-                <AllOption
-                  label={gear.excluded.length ? 'All except excluded' : defaultSummary}
-                  active={!gear.matchNone && !gear.brands.length && !gear.models.length}
-                  onSelect={() => setDraft(clearGearInclusions)}
-                />
-              )}
-              {draftOptions?.warning && <div role="status" className="sfd-empty">{draftOptions.warning}</div>}
-              {optionsUnavailable ? (
-                <div role="status" className="sfd-empty">
-                  {derive === null
-                    ? `Could not load ${label.toLowerCase()} options. Reopen the filter to try again.`
-                    : `Loading ${label.toLowerCase()} options…`}
+              {hasGroupActions && (
+                <div ref={groupActionsRef} className="sfd-group-actions" data-used={groupActionsUsed || undefined}>
+                  <button type="button" className="sfd-link-btn"
+                    onClick={() => setAllGroupsExpanded(false)}>
+                    Collapse all {groupCount.toLocaleString()} groups
+                  </button>
+                  <button type="button" className="sfd-link-btn"
+                    onClick={() => setAllGroupsExpanded(true)}>
+                    Expand all {groupCount.toLocaleString()} groups
+                  </button>
                 </div>
-              ) : !hasAnyVisibleContent ? (
-                <div className="sfd-empty">No options matching “{searchQuery.trim()}”</div>
-              ) : (
-                visibleSections.map(({ sec, filteredOptions }) => {
-                  if (sec.kind === 'radio') {
-                    const opts = filteredOptions ?? sec.options;
-                    if (queryActive && opts.length === 0) return null;
-                    const cur = draft[sec.id];
-                    const selectedVal = cur?.kind === 'radio' ? cur.value : sec.defaultValue;
-                    const pageSize = sec.optionPageSize ?? opts.length;
-                    const limit = radioLimits[sec.id] ?? pageSize;
-                    // Reserve a row for an off-page selection so Show fewer
-                    // always shortens the list, even with one extra result.
-                    const selectedIndex = opts.length > limit ? opts.findIndex(opt => opt.value === selectedVal) : -1;
-                    const shown = selectedIndex >= limit
-                      ? [...opts.slice(0, limit - 1), opts[selectedIndex]]
-                      : opts.slice(0, limit);
-                    const hasMore = shown.length < opts.length;
-                    const pageAction = hasMore ? 'Show more' : 'Show fewer';
+              )}
+              <div className="sfd-body-options">
+                {gear && !queryActive && (
+                  <AllOption
+                    label={gear.excluded.length ? 'All except excluded' : defaultSummary}
+                    active={!gear.matchNone && !gear.brands.length && !gear.models.length}
+                    onSelect={() => setDraft(clearGearInclusions)}
+                  />
+                )}
+                {draftOptions?.warning && <div role="status" className="sfd-empty">{draftOptions.warning}</div>}
+                {optionsUnavailable ? (
+                  <div role="status" className="sfd-empty">
+                    {derive === null
+                      ? `Could not load ${label.toLowerCase()} options. Reopen the filter to try again.`
+                      : `Loading ${label.toLowerCase()} options…`}
+                  </div>
+                ) : !hasAnyVisibleContent ? (
+                  <div className="sfd-empty">No options matching “{searchQuery.trim()}”</div>
+                ) : (
+                  visibleSections.map(({ sec, filteredOptions }) => {
+                    if (sec.kind === 'radio') {
+                      const opts = filteredOptions ?? sec.options;
+                      if (queryActive && opts.length === 0) return null;
+                      const cur = draft[sec.id];
+                      const selectedVal = cur?.kind === 'radio' ? cur.value : sec.defaultValue;
+                      const group = groupControls(sec.id, !initiallyExpanded.has(sec.id)
+                        ? filterSectionInitiallyExpanded(sec, draft, false) : true);
+                      const pageSize = sec.optionPageSize ?? opts.length;
+                      const limit = optionLimits[sec.id] ?? pageSize;
+                      // Reserve a row for an off-page selection so Show fewer
+                      // always shortens the list, even with one extra result.
+                      const selectedIndex = opts.length > limit ? opts.findIndex(opt => opt.value === selectedVal) : -1;
+                      const shown = selectedIndex >= limit
+                        ? [...opts.slice(0, limit - 1), opts[selectedIndex]]
+                        : opts.slice(0, limit);
+                      const hasMore = shown.length < opts.length;
+                      const pageAction = hasMore ? 'Show more' : 'Show fewer';
 
-                    return (
-                      <div key={sec.id} className="sfd-section" role="radiogroup" aria-label={sec.label}>
-                        <div className="sfd-section-header">
-                          <span className="sfd-section-title">{sec.label}</span>
-                        </div>
-                        <div className="sfd-option-list">
-                          {shown.map((opt) => (
+                      return (
+                        <FilterGroup key={sec.id} label={sec.label} {...group} radio contentClass="sfd-option-list"
+                          active={isFilterSectionActive(sec, cur)}
+                          description={group.expanded ? undefined : filterSectionSelectionSummary(sec, cur)}>
+                          {group.expanded && shown.map((opt) => (
                             <div
                               key={opt.value}
                               className={`sfd-option-row${opt.count === 0 ? ' is-zero' : ''}`}
@@ -782,146 +985,169 @@ export function SearchableFilterDropdown({
                               )}
                             </div>
                           ))}
-                          {opts.length > pageSize && (
+                          {group.expanded && opts.length > pageSize && (
                             <button
                               type="button"
                               className="sfd-section-action"
                               aria-label={`${pageAction} ${sec.label.toLowerCase()}`}
-                              onClick={() => setRadioLimits(prev => ({
+                              onClick={() => setOptionLimits(prev => ({
                                 ...prev, [sec.id]: hasMore ? limit + pageSize : pageSize,
                               }))}
                             >
                               {pageAction}
                             </button>
                           )}
-                        </div>
-                      </div>
-                    );
-                  }
-
-                  if (sec.kind === 'checkbox') {
-                    return renderCheckboxSection(sec, filteredOptions ?? sec.options);
-                  }
-
-                  if (sec.kind === 'toggle') {
-                    if (queryActive && (!filteredOptions || filteredOptions.length === 0)) {
-                      return null;
-                    }
-                    const cur = draft[sec.id];
-                    const checked = cur?.kind === 'toggle' ? cur.checked : sec.defaultChecked;
-                    return (
-                      <div key={sec.id} className={sec.label ? 'sfd-section' : 'sfd-section sfd-toggle'}
-                        role={sec.label ? 'group' : undefined} aria-label={sec.label}>
-                        {sec.label && (
-                          <div className="sfd-section-header">
-                            <span className="sfd-section-title">{sec.label}</span>
-                          </div>
-                        )}
-                        <div className="sfd-option-list">
-                          <div className="sfd-option-row">
-                            <label className="sfd-option">
-                              <input
-                                type="checkbox"
-                                checked={checked}
-                                onChange={(e) => {
-                                  const checked = e.currentTarget.checked;
-                                  setDraft(prev => setToggleValue(prev, sec.id, checked));
-                                }}
-                              />
-                              <span className="sfd-option-label sfd-toggle-label">{sec.optionLabel}</span>
-                              {sec.count !== undefined && (
-                                <span className="sfd-count">{sec.count.toLocaleString()}</span>
-                              )}
-                            </label>
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  }
-
-                  if (sec.kind === 'date-range') {
-                    const cur = draft[sec.id];
-                    const range = cur?.kind === 'date-range' ? cur : undefined;
-                    const { decades, years } = filterDatePresets(sec.availableYears, searchQuery);
-                    const selected = selectedPresetYears(range);
-                    const isSelected = (preset: readonly number[]) => preset.every(year => selected.has(year));
-                    const choosePreset = (event: React.MouseEvent, years: number[]) => {
-                      // Repeated Shift-clicks grow or shrink the same interval.
-                      const start = presetAnchor.current;
-                      const anchor = event.shiftKey && start && isSelected(start) ? start : undefined;
-                      if (!anchor) presetAnchor.current = years;
-                      const touch = 'pointerType' in event.nativeEvent
-                        ? event.nativeEvent.pointerType === 'touch'
-                        : window.matchMedia('(pointer: coarse)').matches;
-                      const multi = event.metaKey || event.ctrlKey || touch;
-                      setDraft(prev => toggleDatePreset(prev, sec.id, years, multi, anchor));
-                    };
-                    const presetButton = (label: string, preset: number[]) => {
-                      const active = isSelected(preset);
-                      return (
-                        <button
-                          key={label}
-                          type="button"
-                          className={`sfd-year-pill${active ? ' is-active' : ''}`}
-                          aria-pressed={active}
-                          title="Cmd/Ctrl-click to toggle. Shift-click to select a range."
-                          onClick={e => choosePreset(e, preset)}
-                        >
-                          {label}
-                        </button>
+                        </FilterGroup>
                       );
-                    };
-                    return (
-                      <Fragment key={sec.id}>
-                        <div className="sfd-section" role="group" aria-label={sec.label}>
-                          <div className="sfd-section-header">
-                            <span className="sfd-section-title">{sec.label}</span>
-                          </div>
-                          <DateRangeFields
-                            section={sec}
-                            range={range}
-                            onChange={dates => {
-                              presetAnchor.current = undefined;
-                              setDraft(prev => ({ ...prev, [sec.id]: dates }));
-                            }}
-                          />
-                        </div>
-                        {decades.length > 0 && (
-                          <div className="sfd-section" role="group" aria-label="Decades">
-                            <div className="sfd-section-header">
-                              <span className="sfd-section-title">Decades</span>
-                            </div>
-                            <div className="sfd-year-presets">
-                              {decades.map((d) => {
-                                const decadeYears = Array.from({ length: 10 }, (_, i) => d + i)
-                                  .filter(isDateFilterYear);
-                                return presetButton(`${d}s`, decadeYears);
-                              })}
-                            </div>
-                          </div>
-                        )}
-                        {years.length > 0 && (
-                          <div className="sfd-section" role="group" aria-label="Years">
-                            <div className="sfd-section-header">
-                              <span className="sfd-section-title">Years</span>
-                            </div>
-                            <div className="sfd-year-presets">
-                              {years.map(y => presetButton(String(y), [y]))}
-                            </div>
-                          </div>
-                        )}
-                      </Fragment>
-                    );
-                  }
+                    }
 
-                  return null;
-                })
-              )}
+                    if (sec.kind === 'checkbox') {
+                      return renderCheckboxSection(sec, filteredOptions ?? sec.options);
+                    }
+
+                    if (sec.kind === 'toggle') {
+                      if (queryActive && (!filteredOptions || filteredOptions.length === 0)) {
+                        return null;
+                      }
+                      const cur = draft[sec.id];
+                      const checked = cur?.kind === 'toggle' ? cur.checked : sec.defaultChecked;
+                      const option = (
+                        <div className="sfd-option-row">
+                          <label className="sfd-option">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={(e) => {
+                                const checked = e.currentTarget.checked;
+                                setDraft(prev => setToggleValue(prev, sec.id, checked));
+                              }}
+                            />
+                            <span className="sfd-option-label sfd-toggle-label">{sec.optionLabel}</span>
+                            {sec.count !== undefined && (
+                              <span className="sfd-count">{sec.count.toLocaleString()}</span>
+                            )}
+                          </label>
+                        </div>
+                      );
+                      return sec.label ? (
+                        <FilterGroup key={sec.id} label={sec.label} {...groupControls(sec.id)} contentClass="sfd-option-list"
+                          active={isFilterSectionActive(sec, cur)}
+                          description={filterSectionSelectionSummary(sec, cur)}>
+                          {option}
+                        </FilterGroup>
+                      ) : (
+                        <div key={sec.id} className="sfd-section sfd-toggle">
+                          <div className="sfd-option-list">
+                            {option}
+                          </div>
+                        </div>
+                      );
+                    }
+
+                    if (sec.kind === 'date-range') {
+                      const cur = draft[sec.id];
+                      const range = cur?.kind === 'date-range' ? cur : undefined;
+                      const { decades, years } = filterDatePresets(sec.availableYears, searchQuery);
+                      const relative = matchingRelativePresets(sec, searchQuery);
+                      const selected = selectedPresetYears(range);
+                      const isSelected = (preset: readonly number[]) => preset.every(year => selected.has(year));
+                      const decadeYears = (decade: number) => Array.from({ length: 10 }, (_, i) => decade + i)
+                        .filter(isDateFilterYear);
+                      const selectedDecades = decades.filter(d => isSelected(decadeYears(d)));
+                      const selectedYears = years.filter(y => selected.has(y));
+                      const dateGroup = groupControls(sec.id);
+                      const relativeGroup = groupControls(`${sec.id}-quick-ranges`, isFilterGroupInitiallyExpanded(relative.length));
+                      const decadeGroup = groupControls(`${sec.id}-decades`, isFilterGroupInitiallyExpanded(decades.length));
+                      const yearGroup = groupControls(`${sec.id}-years`, isFilterGroupInitiallyExpanded(years.length));
+                      const presetSummary = (choices: string[]) => choices.length ? filterSelectionSummary(choices) : undefined;
+                      const choosePreset = (event: React.MouseEvent, years: number[]) => {
+                        // Repeated Shift-clicks grow or shrink the same interval.
+                        const start = presetAnchor.current;
+                        const anchor = event.shiftKey && start && isSelected(start) ? start : undefined;
+                        if (!anchor) presetAnchor.current = years;
+                        const touch = 'pointerType' in event.nativeEvent
+                          ? event.nativeEvent.pointerType === 'touch'
+                          : window.matchMedia('(pointer: coarse)').matches;
+                        const multi = event.metaKey || event.ctrlKey || touch;
+                        setDraft(prev => toggleDatePreset(prev, sec.id, years, multi, anchor));
+                      };
+                      const presetButton = (label: string, preset: number[]) => {
+                        const active = isSelected(preset);
+                        return (
+                          <button
+                            key={label}
+                            type="button"
+                            className={`sfd-year-pill${active ? ' is-active' : ''}`}
+                            aria-pressed={active}
+                            title="Cmd/Ctrl-click to toggle. Shift-click to select a range."
+                            onClick={e => choosePreset(e, preset)}
+                          >
+                            {label}
+                          </button>
+                        );
+                      };
+                      return (
+                        <Fragment key={sec.id}>
+                          <FilterGroup label={sec.label} {...dateGroup} retainContent
+                            active={!!range && (range.from !== null || range.to !== null)}
+                            description={dateGroup.expanded ? undefined : dateRangeLabel(range)}>
+                            <DateRangeFields
+                              section={sec}
+                              range={range}
+                              onChange={dates => {
+                                presetAnchor.current = undefined;
+                                setDraft(prev => ({ ...prev, [sec.id]: dates }));
+                              }}
+                            />
+                          </FilterGroup>
+                          {relative.length > 0 && (
+                            <FilterGroup label="Quick ranges" {...relativeGroup} contentClass="sfd-year-presets"
+                              active={!!range?.datePreset && relative.includes(range.datePreset)}
+                              description={range?.datePreset ? DATE_PRESET_LABELS[range.datePreset] : undefined}>
+                              {relative.map(datePreset => (
+                                <button key={datePreset} type="button"
+                                  className={`sfd-year-pill${range?.datePreset === datePreset ? ' is-active' : ''}`}
+                                  aria-pressed={range?.datePreset === datePreset}
+                                  onClick={() => {
+                                    presetAnchor.current = undefined;
+                                    setDraft(prev => ({
+                                      ...prev, [sec.id]: { kind: 'date-range', from: null, to: null, datePreset },
+                                    }));
+                                  }}>
+                                  {DATE_PRESET_LABELS[datePreset]}
+                                </button>
+                              ))}
+                            </FilterGroup>
+                          )}
+                          {decades.length > 0 && (
+                            <FilterGroup label="Decades" {...decadeGroup} contentClass="sfd-year-presets"
+                              active={selectedDecades.length > 0}
+                              description={decadeGroup.expanded ? undefined
+                                : presetSummary(selectedDecades.map(d => `${d}s`))}>
+                              {decadeGroup.expanded && decades.map(d => presetButton(`${d}s`, decadeYears(d)))}
+                            </FilterGroup>
+                          )}
+                          {years.length > 0 && (
+                            <FilterGroup label="Years" {...yearGroup} contentClass="sfd-year-presets"
+                              active={selectedYears.length > 0}
+                              description={yearGroup.expanded ? undefined : presetSummary(selectedYears.map(String))}>
+                              {yearGroup.expanded && years.map(y => presetButton(String(y), [y]))}
+                            </FilterGroup>
+                          )}
+                        </Fragment>
+                      );
+                    }
+
+                    return null;
+                  })
+                )}
+              </div>
             </div>
 
             <div className="sfd-footer">
               <span className="sfd-footer-meta" aria-live="polite">
-                {draftError ?? (matching !== undefined ? `${matching.toLocaleString()} matching` : '\u00A0')}
+                {draftError ?? (matching === 0 && relativeDraft
+                  ? 'No matching captures' : matching !== undefined ? `${matching.toLocaleString()} matching` : '\u00A0')}
               </span>
               <div className="sfd-footer-actions">
                 <button

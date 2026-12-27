@@ -4,7 +4,7 @@ import displayAtlasUrl from 'world-atlas/countries-10m.json?url';
 import {
   getWorldGeoJsonSync,
   loadWorldGeoJson,
-  lookupCountryByCoords,
+  lookupCountryMatch,
 } from '../geoLookup';
 import { preloadTestCountryLookup } from './atlasFixture';
 
@@ -84,20 +84,20 @@ describe('geoLookup', () => {
   it('reverse-geocodes GPS coordinates offline (including antimeridian countries)', async () => {
     await preloadTestCountryLookup();
     // Synthetic inland point, well away from the coastal fallback.
-    expect(lookupCountryByCoords(7.5, 80.5)).toBe('Sri Lanka');
+    expect(lookupCountryMatch(7.5, 80.5)?.country).toBe('Sri Lanka');
     // London, UK
-    expect(lookupCountryByCoords(51.5074, -0.1278)).toBe('United Kingdom');
+    expect(lookupCountryMatch(51.5074, -0.1278)?.country).toBe('United Kingdom');
     // Tokyo, Japan
-    expect(lookupCountryByCoords(35.6762, 139.6503)).toBe('Japan');
+    expect(lookupCountryMatch(35.6762, 139.6503)?.country).toBe('Japan');
     // Eastern Chukotka, Russia (across antimeridian) & Fiji
-    expect(lookupCountryByCoords(66.0, -175.0)).toBe('Russia');
-    expect(lookupCountryByCoords(-17.8, 178.0)).toBe('Fiji');
+    expect(lookupCountryMatch(66.0, -175.0)?.country).toBe('Russia');
+    expect(lookupCountryMatch(-17.8, 178.0)?.country).toBe('Fiji');
     // Mid-Atlantic Ocean -> null (repeat calls hit negative cache cleanly)
-    expect(lookupCountryByCoords(25.0, -40.0)).toBeNull();
-    expect(lookupCountryByCoords(25.0, -40.0)).toBeNull();
+    expect(lookupCountryMatch(25.0, -40.0)).toBeNull();
+    expect(lookupCountryMatch(25.0, -40.0)).toBeNull();
     // A nearby coordinate and an exact repeat still find the same country.
-    expect(lookupCountryByCoords(7.5001, 80.5001)).toBe('Sri Lanka');
-    expect(lookupCountryByCoords(7.5, 80.5)).toBe('Sri Lanka');
+    expect(lookupCountryMatch(7.5001, 80.5001)?.country).toBe('Sri Lanka');
+    expect(lookupCountryMatch(7.5, 80.5)?.country).toBe('Sri Lanka');
   });
 
   it.each([
@@ -106,9 +106,9 @@ describe('geoLookup', () => {
   ])('resolves the US–Canada border looking up $firstLat°N first', async ({
     firstLat, firstCountry, secondLat, secondCountry,
   }) => {
-    const { lookupCountryByCoords: lookup } = await freshCountryLookup(topology);
-    expect(lookup(firstLat, -110)).toBe(firstCountry);
-    expect(lookup(secondLat, -110)).toBe(secondCountry);
+    const { lookupCountryMatch: lookup } = await freshCountryLookup(topology);
+    expect(lookup(firstLat, -110)?.country).toBe(firstCountry);
+    expect(lookup(secondLat, -110)?.country).toBe(secondCountry);
   });
 
   it.each([
@@ -117,17 +117,17 @@ describe('geoLookup', () => {
   ])('resolves each side of the coastal snap limit looking up $firstLat°N first', async ({
     firstLat, firstCountry, secondLat, secondCountry,
   }) => {
-    const { lookupCountryByCoords: lookup } = await freshCountryLookup(overlapTopology);
-    expect(lookup(firstLat, 0.5)).toBe(firstCountry);
-    expect(lookup(secondLat, 0.5)).toBe(secondCountry);
+    const { lookupCountryMatch: lookup } = await freshCountryLookup(overlapTopology);
+    expect(lookup(firstLat, 0.5)?.country ?? null).toBe(firstCountry);
+    expect(lookup(secondLat, 0.5)?.country ?? null).toBe(secondCountry);
   });
 
   it.each([2.5, 3.05])('uses the same polygon in an overlap after looking up %f°E', async (priorLon) => {
-    const { lookupCountryByCoords: lookup } = await freshCountryLookup(overlapTopology);
+    const { lookupCountryMatch: lookup } = await freshCountryLookup(overlapTopology);
     // The earlier match selects East by containment at 2.5°E or coastal snap at 3.05°E.
-    expect(lookup(0.5, priorLon)).toBe('East');
+    expect(lookup(0.5, priorLon)?.country).toBe('East');
     // The overlap at 1.5°E selects West in atlas order in a fresh lookup.
-    expect(lookup(0.5, 1.5)).toBe('West');
+    expect(lookup(0.5, 1.5)?.country).toBe('West');
   });
 
   it('keeps crossings between long runs, hole edges and coastal sources distinct', async () => {
@@ -163,21 +163,21 @@ describe('geoLookup', () => {
     await preloadTestCountryLookup();
 
     // Recovered by 10m strict containment (previously missed by 50m)
-    expect(lookupCountryByCoords(37.8415, -122.5521)).toBe('United States'); // Marin Headlands, CA
-    expect(lookupCountryByCoords(45.4339, 12.3387)).toBe('Italy'); // Central Venice
-    expect(lookupCountryByCoords(36.7484, -3.7834)).toBe('Spain'); // Andalucia coast
-    expect(lookupCountryByCoords(52.9633, 1.0199)).toBe('United Kingdom'); // North Norfolk coast
+    expect(lookupCountryMatch(37.8415, -122.5521)?.country).toBe('United States'); // Marin Headlands, CA
+    expect(lookupCountryMatch(45.4339, 12.3387)?.country).toBe('Italy'); // Central Venice
+    expect(lookupCountryMatch(36.7484, -3.7834)?.country).toBe('Spain'); // Andalucia coast
+    expect(lookupCountryMatch(52.9633, 1.0199)?.country).toBe('United Kingdom'); // North Norfolk coast
 
     // Recovered by 12 NM (22.224 km) territorial-sea coastal snap fallback
-    expect(lookupCountryByCoords(5.941727, 80.462205)).toBe('Sri Lanka'); // Mirissa Beach (~0.21 km)
-    expect(lookupCountryByCoords(32.647543, -16.974265)).toBe('Portugal'); // Madeira Cabo Girao (~0.02 km)
-    expect(lookupCountryByCoords(32.748615, -16.693433)).toBe('Portugal'); // Madeira Sao Lourenco (~0.59 km)
-    expect(lookupCountryByCoords(4.195352, 72.817057)).toBe('Maldives'); // North Ari Atoll (~16.3 km from nearest 10m poly)
-    expect(lookupCountryByCoords(28.0108, -16.8722)).toBe('Spain'); // Coastal approach off Tenerife (~8.7 km offshore)
+    expect(lookupCountryMatch(5.941727, 80.462205)?.country).toBe('Sri Lanka'); // Mirissa Beach (~0.21 km)
+    expect(lookupCountryMatch(32.647543, -16.974265)?.country).toBe('Portugal'); // Madeira Cabo Girao (~0.02 km)
+    expect(lookupCountryMatch(32.748615, -16.693433)?.country).toBe('Portugal'); // Madeira Sao Lourenco (~0.59 km)
+    expect(lookupCountryMatch(4.195352, 72.817057)?.country).toBe('Maldives'); // North Ari Atoll (~16.3 km from nearest 10m poly)
+    expect(lookupCountryMatch(28.0108, -16.8722)?.country).toBe('Spain'); // Coastal approach off Tenerife (~8.7 km offshore)
 
     // International waters beyond 12 NM stay null
-    expect(lookupCountryByCoords(-12.832529, -77.078855)).toBeNull(); // Pacific off Peru (> 30 km)
-    expect(lookupCountryByCoords(60.41213, 1.797675)).toBeNull(); // North Sea en route to Faroes (~140 km)
-    expect(lookupCountryByCoords(25.0, -40.0)).toBeNull(); // Mid-Atlantic Ocean
+    expect(lookupCountryMatch(-12.832529, -77.078855)).toBeNull(); // Pacific off Peru (> 30 km)
+    expect(lookupCountryMatch(60.41213, 1.797675)).toBeNull(); // North Sea en route to Faroes (~140 km)
+    expect(lookupCountryMatch(25.0, -40.0)).toBeNull(); // Mid-Atlantic Ocean
   });
 });

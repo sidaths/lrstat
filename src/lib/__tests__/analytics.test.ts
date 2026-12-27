@@ -1,4 +1,5 @@
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { tableFromIPC, tableToIPC } from 'apache-arrow';
 import type { ExplorerChartConfig, GlobalFilters } from '../../types/photo';
 import { TOP_CAMERAS_CONFIG, TOP_LENSES_CONFIG } from '../../components/dashboards/gearStats';
 import { createPhotoArrowAccumulator } from '../../workers/photoArrow';
@@ -9,7 +10,7 @@ import { perfMonitor } from '../perfMonitor';
 import { deriveMediaCounts } from '../mediaFacets';
 import { deriveExposureFacets } from '../exposureFacets';
 import type { DuckDbEngine } from '../duckdbEngine';
-import { createDefaultFilters } from '../sqlQueryBuilder';
+import { buildExplorerQuery, createDefaultFilters } from '../sqlQueryBuilder';
 import { openAnalyticsCatalog } from './analyticsHarness';
 import { createAnalyticsCatalog } from './fixtures/analyticsCatalog';
 
@@ -136,6 +137,7 @@ describe('analytics on a small catalog', () => {
       const queries = perfMonitor.getReport().queries
         .filter(q => q.name.startsWith('filterOpts:')).map(q => q.name);
       expect(queries).not.toContain('filterOpts:exposure');
+      expect(queries).not.toContain('filterOpts:cities');
       return { options, queries };
     }
     async function openExposure(filters: GlobalFilters) {
@@ -192,12 +194,77 @@ describe('analytics on a small catalog', () => {
     }
   });
 
-  it('counts picks and star ratings separately and ignores absent ISO values in medians', async () => {
+  it('shares pending Explorer data and median SQL while keeping the returned rows independent', async () => {
+    const config: ExplorerChartConfig = { ...annual, chartType: 'line' };
+    const query = vi.spyOn(engine['session']!.conn, 'query');
+    try {
+      const [first, second] = await Promise.all([
+        engine.queryExplorer(config, defaults),
+        engine.queryExplorer({ ...config }, { ...defaults }),
+      ]);
+      expect(query).toHaveBeenCalledTimes(2);
+      expect(first[0]?.x_median).toBeTypeOf('number');
+      expect(second).toEqual(first);
+      expect(second[0]).not.toBe(first[0]);
+
+      const excluded = { ...defaults, yearFrom: 2024 };
+      const [reopened, narrower] = await Promise.all([
+        engine.queryExplorer(config, defaults),
+        engine.queryExplorer(config, excluded),
+      ]);
+      expect(query).toHaveBeenCalledTimes(6);
+      expect(reopened).toEqual(first);
+      expect(narrower.length).toBeLessThan(first.length);
+
+      query.mockRejectedValueOnce(new Error('Transient read failure'));
+      const outcomes = await Promise.allSettled([
+        engine.queryExplorer(config, defaults),
+        engine.queryExplorer(config, defaults),
+      ]);
+      expect(outcomes.map(outcome => outcome.status)).toEqual(['rejected', 'rejected']);
+      expect(await engine.queryExplorer(config, defaults)).toEqual(first);
+      expect(query).toHaveBeenCalledTimes(10);
+    } finally {
+      query.mockRestore();
+    }
+  });
+
+  it('keeps reads after cleanup separate from an older pending chart query', async () => {
+    const config: ExplorerChartConfig = { ...annual, xDim: 'camera' };
+    const conn = engine['session']!.conn;
+    const execute = conn.query.bind(conn);
+    let release = () => {};
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const query = vi.spyOn(conn, 'query').mockImplementationOnce(async sql => {
+      const original = await execute(sql);
+      await held;
+      return original;
+    });
+    const first = engine.queryExplorer(config, defaults);
+    try {
+      const oldName = 'Canon EOS R5';
+      const rules = createDefaultCleanupRules();
+      rules.camera.aliases.push({ id: 'pending-chart', from: oldName, to: 'Updated fixture camera', enabled: true });
+      const update = engine.applyCleanupRules(rules);
+      const second = engine.queryExplorer(config, defaults);
+      await update;
+      expect((await second).map(row => row.x_val)).toContain('Updated fixture camera');
+      release();
+      expect((await first).map(row => row.x_val)).toContain(oldName);
+      expect(query.mock.calls.filter(([sql]) => sql === buildExplorerQuery(config, defaults))).toHaveLength(2);
+    } finally {
+      release();
+      query.mockRestore();
+      await engine.applyCleanupRules(createDefaultCleanupRules());
+    }
+  });
+
+  it('counts picks and star ratings separately and returns the capture bounds', async () => {
     expect(await engine.querySummaryKpis(defaults)).toEqual({
       totalShots: 11, pickedCount: 4, rated3PlusCount: 5,
       camerasCount: 2, lensesCount: 2, cameraBrandsCount: 2, lensBrandsCount: 2,
       countriesCount: 0, citiesCount: 0, shootingDays: 11, datedCount: 11,
-      medianIso: 350, isoCount: 10, editedCount: 0, editedPct: 0, minYear: 2022, maxYear: 2024,
+      isoCount: 10, editedCount: 0, editedPct: 0, firstCaptureDate: '2022-01-05', lastCaptureDate: '2024-06-15',
       clockCount: 11, gpsCount: 0, exposureBiasCount: 0, stillCount: 11, timedEditCount: 0,
       cameraModelCount: 11, lensLabelCount: 11, focalLengthCount: 10, focalLength35mmCount: 10,
       apertureCount: 10, shutterCount: 10,
@@ -206,6 +273,46 @@ describe('analytics on a small catalog', () => {
     expect(rows.map(r => [r.x_val, r.metric_val, r.row_count])).toEqual([
       ['2022', 5, 5], ['2023', 4, 4], ['2024', 2, 2],
     ]);
+  });
+
+  it('estimates time and finds edit dates only for photos in the capture selection', async () => {
+    const [first, , , , , second, , , , , , , , video] = createAnalyticsCatalog();
+    const hours = (date: string, develop_actions: number, export_events: number) => ({
+      epoch_hour: Date.parse(date) / 3_600_000, develop_actions, export_events,
+    });
+    const encoder = createPhotoArrowAccumulator();
+    encoder.append({ ...first, develop_history_steps: 2, develop_history_seconds_120: 0, activity_hours: [
+      hours('2021-01-01T00:00Z', 0, 1), hours('2023-12-12T23:00Z', 3, 0),
+    ] });
+    encoder.append({ ...second, develop_history_steps: 4, develop_history_seconds_120: 150, activity_hours: [
+      hours('2023-12-13T23:00Z', 2, 0), hours('2024-01-01T00:00Z', 2, 1), hours('2025-01-01T00:00Z', 0, 1),
+    ] });
+    encoder.append({ ...video, develop_history_steps: 2, develop_history_seconds_120: 10, activity_hours: [
+      hours('2020-01-01T00:00Z', 1, 0),
+    ] });
+    const buffer = encoder.finish();
+    const catalog = await openAnalyticsCatalog(buffer);
+    try {
+      const db = catalog.engine;
+      expect(await db.querySelectionEditTime({ ...defaults, media: 'all' }))
+        .toEqual({ seconds: 150, from: '2023-12-12', to: '2024-01-01' });
+      expect(await db.querySelectionEditTime({ ...defaults, years: [2022] }))
+        .toEqual({ seconds: 0, from: '2023-12-12', to: '2023-12-12' });
+      expect(await db.querySelectionEditTime({ ...defaults, years: [2026] }))
+        .toEqual({ seconds: null, from: null, to: null });
+      expect(await db.querySelectionEditTime({ ...defaults, media: 'videos' })).toBeNull();
+    } finally {
+      catalog.close();
+    }
+
+    const photos = tableFromIPC(buffer);
+    const withoutHours = photos.select(photos.schema.fields.map(field => field.name).filter(name => name !== 'activity_hours'));
+    const earlier = await openAnalyticsCatalog(tableToIPC(withoutHours));
+    try {
+      expect(await earlier.engine.querySelectionEditTime(defaults)).toEqual({ seconds: 150, from: null, to: null });
+    } finally {
+      earlier.close();
+    }
   });
 
   it('keeps unrated picks, starred rejects and unflagged ratings independent', async () => {
@@ -243,6 +350,67 @@ describe('analytics on a small catalog', () => {
     }
   });
 
+  it('stacks up to twenty years of culling rates over the full gear population', async () => {
+    const encoder = createPhotoArrowAccumulator();
+    const [canon, nikon] = createAnalyticsCatalog();
+    for (let i = 0; i < 21; i++) {
+      const year = 2000 + i;
+      const qualifies = i === 0 || i === 20;
+      encoder.append({
+        ...canon, id: i + 1, year, capture_time: `${year}-01-05T10:00:00`,
+        pick: qualifies ? 1 : 0, rating: qualifies ? 3 : 0,
+      });
+    }
+    encoder.append({ ...canon, id: 22, year: 2000, capture_time: '2000-01-05T10:00:00', pick: 0, rating: 3 });
+    encoder.append({ ...canon, id: 23, year: 2000, capture_time: '2000-01-05T10:00:00', pick: -1, rating: 5 });
+    encoder.append({ ...canon, id: 24, year: null, capture_time: null, date_valid: false, pick: 1, rating: 0 });
+    encoder.append({ ...nikon, id: 25, pick: 1, rating: 0 });
+    encoder.append({ ...nikon, id: 26, pick: 1, rating: 0 });
+    const { engine: db, close } = await openAnalyticsCatalog(encoder.finish());
+    try {
+      const filters = { ...defaults, excludeInvalidDates: false };
+      for (const xDim of ['camera', 'lens'] as const) {
+        for (const [metric, numerator, firstYear] of [
+          ['pick_rate', 3, 1], ['rated_3_plus_rate', 4, 3],
+        ] as const) {
+          const config: ExplorerChartConfig = {
+            ...annual, chartType: 'stacked_hbar', xDim, breakdownDim: 'year',
+            metric, minGroupSize: 3, topN: 20, xTopN: 1,
+            sortOrder: 'metric_desc', hideUnknown: true, showUnknownBreakdown: true,
+          };
+          const rows = await db.queryExplorer(config, filters);
+          expect(rows).toHaveLength(22);
+          expect(rows.every(row => row.denominator_count === 24)).toBe(true);
+          expect(rows.reduce((sum, row) => sum + row.row_count, 0)).toBe(24);
+          expect(rows.reduce((sum, row) => sum + row.eligible_count!, 0)).toBe(numerator);
+          expect(rows.reduce((sum, row) => sum + row.metric_val!, 0)).toBeCloseTo(100 * numerator / 24, 12);
+          expect(rows.find(row => row.series_val === '2000'))
+            .toMatchObject({ row_count: 3, eligible_count: firstYear });
+          expect(rows.find(row => row.series_val === 'Other years'))
+            .toMatchObject({ row_count: 1, eligible_count: 1, series_is_remainder: true });
+          expect(rows.find(row => row.series_val === 'Unknown'))
+            .toMatchObject({ row_count: 1, eligible_count: metric === 'pick_rate' ? 1 : 0 });
+          const option = buildSeriesOption(config, rows, 'light');
+          expect((option.series as { name: string }[]).map(series => series.name)).toEqual([
+            ...Array.from({ length: 20 }, (_, i) => String(2000 + i)), 'Unknown', 'Other years',
+          ]);
+
+          const overall = await db.queryExplorer({
+            ...config, chartType: 'hbar', breakdownDim: 'none', topN: 1, xTopN: undefined,
+          }, filters);
+          expect(overall).toMatchObject([{ x_val: rows[0].x_val, row_count: 24 }]);
+          if (metric === 'pick_rate') {
+            const [ranked] = await db.queryExplorer({ ...config, minGroupSize: 1 }, filters);
+            expect(ranked.x_val).not.toBe(overall[0].x_val);
+            expect(ranked.metric_val).toBe(100);
+          }
+        }
+      }
+    } finally {
+      close();
+    }
+  });
+
   it.each<[Partial<GlobalFilters>, number]>([
     [{ media: 'all', excludeInvalidDates: false, excludeVirtualCopies: false }, 17],
     [{ media: 'all' }, 12],
@@ -253,9 +421,9 @@ describe('analytics on a small catalog', () => {
     [{ media: 'videos', cameraBrands: ['Canon'], excludeVirtualCopies: false }, 2],
     [{ yearFrom: 2022, yearTo: 2023, cameras: ['Nikon Z 6'] }, 4],
     [{ ratings: [3, 4], picks: ['picked', 'unflagged'] }, 4],
-    [{ keyword: 'Travel' }, 4],
+    [{ keywords: ['Travel'] }, 4],
     [{ collection: 'Portfolio' }, 4],
-    [{ keyword: 'Travel', collection: 'Portfolio' }, 2],
+    [{ keywords: ['Travel'], collection: 'Portfolio' }, 2],
     [{ camerasMatchNone: true }, 0],
   ])('agrees across preview, Overview, Develop and Travel for %j', async (changes, total) => {
     const filters = { ...defaults, ...changes };
@@ -290,18 +458,25 @@ describe('analytics on a small catalog', () => {
     });
     const catalog = await openAnalyticsCatalog(encoder.finish());
     try {
-      const filters = { ...defaults, keyword: 'Travel', collection: 'Print', ratings: [5] };
+      const filters = { ...defaults, keywords: ['Travel'], collection: 'Print', ratings: [5] };
       const options = await catalog.engine.queryTagOptions(filters);
       expect(options.keywords).toEqual([
         { value: 'Other', count: 2 }, { value: 'Travel', count: 1 }, { value: 'Unused', count: 0 },
       ]);
       expect(options.collections).toEqual([{ value: 'Draft', count: 1 }, { value: 'Print', count: 1 }]);
       expect(await catalog.engine.queryFilterCount(filters)).toBe(1);
-      const changed = await catalog.engine.queryTagOptions({ ...filters, keyword: 'Other' });
+      const union = { ...filters, keywords: ['Other', 'Travel', 'Missing'] };
+      const changed = await catalog.engine.queryTagOptions(union);
       expect(changed.keywords).toBe(options.keywords);
-      expect(changed.collections).toEqual([{ value: 'Print', count: 2 }, { value: 'Draft', count: 0 }]);
+      expect(changed.collections).toEqual([{ value: 'Print', count: 2 }, { value: 'Draft', count: 1 }]);
+      expect(await catalog.engine.queryFilterCount(union)).toBe(2);
+      expect((await catalog.engine.querySummaryKpis(union)).totalShots).toBe(2);
+      expect((await catalog.engine.queryFilterOptions(union)).mediaCounts.photos).toBe(2);
+      expect(await catalog.engine.queryFilterCount({ ...union, collection: null })).toBe(3);
+      expect(await catalog.engine.queryFilterCount({ ...union, ratings: [2] })).toBe(0);
+      expect(await catalog.engine.queryFilterCount({ ...union, keywords: ['Missing'] })).toBe(0);
       for (const { value, count } of options.keywords) {
-        expect(await catalog.engine.queryFilterCount({ ...filters, keyword: value })).toBe(count);
+        expect(await catalog.engine.queryFilterCount({ ...filters, keywords: [value] })).toBe(count);
       }
       for (const { value, count } of options.collections) {
         expect(await catalog.engine.queryFilterCount({ ...filters, collection: value })).toBe(count);
@@ -322,25 +497,29 @@ describe('analytics on a small catalog', () => {
     encoder.append({ ...video, id: 3, file_extension: 'MOV', shoot_name: 'Second' });
     encoder.append({ ...video, id: 4, file_extension: 'MP4', shoot_name: 'Second' });
     encoder.append({ ...video, id: 5, file_extension: 'MOV', shoot_name: 'Second', is_virtual_copy: true });
+    encoder.append({ ...video, id: 6, file_extension: 'MOV', shoot_name: 'Third' });
     const catalog = await openAnalyticsCatalog(encoder.finish());
     try {
-      const applied = { ...defaults, shootName: 'First' };
+      const applied = { ...defaults, shootNames: ['First'] };
       const { mediaFacetRows } = await catalog.engine.queryFilterOptions(applied);
       const draft = {
         ...applied, media: 'videos' as const, fileFormats: ['MOV'],
-        shootName: 'Second', excludeVirtualCopies: false,
+        shootNames: ['First', 'Second', 'Missing'], excludeVirtualCopies: false,
       };
       const counts = deriveMediaCounts(mediaFacetRows, draft);
-      expect(counts.shoots).toEqual([{ value: 'Second', count: 2 }, { value: 'First', count: 1 }]);
+      expect(counts.shoots).toEqual([
+        { value: 'Second', count: 2 }, { value: 'First', count: 1 }, { value: 'Third', count: 1 },
+      ]);
       expect(counts.fileFormats).toEqual([
-        { value: 'MOV', count: 2 }, { value: 'MP4', count: 1 }, { value: 'RAW', count: 0 },
+        { value: 'MOV', count: 3 }, { value: 'MP4', count: 1 }, { value: 'RAW', count: 0 },
       ]);
       expect(counts.virtualCopyCount).toBe(1);
-      expect(counts.mediaCounts.videos).toBe(await catalog.engine.queryFilterCount(draft));
+      expect(counts.mediaCounts.videos).toBe(3);
+      expect(await catalog.engine.queryFilterCount(draft)).toBe(3);
       expect((await catalog.engine.queryFilterOptions(draft)).mediaFacetRows).toBe(mediaFacetRows);
       const legacy = deriveMediaCounts(mediaFacetRows, { ...draft, fileFormats: ['VIDEO'] });
-      expect(legacy.fileFormats).toContainEqual({ value: 'VIDEO', count: 3 });
-      expect(legacy.mediaCounts.videos).toBe(3);
+      expect(legacy.fileFormats).toContainEqual({ value: 'VIDEO', count: 4 });
+      expect(legacy.mediaCounts.videos).toBe(4);
     } finally {
       catalog.close();
     }
@@ -472,7 +651,7 @@ describe('analytics on a small catalog', () => {
     [{ yearTo: 2022, cameras: ['Canon EOS R5'] }, 3, 1, 4, 1, 0, 1, 2],
     [{ yearFrom: 2023, yearTo: 2023 }, 4, 0, 4, 1, 0, 2, 1],
     [{ colorLabels: ['Red'] }, 0, 1, 1, 0, 0, 0, 0],
-    [{ keyword: 'Travel' }, 4, 0, 4, 2, 0, 4, 2],
+    [{ keywords: ['Travel'] }, 4, 0, 4, 2, 0, 4, 2],
     [{ collection: 'Portfolio' }, 4, 0, 4, 2, 0, 2, 4],
     [{ picks: ['rejected'] }, 2, 1, 3, 0, 2, 0, 0],
     [{ media: 'videos' }, 1, 1, 2, 0, 0, 0, 0],
@@ -539,6 +718,8 @@ describe('analytics on a small catalog', () => {
       lensesCount: 2,
       cameraBrandsCount: 2,
       lensBrandsCount: 2,
+      unknownLensBrands: 0,
+      inferredLensBrands: 0,
       sensorFormatsCount: expectedFormats,
       cameraMountsCount: expectedMounts,
       // 10 EXIF rows: [35,35,35,35,50,50,50,50,50,55] -> 50; aperture 5x f/2, 5x f/4 -> 3; ISO -> 350.
@@ -558,6 +739,8 @@ describe('analytics on a small catalog', () => {
       lensesCount: 1,
       cameraBrandsCount: 1,
       lensBrandsCount: 1,
+      unknownLensBrands: 0,
+      inferredLensBrands: 0,
       sensorFormatsCount: nikonOptions.sensorFormats.filter(f => f.value !== 'Unknown' && f.count > 0).length,
       cameraMountsCount: nikonOptions.cameraMounts.filter(m => m.value !== 'Unknown' && m.count > 0).length,
       // 5 Nikon rows: focal [35,35,35,35,55] -> 35; aperture all f/4 -> 4; ISO [100,300,600,800,800] -> 600.
@@ -575,6 +758,8 @@ describe('analytics on a small catalog', () => {
       lensesCount: 0,
       cameraBrandsCount: 0,
       lensBrandsCount: 0,
+      unknownLensBrands: 0,
+      inferredLensBrands: 0,
       sensorFormatsCount: 0,
       cameraMountsCount: 0,
       focalCount: 0, apertureCount: 0, isoCount: 0,
@@ -608,6 +793,8 @@ describe('analytics on a small catalog', () => {
         lensesCount: 2,
         cameraBrandsCount: 2,
         lensBrandsCount: 2,
+        unknownLensBrands: 1,
+        inferredLensBrands: 0,
         sensorFormatsCount: expectedFormats,
         cameraMountsCount: expectedMounts,
         focalCount: 10, apertureCount: 10, isoCount: 10,

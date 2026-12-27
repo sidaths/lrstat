@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { createDateFilters, formatDateFilter, formatDateRange } from '../dateFilters';
+import { createDateFilters, formatDateFilter, formatDateRange, resolveDatePreset } from '../dateFilters';
 
 it.each([
   ['2026-12-01', '2026-12-04', '1-4 Dec 2026'],
@@ -25,4 +25,28 @@ it.each([
 ])('shows the same compact range in the picker and filter summary for %s to %s', (dateFrom, dateTo, expected) => {
   expect(formatDateRange(dateFrom, dateTo)).toBe(expected);
   expect(formatDateFilter(createDateFilters({ dateFrom, dateTo }))).toBe(expected);
+});
+
+it.each([
+  ['2026-08-04', '2026-10-24', '4 Aug – 24 Oct 2026'],
+  ['2026-08-01', '2026-08-31', '1–31 Aug 2026'],
+  ['2025-01-01', '2026-12-31', '1 Jan 2025 – 31 Dec 2026'],
+  ['2026-08-04', '2026-08-04', '4 Aug 2026'],
+])('keeps observed date bounds from %s to %s exact', (dateFrom, dateTo, expected) => {
+  expect(formatDateRange(dateFrom, dateTo, 'bounds')).toBe(expected);
+});
+
+it('shows month and year bounds for narrow summaries', () => {
+  expect(formatDateRange('2025-01-04', '2026-12-24', 'months')).toBe('Jan 2025 – Dec 2026');
+});
+
+it('resolves calendar years and a trailing inclusive window using local dates', () => {
+  const now = new Date(2026, 11, 25, 23, 45);
+  expect(resolveDatePreset('this_year', now)).toEqual({ dateFrom: '2026-01-01', dateTo: '2026-12-31' });
+  expect(resolveDatePreset('last_year', now)).toEqual({ dateFrom: '2025-01-01', dateTo: '2025-12-31' });
+  expect(resolveDatePreset('last_12_months', now)).toEqual({ dateFrom: '2025-12-26', dateTo: '2026-12-25' });
+  expect(resolveDatePreset('last_12_months', new Date(2024, 1, 29)))
+    .toEqual({ dateFrom: '2023-03-01', dateTo: '2024-02-29' });
+  expect(resolveDatePreset('last_12_months', new Date(2025, 1, 28)))
+    .toEqual({ dateFrom: '2024-02-29', dateTo: '2025-02-28' });
 });

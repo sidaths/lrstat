@@ -48,14 +48,15 @@ export function LensAutocomplete({ value, onChange, options, onSelect, required,
     const viewport = window.visualViewport;
     const position = () => {
       const rect = field.getBoundingClientRect();
-      const panel = field.closest('dialog, .camera-editor')?.getBoundingClientRect();
+      const panel = field.closest('.camera-editor-body, dialog, .camera-editor')?.getBoundingClientRect();
       const offset = viewport?.offsetTop ?? 0;
       const top = Math.max(offset, panel?.top ?? 0);
       const bottom = Math.min(offset + (viewport?.height ?? innerHeight), panel?.bottom ?? innerHeight);
       const below = bottom - rect.bottom;
       const above = rect.top - top;
       const flip = below < 220 && above > below;
-      if (rect.bottom < top || rect.top > bottom) {
+      const room = (flip ? above : below) - 10;
+      if (rect.bottom <= top || rect.top >= bottom || room <= 0) {
         setOpen(false);
         return;
       }
@@ -63,11 +64,13 @@ export function LensAutocomplete({ value, onChange, options, onSelect, required,
       menu.style.left = rect.left + 'px';
       menu.style.top = (flip ? rect.top - 4 : rect.bottom + 4) + 'px';
       menu.style.transform = flip ? 'translateY(-100%)' : '';
-      menu.style.maxHeight = Math.min(220, Math.max(0, (flip ? above : below) - 10)) + 'px';
+      menu.style.maxHeight = Math.min(220, room) + 'px';
     };
     position();
     const observer = new ResizeObserver(position);
     observer.observe(field);
+    const pane = field.closest('.camera-editor-body');
+    if (pane) observer.observe(pane);
     window.addEventListener('resize', position);
     window.addEventListener('scroll', position, true);
     viewport?.addEventListener('resize', position);
@@ -130,7 +133,7 @@ export function LensAutocomplete({ value, onChange, options, onSelect, required,
         {matches.map((option, i) => <div key={option} id={id + '-' + i}
           role="option" aria-selected={i === index} onClick={() => close(option)}>{option}</div>)}
       </div>,
-      input.current?.closest('dialog') ?? document.body
+      input.current?.closest('dialog, .card.is-fullscreen') ?? document.body
     )}
   </>;
 }

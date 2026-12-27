@@ -14,14 +14,14 @@ import { useExplorerData } from '../useExplorerData';
 import { countryViews, gpsYearViews, LOCATION_BREAKDOWN_VIEWS } from './dashboardChartViews';
 import { DashboardScaleSwitch } from './DashboardScaleSwitch';
 import type { DashboardProps } from './types';
-import { useDashboardChart } from './useDashboardChart';
+import { DASHBOARD_CHART_ERROR, useDashboardChart } from './useDashboardChart';
 import './TravelChartCards.css';
 
 type GpsYearScale = TravelState['gpsYearMode'];
 type LocationBreakdown = TravelState['breakdownMode'];
 
 export function TravelGpsCoverageCard({
-  filters, theme, onCrossFilter, onOpenInExplorer, viewSelections, onSelectView,
+  filters, theme, onCrossFilter, onOpenInExplorer, onAddToDashboard, viewSelections, onSelectView,
   gpsYearMode, onChangeGpsYearMode,
 }: DashboardProps & {
   gpsYearMode: GpsYearScale;
@@ -55,12 +55,13 @@ export function TravelGpsCoverageCard({
         if (Number.isInteger(year) && year > 0) onCrossFilter(toggleYearFilter(filters, year));
       }}
       onOpenInExplorer={() => onOpenInExplorer(config)}
+      onAddToDashboard={onAddToDashboard?.(config)}
     />
   );
 }
 
 export function TravelLocationBreakdownCard({
-  filters, theme, onCrossFilter, onOpenInExplorer, breakdownMode, onChangeBreakdownMode,
+  filters, theme, onCrossFilter, onOpenInExplorer, onAddToDashboard, breakdownMode, onChangeBreakdownMode,
 }: DashboardProps & {
   breakdownMode: LocationBreakdown;
   onChangeBreakdownMode: (mode: LocationBreakdown) => void;
@@ -86,6 +87,7 @@ export function TravelLocationBreakdownCard({
         if (name === 'Without GPS') onCrossFilter({ gps: filters.gps === 'without_gps' ? 'all' : 'without_gps' });
       } : undefined}
       onOpenInExplorer={() => onOpenInExplorer(config)}
+      onAddToDashboard={onAddToDashboard?.(config)}
     />
   );
 }
@@ -93,7 +95,7 @@ export function TravelLocationBreakdownCard({
 const COUNTRY_TITLE = 'Top Countries';
 const NO_COUNTRIES = 'No matching items with country names';
 
-interface CountryCardProps extends Pick<DashboardProps, 'filters' | 'theme' | 'onOpenInExplorer'> {
+interface CountryCardProps extends Pick<DashboardProps, 'filters' | 'theme' | 'onOpenInExplorer' | 'onAddToDashboard'> {
   config: ExplorerChartConfig;
   viewSwitch: ReactNode;
   selectedCountry?: string;
@@ -102,7 +104,7 @@ interface CountryCardProps extends Pick<DashboardProps, 'filters' | 'theme' | 'o
 }
 
 function CountryRankChart({
-  config, viewSwitch, fullscreen, filters, selectedCountry, onSelectCountry, onOpenInExplorer, theme,
+  config, viewSwitch, fullscreen, filters, selectedCountry, onSelectCountry, onOpenInExplorer, onAddToDashboard, theme,
   rows, loading, issue,
 }: CountryCardProps & { rows: ExplorerRow[]; loading: boolean; issue?: string }) {
   const { media } = filters;
@@ -120,16 +122,17 @@ function CountryRankChart({
       fullscreen={fullscreen}
       onPointClick={({ name }) => onSelectCountry(name)}
       onOpenInExplorer={() => onOpenInExplorer(config)}
+      onAddToDashboard={onAddToDashboard?.(config)}
     />
   );
 }
 
 function CountryTableCard({
-  config, viewSwitch, fullscreen, filters, selectedCountry, onSelectCountry, onOpenInExplorer,
+  config, viewSwitch, fullscreen, filters, selectedCountry, onSelectCountry, onOpenInExplorer, onAddToDashboard,
   rows, issue, loading, pagination,
 }: CountryCardProps & Pick<ReturnType<typeof useExplorerData>, 'rows' | 'issue' | 'loading' | 'pagination'>) {
   const measure = MEDIA_NOUNS[filters.media].toLowerCase();
-  const emptyMessage = issue ?? (loading ? 'Loading countries…' : rows.length === 0 ? NO_COUNTRIES : undefined);
+  const emptyMessage = issue ?? (loading ? 'Loading countries…' : pagination.total === 0 ? NO_COUNTRIES : undefined);
   const clickLabel = selectedCountry ? 'select again to clear the country filter' : 'select a country to filter';
   return (
     <PanelCard
@@ -138,6 +141,7 @@ function CountryTableCard({
       subtitle={`All named countries by ${measure} · ${clickLabel}`}
       headerRight={viewSwitch}
       onOpenInExplorer={() => onOpenInExplorer(config)}
+      onAddToDashboard={onAddToDashboard?.(config)}
     >
       {emptyMessage ? (
         <div className="country-table-status" role="status">{emptyMessage}</div>
@@ -153,17 +157,17 @@ function CountryTableCard({
 }
 
 export function TravelCountriesCard({
-  filters, theme, onCrossFilter, onOpenInExplorer, viewSelections, onSelectView, photoRows, photoLoading,
-}: DashboardProps & { photoRows: ExplorerRow[]; photoLoading: boolean }) {
+  filters, theme, onCrossFilter, onOpenInExplorer, onAddToDashboard, viewSelections, onSelectView, photoRows, photoLoading, photoIssue,
+}: DashboardProps & { photoRows: ExplorerRow[]; photoLoading: boolean; photoIssue?: string }) {
   const active = viewSelections?.countries ?? 0;
   const config = useMemo(() => dashboardViews(countryViews(filters.media), active), [filters.media, active]);
   const isPhotoRanking = config.metric === 'count' && config.chartType === 'hbar';
   // The Photos view shares the ranking already needed by the Top Country KPI.
-  const { rows, issue, loading, pagination } = useExplorerData(config, filters, !isPhotoRanking);
+  const { rows, issue, loading, pagination } = useExplorerData(config, filters, !isPhotoRanking, DASHBOARD_CHART_ERROR);
   const fullscreen = usePanelFullscreen();
   const selectedCountry = filters.countries.length === 1 ? filters.countries[0] : undefined;
   const props: CountryCardProps = {
-    config, filters, theme, onOpenInExplorer, fullscreen, selectedCountry,
+    config, filters, theme, onOpenInExplorer, onAddToDashboard, fullscreen, selectedCountry,
     viewSwitch: <ChartViewSwitch config={config} ariaLabel="Top countries view" onSelect={index => onSelectView?.('countries', index)} />,
     onSelectCountry: name => {
       if (name && name !== 'Unknown') onCrossFilter({ countries: name === selectedCountry ? [] : [name] });
@@ -175,7 +179,7 @@ export function TravelCountriesCard({
       {config.chartType === 'table'
         ? <CountryTableCard {...props} rows={rows} issue={issue} loading={loading} pagination={pagination} />
         : <CountryRankChart {...props} rows={isPhotoRanking ? photoRows : rows}
-            loading={isPhotoRanking ? photoLoading : loading} issue={isPhotoRanking ? undefined : issue} />}
+            loading={isPhotoRanking ? photoLoading : loading} issue={isPhotoRanking ? photoIssue : issue} />}
     </div>
   );
 }

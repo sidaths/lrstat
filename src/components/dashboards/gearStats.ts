@@ -73,19 +73,24 @@ export const FOCAL_LENGTH_VIEWS = [
       ...FOCAL_LENGTH_CONFIG, chartType: 'stacked_bar', breakdownDim: 'lens_type', showUnknownBreakdown: true,
     },
   },
-  { label: 'Pick rate', config: { ...FOCAL_LENGTH_CONFIG, chartType: 'line', metric: 'pick_rate' } },
+  { label: 'Pick %', config: { ...FOCAL_LENGTH_CONFIG, chartType: 'line', metric: 'pick_rate' } },
 ] satisfies { label: string; config: ExplorerChartConfig }[];
 
-const BY_YEAR: ExplorerChartConfig = {
-  chartType: 'stacked_bar_100', xDim: 'year', yDim: 'month', breakdownDim: 'exposure_compensation',
-  metric: 'count', topN: 5, sortOrder: 'dim_asc', hideUnknown: true,
-};
-const BY_MODE = { ...BY_YEAR, chartType: 'stacked_hbar_100', sortOrder: 'metric_desc' } as const;
-export const COMPENSATION_VIEWS = [
-  { label: 'Year', config: BY_YEAR },
-  { label: 'Program', config: { ...BY_MODE, xDim: 'exposure_program' } },
-  { label: 'Metering', config: { ...BY_MODE, xDim: 'metering_mode' } },
-] satisfies { label: string; config: ExplorerChartConfig }[];
+export function compensationViews(count = false) {
+  const byYear: ExplorerChartConfig = {
+    chartType: count ? 'stacked_bar' : 'stacked_bar_100',
+    xDim: 'year', yDim: 'month', breakdownDim: 'exposure_compensation',
+    metric: 'count', topN: 5, sortOrder: 'dim_asc', hideUnknown: true,
+  };
+  const byMode: ExplorerChartConfig = {
+    ...byYear, chartType: count ? 'stacked_hbar' : 'stacked_hbar_100', sortOrder: 'metric_desc',
+  };
+  return [
+    { label: 'Year', config: byYear },
+    { label: 'Program', config: { ...byMode, xDim: 'exposure_program' } },
+    { label: 'Metering', config: { ...byMode, xDim: 'metering_mode' } },
+  ] satisfies { label: string; config: ExplorerChartConfig }[];
+}
 
 export const TOP_CAMERA_BRANDS_CONFIG: ExplorerChartConfig = {
   chartType: 'stacked_hbar',

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   applyThemeToDocument,
-  nextThemePreference,
+  getSystemTheme,
   parseThemePreference,
   resolveTheme,
   subscribeSystemTheme,
@@ -29,12 +29,6 @@ describe('theme utilities', () => {
     expect(resolveTheme('light', 'light')).toBe('light');
     expect(resolveTheme('dark', 'light')).toBe('dark');
     expect(resolveTheme('dark', 'dark')).toBe('dark');
-  });
-
-  it('cycles theme preference from system to dark to light', () => {
-    expect(nextThemePreference('system')).toBe('dark');
-    expect(nextThemePreference('dark')).toBe('light');
-    expect(nextThemePreference('light')).toBe('system');
   });
 
   it('defaults new workspaces to the system theme', () => {
@@ -66,7 +60,8 @@ describe('theme utilities', () => {
     expect(meta.content).toBe('light dark');
   });
 
-  it('subscribes and unsubscribes to OS matchMedia change events', () => {
+  it('resyncs the system theme at subscription and handles later changes', () => {
+    let matches = false;
     const listeners: Array<(ev: { matches: boolean }) => void> = [];
     const addEventListener = vi.fn((_event: string, cb: (ev: { matches: boolean }) => void) => {
       listeners.push(cb);
@@ -76,24 +71,28 @@ describe('theme utilities', () => {
       if (idx >= 0) listeners.splice(idx, 1);
     });
     const matchMedia = vi.fn(() => ({
-      matches: true,
+      get matches() { return matches; },
       addEventListener,
       removeEventListener,
     }));
     vi.stubGlobal('window', { matchMedia });
 
+    expect(getSystemTheme()).toBe('light');
+    // Change the scheme before any listener is present.
+    matches = true;
     const onChange = vi.fn();
     const unsubscribe = subscribeSystemTheme(onChange);
 
     expect(matchMedia).toHaveBeenCalledWith('(prefers-color-scheme: dark)');
     expect(addEventListener).toHaveBeenCalledWith('change', expect.any(Function));
     expect(listeners).toHaveLength(1);
+    expect(onChange.mock.calls).toEqual([['dark']]);
 
     listeners[0]?.({ matches: false });
-    expect(onChange).toHaveBeenCalledWith('light');
+    expect(onChange).toHaveBeenLastCalledWith('light');
 
     listeners[0]?.({ matches: true });
-    expect(onChange).toHaveBeenCalledWith('dark');
+    expect(onChange).toHaveBeenLastCalledWith('dark');
 
     unsubscribe();
     expect(removeEventListener).toHaveBeenCalledWith('change', expect.any(Function));

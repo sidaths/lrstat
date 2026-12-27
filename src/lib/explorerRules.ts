@@ -1,9 +1,11 @@
 import type { ActivityType, CalendarBreakdown, ChartKind, DimensionKey, ExplorerChartConfig, MetricKey, SeriesOrder } from '../types/photo';
 import { DEFAULT_CALENDAR_BREAKDOWNS, validCalendarPeriod } from './activityCalendar';
-import { ACTIVITY_TYPES } from '../types/photo';
+import { ACTIVITY_TYPES, CALENDAR_OPENINGS } from '../types/photo';
 import { CROP_METRICS, DEFAULT_EXPLORER_CONFIG, DIMENSIONS, RETIRED_PROJECTION } from './explorerOptions';
+import { validActivityRange } from './dateFilters';
+import { selectedDevelopTools } from './developToolSelection';
 import { isMedianChoice } from './medianRules';
-import { ACTIVITIES, eventType, isActivityMetric, METRIC_DEFINITIONS, metricSortOrder } from './metrics';
+import { ACTIVITIES, eventType, isActivityMetric, METRIC_DEFINITIONS, metricSortOrder, type CullingRate } from './metrics';
 
 export function supportsBreakdown(chart: ChartKind): boolean {
   return !['pie', 'treemap', 'world_map', 'gps_clusters', 'scatter', 'heatmap', 'calendar'].includes(chart);
@@ -13,19 +15,49 @@ export function isMapChart(chart: ChartKind) {
   return chart === 'world_map' || chart === 'gps_clusters';
 }
 
-export function validDevelopTool(value: unknown): value is string {
-  return typeof value === 'string' && /^[a-z][a-z_]{0,63}$/.test(value);
-}
-
 export function validCalendarBreakdown(activity: ActivityType, value: unknown): value is CalendarBreakdown {
   if (value === 'none') return true;
   if (value === 'develop_tool') return activity === 'develop';
   return DIMENSIONS.some(dimension => dimension === value);
 }
 
+export const DEFAULT_GROUP_SIZE = 50;
 export const MAX_GROUP_SIZE = 1_000_000;
 export function validGroupSize(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 && value <= MAX_GROUP_SIZE;
+}
+
+type StackContext = Pick<ExplorerChartConfig, 'chartType' | 'metric'> &
+  Partial<Pick<ExplorerChartConfig, 'xDim' | 'breakdownDim'>>;
+
+// These year groups are disjoint and use a shared denominator per camera
+// or lens. Ordinary rate breakdowns still have separate denominators.
+export function isCullingRateStack<T extends StackContext>(config: T): config is T & { metric: CullingRate } {
+  const { chartType, xDim, breakdownDim, metric } = config;
+  return (chartType === 'stacked_hbar' || chartType === 'stacked_bar')
+    && (xDim === 'camera' || xDim === 'lens') && breakdownDim === 'year'
+    && (metric === 'pick_rate' || metric === 'rated_3_plus_rate');
+}
+
+export function supportsRateMinimum(config: ExplorerChartConfig): boolean {
+  return isCullingRateStack(config) || ['bar', 'hbar', 'line', 'area', 'table'].includes(config.chartType)
+    && (config.breakdownDim === 'none' || config.breakdownDim === config.xDim)
+    && METRIC_DEFINITIONS[config.metric]?.kind === 'rate' && !metricIssue(config, config.metric);
+}
+
+export function supportsGroupSize(config: ExplorerChartConfig): boolean {
+  return config.chartType === 'scatter' || supportsRateMinimum(config);
+}
+
+export function minimumRateGroupSize(config: ExplorerChartConfig): number | undefined {
+  const size = config.minGroupSize;
+  return supportsRateMinimum(config) && validGroupSize(size) && size > 1 ? size : undefined;
+}
+
+export function supportsUnratedExclusion(config: ExplorerChartConfig): boolean {
+  return config.xDim === 'rating' && config.metric === 'count'
+    && (config.breakdownDim === 'none' || config.breakdownDim === 'rating')
+    && ['bar', 'hbar', 'line', 'area', 'pie', 'treemap', 'table'].includes(config.chartType);
 }
 
 export const SERIES_ORDERS = ['frequency', 'dim_asc', 'dim_desc'] as const satisfies readonly SeriesOrder[];
@@ -39,7 +71,7 @@ const cumulativeAxes = new Set<DimensionKey>([
 
 /** A stack or slice is meaningful only when its pieces can be added. */
 export function metricIssue(
-  { chartType, xDim }: Pick<ExplorerChartConfig, 'chartType'> & { xDim?: DimensionKey },
+  { chartType, xDim, breakdownDim }: Omit<StackContext, 'metric'>,
   metric: MetricKey | 'keeper_rate'
 ): string | null {
   // Local storage and imported workspace JSON can both contain this retired metric.
@@ -60,7 +92,8 @@ export function metricIssue(
   if (chartType === 'pie' || chartType === 'treemap') {
     return additive ? null : 'Slices require an additive metric. Choose a count or Total Megapixels.';
   }
-  if (chartType.startsWith('stacked_') && !additive && kind !== 'share') {
+  if (chartType.startsWith('stacked_') && !additive && kind !== 'share' &&
+      !isCullingRateStack({ chartType, xDim, breakdownDim, metric })) {
     return 'Stacks require additive values or shares. Use a grouped bar for rates and averages.';
   }
   if (kind === 'running') {
@@ -87,11 +120,14 @@ export function chartIssue(config: ExplorerChartConfig): string | null {
   if ((xDim === 'develop_tool' || second === 'develop_tool') && config.metric !== 'develop_actions') {
     return 'Choose Develop Actions to group by Develop Tool.';
   }
+  if (supportsGroupSize(config) &&
+      config.minGroupSize !== undefined && !validGroupSize(config.minGroupSize)) {
+    return 'Choose a valid minimum group size.';
+  }
   if (chartType === 'scatter') {
     if (!config.yMetric || config.metric === config.yMetric) return 'Choose two different metrics for the scatter plot.';
     const yIssue = metricIssue(config, config.yMetric);
     if (yIssue) return yIssue;
-    if (config.minGroupSize !== undefined && !validGroupSize(config.minGroupSize)) return 'Choose a valid minimum group size.';
     if (config.topMode === 'percentile') return 'Choose All or Top N for scatter plots.';
   }
   if (chartType === 'world_map' && xDim !== 'country') return 'World maps require Country as the dimension.';
@@ -134,20 +170,26 @@ const FIXED_CATEGORY_DIMS = new Set<DimensionKey>([
   'is_virtual_copy',
 ]);
 
+function fixedCategoryDimension(dimension: DimensionKey): boolean {
+  return FIXED_CATEGORY_DIMS.has(dimension) || dimension.endsWith('_bucket');
+}
+
 /** Whether the primary (X) dimension supports Top N / Percentile limiting. */
 export function canLimitExplorerCategories(
-  config: Pick<ExplorerChartConfig, 'chartType' | 'xDim' | 'metric'>
+  config: Pick<ExplorerChartConfig, 'chartType' | 'xDim' | 'metric' | 'developTool' | 'developTools'>
 ): boolean {
   const { chartType, xDim, metric } = config;
   if (chartType === 'scatter') return true;
   if (chartType === 'heatmap' || chartType === 'calendar' || isMapChart(chartType) || chartType === 'table') {
     return false;
   }
+  if (xDim === 'develop_tool' && selectedDevelopTools(config).length) return false;
+  if (chartType === 'pie') return true;
   if (METRIC_DEFINITIONS[metric]?.kind === 'running') {
     return false;
   }
   if (xDim === 'year') return chartType === 'bar' || chartType === 'hbar' || chartType.startsWith('stacked_');
-  if (FIXED_CATEGORY_DIMS.has(xDim) || xDim.endsWith('_bucket')) {
+  if (fixedCategoryDimension(xDim)) {
     return false;
   }
   return true;
@@ -170,11 +212,16 @@ export function canOrderExplorerSeries(config: ExplorerChartConfig): boolean {
 // explicit Year limits so those charts still include every year.
 export function usesSeparateExplorerCategoryLimit(config: ExplorerChartConfig): boolean {
   return config.chartType !== 'scatter' && canLimitExplorerCategories(config)
-    && (config.xDim === 'year' || explorerLimitTarget(config) === 'series');
+    && (config.xDim === 'year' || explorerLimitTarget(config) === 'series'
+      || (config.chartType === 'pie' && fixedCategoryDimension(config.xDim)));
 }
 
 export function normalizeLimitCount(value: number, target: 'series' | 'categories'): number {
   return Math.max(target === 'series' ? 2 : 1, Math.min(50, Math.trunc(value)));
+}
+
+export function validHeatmapLimit(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 50;
 }
 
 export function normalizeLimitPercentile(value = 90): number {
@@ -203,6 +250,7 @@ export function normalizeExplorerView(config: ExplorerChartConfig): ExplorerChar
     };
   }
   if (config.chartType === 'calendar') {
+    const calendarPeriod = validCalendarPeriod(config.calendarPeriod) ? config.calendarPeriod : undefined;
     const calendarBreakdowns: NonNullable<ExplorerChartConfig['calendarBreakdowns']> = {};
     for (const activity of ACTIVITY_TYPES) {
       const breakdown = config.calendarBreakdowns?.[activity];
@@ -215,17 +263,37 @@ export function normalizeExplorerView(config: ExplorerChartConfig): ExplorerChar
       ...DEFAULT_EXPLORER_CONFIG, chartType: 'calendar', breakdownDim: 'none',
       ...(config.calendarMetric && config.calendarMetric !== 'captures' &&
         ACTIVITY_TYPES.includes(config.calendarMetric) && { calendarMetric: config.calendarMetric }),
-      ...(validCalendarPeriod(config.calendarPeriod) && { calendarPeriod: config.calendarPeriod }),
+      ...(config.calendarMetric && config.calendarMetric !== 'captures' && validActivityRange(config.activityRange)
+        && { activityRange: config.activityRange }),
+      ...(calendarPeriod && { calendarPeriod }),
+      ...(config.calendarOpen && CALENDAR_OPENINGS.includes(config.calendarOpen) &&
+        { calendarOpen: config.calendarOpen }),
       ...(Object.keys(calendarBreakdowns).length > 0 && { calendarBreakdowns }),
       ...(config.colorScale === 'linear' && { colorScale: config.colorScale }),
       ...(config.viewSwitch && { viewSwitch: config.viewSwitch }),
     };
   }
   const next = { ...config };
+  if (!supportsUnratedExclusion(next)) {
+    delete next.excludeUnrated;
+    delete next.showExcludeUnrated;
+  }
+  if (next.chartType !== 'world_map' && next.colorScale === 'log') delete next.colorScale;
+  if (!isActivityMetric(next.metric) || !validActivityRange(next.activityRange)) delete next.activityRange;
   delete next.calendarMetric;
+  delete next.calendarOpen;
   delete next.calendarPeriod;
   delete next.calendarBreakdowns;
-  if (next.metric !== 'develop_actions' || !validDevelopTool(next.developTool)) delete next.developTool;
+  const tools = next.metric === 'develop_actions' ? selectedDevelopTools(next) : [];
+  delete next.developTool;
+  delete next.developTools;
+  if (tools.length === 1) next.developTool = tools[0];
+  if (tools.length > 1) next.developTools = [...tools];
+  if (supportsGroupSize(next)) next.minGroupSize ??= DEFAULT_GROUP_SIZE;
+  else {
+    delete next.minGroupSize;
+    delete next.showThreshold;
+  }
   if (next.chartType === 'scatter') {
     if (next.topMode === 'percentile') delete next.topMode;
     delete next.topPercentile;
@@ -233,7 +301,6 @@ export function normalizeExplorerView(config: ExplorerChartConfig): ExplorerChar
     if (next.scatterRank === 'cropped') next.sortOrder = 'metric_desc';
   } else {
     delete next.yMetric;
-    delete next.minGroupSize;
     delete next.scatterRank;
     delete next.scatterView;
   }
@@ -249,6 +316,21 @@ export function normalizeExplorerView(config: ExplorerChartConfig): ExplorerChar
     next.topPercentile = normalizeLimitPercentile(next.topPercentile);
   }
   if (next.topMode === 'all' && target === 'series') delete next.topMode;
+  if (next.chartType !== 'pie' || !canLimitExplorerCategories(next)) {
+    delete next.pieRemainder;
+  }
+
+  if (next.chartType === 'heatmap') {
+    if (!validHeatmapLimit(next.heatmapXLimit)) delete next.heatmapXLimit;
+    if (!validHeatmapLimit(next.heatmapYLimit)) delete next.heatmapYLimit;
+    if (next.heatmapXOrder === 'dim_asc') delete next.heatmapXOrder;
+    if (next.heatmapYOrder === 'dim_asc') delete next.heatmapYOrder;
+  } else {
+    delete next.heatmapXLimit;
+    delete next.heatmapYLimit;
+    delete next.heatmapXOrder;
+    delete next.heatmapYOrder;
+  }
 
   if (!usesSeparateExplorerCategoryLimit(next)) {
     delete next.xTopN;
@@ -279,7 +361,12 @@ export function configureExplorer(config: ExplorerChartConfig): ExplorerChartCon
   if (!supportsBreakdown(next.chartType) || next.breakdownDim === next.xDim) next.breakdownDim = 'none';
   if (next.breakdownDim === 'none') delete next.showUnknownBreakdown;
   next.sortOrder = metricSortOrder(next.metric, next.sortOrder);
+  if (next.heatmapXOrder) next.heatmapXOrder = metricSortOrder(next.metric, next.heatmapXOrder);
+  if (next.heatmapYOrder) next.heatmapYOrder = metricSortOrder(next.metric, next.heatmapYOrder);
   if (next.median !== undefined && !isMedianChoice(next, next.median)) delete next.median;
+  if (next.viewSwitch) {
+    next.viewSwitch = { ...next.viewSwitch, alternates: next.viewSwitch.alternates.map(normalizeExplorerView) };
+  }
   return normalizeExplorerView(next);
 }
 
@@ -288,6 +375,11 @@ export function editExplorer(
   config: ExplorerChartConfig, patch: Partial<ExplorerChartConfig>
 ): ExplorerChartConfig {
   const updated = { ...config, ...patch };
+  if (config.chartType === 'calendar' && updated.chartType === 'calendar' &&
+      config.calendarMetric === updated.calendarMetric &&
+      (config.activityRange?.from !== updated.activityRange?.from || config.activityRange?.to !== updated.activityRange?.to)) {
+    delete updated.calendarPeriod;
+  }
   if (config.chartType !== 'calendar' && updated.chartType === 'calendar') {
     updated.calendarMetric ??= eventType(config.metric);
   } else if (config.chartType === 'calendar' && updated.chartType !== 'calendar' && !patch.metric) {
@@ -301,12 +393,28 @@ export function editExplorer(
   } else if (config.chartType === 'scatter' && updated.chartType !== 'scatter') {
     if (metricIssue(updated, updated.metric)) updated.metric = 'count';
   }
-  // A named tool and the tool breakdown are alternative ways to explore
-  // the history. A single tool should never become a 100% stack of one.
-  if (patch.developTool && updated.breakdownDim === 'develop_tool') {
+  // Scatter's floor applies to the group as a whole; a rate's floor applies
+  // to its denominator. Switching between them starts with the new default.
+  if ((config.chartType === 'scatter') !== (updated.chartType === 'scatter')) {
+    updated.minGroupSize = patch.minGroupSize;
+  }
+  const changedTools = Object.hasOwn(patch, 'developTools') || Object.hasOwn(patch, 'developTool');
+  if (changedTools && !Object.hasOwn(patch, 'developTools')) delete updated.developTools;
+  if (changedTools && !Object.hasOwn(patch, 'developTool')) delete updated.developTool;
+  const tools = selectedDevelopTools(updated);
+  if (changedTools && tools.length === 1 && updated.breakdownDim === 'develop_tool') {
     updated.breakdownDim = 'none';
-  } else if (patch.breakdownDim === 'develop_tool' || patch.xDim === 'develop_tool' || patch.yDim === 'develop_tool') {
+  } else if (!changedTools && tools.length === 1 &&
+      (patch.breakdownDim === 'develop_tool' || patch.xDim === 'develop_tool' || patch.yDim === 'develop_tool')) {
     delete updated.developTool;
+  }
+  if (tools.length > 1 && supportsBreakdown(updated.chartType) && updated.xDim !== 'develop_tool' &&
+      (changedTools || (patch.chartType && !supportsBreakdown(config.chartType)))) {
+    updated.breakdownDim = 'develop_tool';
+  }
+  if (updated.chartType === 'heatmap' && updated.xDim !== 'develop_tool' && tools.length > 1 &&
+      (changedTools || (patch.chartType && config.breakdownDim === 'develop_tool'))) {
+    updated.yDim = 'develop_tool';
   }
   if (updated.metric !== 'develop_actions') {
     if (updated.breakdownDim === 'develop_tool') updated.breakdownDim = 'none';
@@ -319,7 +427,7 @@ export function editExplorer(
     if (updated.xDim === 'year' && updated.yDim === 'year') updated.yDim = 'month';
     if (updated.xDim === 'year' && updated.breakdownDim === 'year') updated.breakdownDim = 'none';
   }
-  if (updated.breakdownDim === 'none' && (patch.developTool || isActivityMetric(config.metric) && updated.metric !== config.metric)) {
+  if (updated.breakdownDim === 'none' && (changedTools && tools.length === 1 || isActivityMetric(config.metric) && updated.metric !== config.metric)) {
     if (updated.chartType === 'stacked_bar_100' || updated.chartType === 'stacked_bar') updated.chartType = 'bar';
     if (updated.chartType === 'stacked_hbar_100' || updated.chartType === 'stacked_hbar') updated.chartType = 'hbar';
   }
@@ -329,6 +437,13 @@ export function editExplorer(
       (config.metric === 'count' || config.metric === 'pct')) {
     if (config.sortOrder === 'metric_desc') updated.sortOrder = 'frequency_desc';
     if (config.sortOrder === 'metric_asc') updated.sortOrder = 'frequency_asc';
+  }
+  if (updated.metric !== config.metric && (config.metric === 'count' || config.metric === 'pct')) {
+    for (const key of ['heatmapXOrder', 'heatmapYOrder'] as const) {
+      if (Object.hasOwn(patch, key)) continue;
+      if (config[key] === 'metric_desc') updated[key] = 'frequency_desc';
+      if (config[key] === 'metric_asc') updated[key] = 'frequency_asc';
+    }
   }
   if (updated.breakdownDim !== config.breakdownDim) delete updated.seriesOrder;
   // Scatter has a single group limit even for Year. Moving between

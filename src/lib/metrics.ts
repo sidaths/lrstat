@@ -13,8 +13,10 @@ type MetricDefinition = {
   compactLabel?: string;
   unit: 'entries' | 'days' | '%' | 'ISO' | 'mm' | 'f/' | '×' | 'MP' | 'MB' | 's';
   aggregateSql: string;
+  rankSql?: string;
   rowCountSql?: string;
   eligibleCountSql?: string;
+  rateSampleSql?: string;
   decimalPlaces?: number;
 } & (
   // Breakdowns project these inputs before grouping. Each photographic
@@ -39,6 +41,7 @@ function rate(key: CullingRate): MetricDefinition {
   return {
     label: `${title} (%)`, kind: 'rate', unit: '%', inputs: [column],
     aggregateSql: percentageSql(countSql, 'COUNT(*)'),
+    rankSql: `${countSql}::DOUBLE / NULLIF(COUNT(*), 0)`,
   };
 }
 
@@ -91,21 +94,54 @@ export const MEASURED_CROPS_SQL = 'COUNT(crop_ratio) FILTER (WHERE is_cropped)';
 export const DEVELOP_TOOL_ACTION_BUCKETS = ['0 actions', '1–4 actions', '5–19 actions', '20+ actions'] as const;
 
 const recordedExports = 'COUNT(*) FILTER (WHERE recorded_export)';
+const recordedExportSample = 'COUNT(recorded_export)';
 const sortedMeasuredFiles = `list(DISTINCT (source_file_id, file_size_bytes)
   ORDER BY (source_file_id, file_size_bytes)) FILTER (WHERE file_size_bytes IS NOT NULL AND source_file_id > 0)`;
 // Zip each file with its successor so the filter reads only two records
 // per iteration. Indexing the aggregate inside a lambda repeats the list
 // for each element, which becomes expensive for large extension groups.
-const adjacentMeasuredFiles = `list_zip(${sortedMeasuredFiles}, list_slice(${sortedMeasuredFiles}, 2, -1))`;
+const adjacentMeasuredFiles = `list_zip(
+  ${sortedMeasuredFiles}, list_slice(list_append(${sortedMeasuredFiles}, NULL), 2, -1)
+)`;
 
-function estimatedEditTime(gap: number): MetricDefinition {
+// Copies can disagree about the original file's size. Sorting by ID and
+// bytes lets us keep the largest reading for each ID in the displayed group.
+const largestSizesByFile = `list_transform(
+  list_filter(${adjacentMeasuredFiles}, pair -> pair[1][1] IS DISTINCT FROM pair[2][1]),
+  pair -> pair[1][2]
+)`;
+
+export const STANDARD_EDIT_GAP_SECONDS = 120;
+const standardEditTime = `develop_history_seconds_${STANDARD_EDIT_GAP_SECONDS}`;
+
+function medianEditTime(gap: number): MetricDefinition {
   const column = `develop_history_seconds_${gap}`;
   return {
-    label: `Median Estimated Edit Time (s, ${gap / 60} min gap)`,
-    compactLabel: 'Median Estimated Edit Time (s)',
+    label: `Median Estimated Edit Time (${gap / 60} min gap)`,
+    compactLabel: 'Median Estimated Edit Time',
     medianLabel: 'Median estimated edit time',
-    kind: 'measurement', unit: 's', inputs: [column], aggregateSql: `MEDIAN(${column})`, decimalPlaces: 1,
+    kind: 'measurement', unit: 's', inputs: [column], aggregateSql: `MEDIAN(${column})`,
   };
+}
+
+// Keep unrounded seconds for ranking and export. SUM, AVG and MEDIAN all
+// ignore missing estimates, and return NULL when none of the photos qualify.
+const editTimeMetrics = {
+  total_edit_seconds: {
+    label: 'Total Edit Time', kind: 'sum', unit: 's',
+    inputs: [standardEditTime], aggregateSql: `SUM(${standardEditTime})`,
+  },
+  avg_edit_seconds: {
+    label: 'Average Edit Time', kind: 'measurement', unit: 's',
+    inputs: [standardEditTime], aggregateSql: `AVG(${standardEditTime})`, medianLabel: 'Median estimated edit time',
+  },
+  median_edit_seconds_60: medianEditTime(60),
+  median_edit_seconds_120: medianEditTime(STANDARD_EDIT_GAP_SECONDS),
+  median_edit_seconds_300: medianEditTime(300),
+} satisfies Partial<Record<MetricKey, MetricDefinition>>;
+
+export function isEditTimeMetric(metric: MetricKey): metric is keyof typeof editTimeMetrics {
+  return Object.hasOwn(editTimeMetrics, metric);
 }
 
 export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
@@ -137,41 +173,32 @@ export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
     inputs: ['megapixels'], aggregateSql: 'SUM(megapixels)', decimalPlaces: 1,
   },
   total_file_size_mb: {
-    label: 'Recorded File Size (MB)', kind: 'distinct', unit: 'MB',
+    label: 'Recorded File Size', kind: 'distinct', unit: 'MB',
     inputs: ['file_size_bytes', 'source_file_id'],
-    // Copies and repeated tag assignments can share a file, even within
-    // the Other series. Equal byte counts on different files still add up.
-    aggregateSql: `list_sum(list_transform(
-      list(DISTINCT (source_file_id, file_size_bytes)) FILTER (WHERE file_size_bytes IS NOT NULL),
-      file_record -> file_record[2]
-    )) / 1000000.0`,
+    aggregateSql: `list_sum(${largestSizesByFile}) / 1000000.0`,
   },
   median_file_size_mb: {
-    label: 'Median Recorded File Size (MB)', kind: 'distinct', unit: 'MB',
+    label: 'Median Recorded File Size', kind: 'distinct', unit: 'MB',
     inputs: ['file_size_bytes', 'source_file_id'],
     rowCountSql: 'COUNT(DISTINCT source_file_id) FILTER (WHERE source_file_id > 0)',
     eligibleCountSql: 'COUNT(DISTINCT source_file_id) FILTER (WHERE file_size_bytes IS NOT NULL AND source_file_id > 0)',
-    // Copies share the original's ID. Keep one reading per ID, using the
-    // largest recorded size if a restored snapshot disagrees across copies.
-    aggregateSql: `list_aggregate(list_transform(
-      list_filter(${adjacentMeasuredFiles}, pair -> pair[1][1] IS DISTINCT FROM pair[2][1]),
-      pair -> pair[1][2]
-    ), 'median') / 1000000.0`,
+    aggregateSql: `list_aggregate(${largestSizesByFile}, 'median') / 1000000.0`,
     decimalPlaces: 2,
   },
   pick_rate: rate('pick_rate'),
   rated_3_plus_rate: rate('rated_3_plus_rate'),
   recorded_export_rate: {
     label: 'Recorded Export Rate (%)', kind: 'rate', unit: '%', inputs: ['recorded_export'],
-    aggregateSql: percentageSql(recordedExports, 'COUNT(recorded_export)'),
-    eligibleCountSql: `CASE WHEN COUNT(recorded_export) > 0 THEN ${recordedExports} END`,
+    aggregateSql: percentageSql(recordedExports, recordedExportSample),
+    rankSql: `${recordedExports}::DOUBLE / NULLIF(${recordedExportSample}, 0)`,
+    eligibleCountSql: `CASE WHEN ${recordedExportSample} > 0 THEN ${recordedExports} END`,
+    rateSampleSql: recordedExportSample,
   },
-  median_edit_seconds_60: estimatedEditTime(60),
-  median_edit_seconds_120: estimatedEditTime(120),
-  median_edit_seconds_300: estimatedEditTime(300),
+  ...editTimeMetrics,
   edited_rate: {
     label: 'Edited Rate (%)', kind: 'rate', unit: '%', inputs: ['is_edited'],
     aggregateSql: percentageSql('COUNT(*) FILTER (WHERE is_edited)', 'COUNT(*)'),
+    rankSql: 'COUNT(*) FILTER (WHERE is_edited)::DOUBLE / NULLIF(COUNT(*), 0)',
   },
   avg_iso: {
     label: 'Average ISO', kind: 'measurement', unit: 'ISO',
@@ -250,17 +277,8 @@ export function metricSortOrder(metric: MetricKey, order: SortOrder): SortOrder 
 
 export function metricSuffix(metric: MetricKey): string {
   const { unit } = METRIC_DEFINITIONS[metric];
-  if (unit === 'MB' || unit === 's') return ` ${unit}`;
+  if (unit === 's') return ' s';
   return unit === '%' ? '%' : '';
-}
-
-// Explorer exports decimal MB. Scale only the display on compact axes and cards.
-export function formatStorageMb(mb: number): string {
-  if (mb === 0) return '0';
-  if (mb < 1) return `${(mb * 1000).toLocaleString()} kB`;
-  const [amount, unit] = mb >= 1_000_000 ? [mb / 1_000_000, 'TB']
-    : mb >= 1000 ? [mb / 1000, 'GB'] : [mb, 'MB'];
-  return `${amount.toLocaleString(undefined, { maximumFractionDigits: 2 })} ${unit}`;
 }
 
 // Tables put units in column headings. CSV must keep the underlying numeric

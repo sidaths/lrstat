@@ -2,8 +2,12 @@ import type { ActivityType, ExplorerChartConfig, MediaFilter } from '../types/ph
 import type { ExplorerRow, PopulationCounts } from './duckdbEngine';
 import { DIMENSION_LABELS } from './explorerOptions';
 import { developToolLabel } from './developToolLabels';
-import { stackScales } from './explorerRules';
-import { COUNT_LABELS, countPercentage, eventType, isActivityMetric, METRIC_DEFINITIONS } from './metrics';
+import { selectedDevelopTools } from './developToolSelection';
+import { isCullingRateStack, stackScales } from './explorerRules';
+import {
+  COUNT_LABELS, countPercentage, eventType, isActivityMetric, isEditTimeMetric, METRIC_DEFINITIONS, STANDARD_EDIT_GAP_SECONDS,
+} from './metrics';
+import { formatEditDuration } from './snapshotMeta';
 
 type Context = Pick<ExplorerChartConfig, 'chartType' | 'metric'> &
   Partial<Pick<ExplorerChartConfig, 'xDim' | 'breakdownDim' | 'yDim'>>;
@@ -76,6 +80,7 @@ function withinX(config: Context) {
 
 export function denominatorScope(config: ExplorerChartConfig) {
   const kind = METRIC_DEFINITIONS[config.metric].kind;
+  if (isCullingRateStack(config)) return `within_${config.xDim}`;
   if (kind === 'rate') return 'group';
   if (isActivityMetric(config.metric) && config.chartType === stackScales(config)?.share) return `within_${config.xDim}`;
   if (kind !== 'share') return '';
@@ -92,6 +97,7 @@ export function countLabel(config: Context, media: MediaFilter) {
   if (isActivityMetric(config.metric)) return METRIC_DEFINITIONS[config.metric].label;
   if (config.metric === 'recorded_export_rate') return 'With recorded export';
   if (config.metric === 'median_file_size_mb') return 'Source files measured';
+  if (isEditTimeMetric(config.metric)) return `${capitalize(countUnit(config, media))} with an estimate`;
   if (kind === 'measurement' || kind === 'sum' || config.metric === 'total_file_size_mb') {
     return `${capitalize(countUnit(config, media))} measured`;
   }
@@ -109,8 +115,11 @@ export function metricLabel(config: ExplorerChartConfig, media: MediaFilter, com
   const metric = METRIC_DEFINITIONS[config.metric];
   if (!metric) return 'Choose a metric';
   if (isActivityMetric(config.metric)) {
-    const label = config.metric === 'develop_actions' && config.developTool
-      ? `${developToolLabel(config.developTool)} Actions` : metric.label;
+    const tools = config.metric === 'develop_actions' ? selectedDevelopTools(config) : [];
+    const toolAxis = [config.xDim, config.chartType === 'heatmap' ? config.yDim : config.breakdownDim]
+      .includes('develop_tool');
+    const label = tools.length === 1 ? `${developToolLabel(tools[0])} Actions`
+      : tools.length > 1 && !toolAxis ? `${tools.length} Selected Tools · ${metric.label}` : metric.label;
     return config.chartType === stackScales(config)?.share ? `${label} (%)` : label;
   }
   if (metric.kind === 'count') return countLabel(config, media);
@@ -125,11 +134,28 @@ export function metricLabel(config: ExplorerChartConfig, media: MediaFilter, com
   return compact && metric.compactLabel ? metric.compactLabel : metric.label;
 }
 
+export function formatEditTimeValue(seconds: number | null): string {
+  return formatEditDuration(seconds, 'full');
+}
+
+export const EDIT_TIME_UNAVAILABLE = 'No matching photos have enough recorded Develop history for this estimate.';
+
+export function editTimeNote(config: Pick<ExplorerChartConfig, 'chartType' | 'metric' | 'yMetric'>) {
+  const metrics = [config.metric, config.chartType === 'scatter' ? config.yMetric ?? 'count' : 'count'].filter(isEditTimeMetric);
+  if (!metrics.length) return;
+  const standard = !metrics.includes('median_edit_seconds_60') && !metrics.includes('median_edit_seconds_300');
+  const estimate = standard ? `Estimated from gaps up to ${STANDARD_EDIT_GAP_SECONDS / 60} min`
+    : 'Estimated from Develop history';
+  return `${estimate} · Capture dates`;
+}
+
 export function populationValue(row: Counts) {
   if (row.row_count === undefined) return '';
   const matches = row.row_count.toLocaleString();
+  if (row.denominator_count !== undefined) {
+    return `${(row.eligible_count ?? row.row_count).toLocaleString()} of ${row.denominator_count.toLocaleString()}`;
+  }
   if (row.eligible_count !== undefined) return `${row.eligible_count.toLocaleString()} of ${matches}`;
-  if (row.denominator_count !== undefined) return `${matches} of ${row.denominator_count.toLocaleString()}`;
   return matches;
 }
 
@@ -142,13 +168,19 @@ export function populationDetail(config: Context, row: Counts, media: MediaFilte
   // a perfect rate over an entire trip. Each group's row count is its base.
   const groupedRate = METRIC_DEFINITIONS[config.metric]?.kind === 'rate' &&
     config.chartType !== 'world_map' && config.chartType !== 'heatmap';
-  const showMeasuredCount = config.metric === 'median_file_size_mb' || config.metric.startsWith('median_edit_seconds_');
+  const editTime = isEditTimeMetric(config.metric);
+  const showMeasuredCount = config.metric === 'median_file_size_mb' || editTime;
   if (!groupedRate && !showMeasuredCount && !membershipUnit(config) && row.denominator_count === undefined &&
       (!measured || row.eligible_count === row.row_count)) return '';
   const unit = countUnit(config, media);
   const noun = (row.denominator_count ?? row.row_count) === 1 ? unit.slice(0, -1) : unit;
   if (config.metric === 'recorded_export_rate') {
     return measured ? `${populationValue(row)} ${noun} with a recorded export` : 'Export metadata unavailable';
+  }
+  if (editTime) return measured ? `${populationValue(row)} ${noun} with an estimate` : '';
+  if (isCullingRateStack(config)) {
+    const condition = config.metric === 'pick_rate' ? 'picked' : 'rated 3★+';
+    return `${populationValue(row)} ${noun} ${condition}`;
   }
   return `${populationValue(row)} ${noun}${measured ? ' measured' : ''}`;
 }

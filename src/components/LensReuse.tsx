@@ -1,9 +1,11 @@
 import { useEffect, useId, useMemo, useState } from 'react';
 import { duckdbEngine } from '../lib/duckdbEngine';
 import { copyLensDecisions, previewLensReuse, type LensReuseRow } from '../lib/lensReuse';
+import { formatProcessedTimestamp } from '../lib/snapshotMeta';
 import type { LensDecision, LensProfile } from '../types/photo';
 import { decisionScope, outcome } from './LensDecisionEditor';
 import { useReviewTable } from './ReviewTable';
+import { SearchableSelectDropdown } from './SearchableSelectDropdown';
 import { items, message } from './reviewLabels';
 import './LensReuse.css';
 
@@ -16,16 +18,40 @@ interface LensReuseProps {
   error: string;
 }
 
-function profileName(profile: LensProfile) {
-  return profile.name + ' · ' + profile.snapshotId.slice(0, 8);
+function snapshotDetails(profile: LensProfile, active?: number) {
+  const date = formatProcessedTimestamp(profile.scanAt);
+  return [
+    date === '—' ? 'Scan date unavailable' : 'Scanned ' + date,
+    profile.itemCount === undefined ? undefined : items(profile.itemCount),
+    active === undefined ? undefined : active.toLocaleString() + (active === 1 ? ' active decision' : ' active decisions'),
+    'ID ' + profile.snapshotId.slice(0, 8),
+  ].filter(Boolean).join(' · ');
+}
+
+function scanTime(profile: LensProfile) {
+  return profile.scanAt ? Date.parse(profile.scanAt) : Number.MIN_SAFE_INTEGER;
 }
 
 export function LensReuse({ profile, sources, cancel, save, busy, error }: LensReuseProps) {
-  const choices = sources.filter(p => p.snapshotId !== profile.snapshotId && p.decisions.some(d => d.enabled));
-  const [sourceId, setSourceId] = useState(() => choices.length === 1 ? choices[0].snapshotId : '');
-  const source = choices.find(p => p.snapshotId === sourceId);
+  const choices = useMemo(() => sources.filter(p => p.snapshotId !== profile.snapshotId)
+    .map(p => ({ profile: p, active: p.decisions.filter(d => d.enabled).length }))
+    .filter(choice => choice.active > 0)
+    .sort((a, b) => a.profile.name.localeCompare(b.profile.name)
+      || scanTime(b.profile) - scanTime(a.profile)
+      || a.profile.snapshotId.localeCompare(b.profile.snapshotId)), [sources, profile.snapshotId]);
+  const [sourceId, setSourceId] = useState(() => choices.length === 1 ? choices[0].profile.snapshotId : '');
+  const choice = choices.find(option => option.profile.snapshotId === sourceId);
+  const source = choice?.profile;
   const [attempt, setAttempt] = useState(0);
   const groupId = useId();
+  const detailsId = useId();
+  const sourceLabelId = useId();
+  const groups = useMemo(() => [{
+    id: 'snapshots', label: '',
+    options: choices.map(({ profile: option, active }) => ({
+      value: option.snapshotId, label: option.name, description: snapshotDetails(option, active),
+    })),
+  }], [choices]);
   // A new profile may only be a temporary empty object created on render.
   // Keep the selection through a failed write, but never across a new scope.
   const decisions = profile.decisions.length ? profile.decisions : null;
@@ -68,14 +94,16 @@ export function LensReuse({ profile, sources, cancel, save, busy, error }: LensR
 
   return <div className="lens-reuse">
     <div className="lens-reuse-profiles">
-      <label>Copy from
-        <select autoFocus className="select" value={source?.snapshotId ?? ''} disabled={busy || !choices.length}
-          onChange={e => { table.clear(); setSourceId(e.target.value); }}>
-          {!source && <option value="" disabled>Choose a snapshot</option>}
-          {choices.map(p => <option key={p.snapshotId} value={p.snapshotId}>{profileName(p)}</option>)}
-        </select>
-      </label>
-      <div>Copy into<strong>{profileName(profile)}</strong></div>
+      <div className="lens-reuse-source">
+        <label htmlFor={sourceLabelId}>Copy from</label>
+        <SearchableSelectDropdown id={sourceLabelId} autoFocus value={source?.snapshotId ?? ''}
+          ariaLabel={source ? 'Copy from ' + source.name : 'Copy from'} ariaDescribedBy={choice ? detailsId : undefined}
+          placeholder="Choose a snapshot" searchPlaceholder="Search snapshots…" groups={groups}
+          popoverClassName="lens-reuse-source-menu" popoverWidth={420} disabled={busy || !choices.length}
+          onChange={id => { table.clear(); setSourceId(id); }} />
+        {choice && <small id={detailsId}>{snapshotDetails(choice.profile, choice.active)}</small>}
+      </div>
+      <div>Copy into<strong>{profile.name}</strong><small>{snapshotDetails(profile)}</small></div>
     </div>
     <p className="card-subtitle">Compatible decisions match recorded items here without overlapping a saved choice.
       Check the lens and body before copying. The source snapshot and existing decisions stay intact.</p>

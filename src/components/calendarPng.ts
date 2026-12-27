@@ -9,8 +9,7 @@ interface CalendarPng {
 
 export function downloadCalendarPng(body: HTMLElement, { title, subtitle, filename, colors }: CalendarPng) {
   // Export the plotted period at its current layout, without interactive controls
-  // or a hover tooltip. ECharts draws the hourly stacks and their legend,
-  // plus the monthly heatmap behind the day buttons.
+  // or a hover tooltip. ECharts draws the hourly stacks and their legend.
   const elements = Array.from(body.querySelectorAll<HTMLElement>(
     '[data-calendar-export-text], .chart-host, .activity-calendar-cell, .activity-calendar-ramp',
   )).filter(element => element.getClientRects().length);
@@ -54,7 +53,7 @@ export function downloadCalendarPng(body: HTMLElement, { title, subtitle, filena
     context.textAlign = centered ? 'center' : 'left';
     const x = xOf(rect) + (centered ? rect.width / 2 : 0);
     const lines: string[] = [];
-    const words = (element.textContent ?? '').trim().split(/\s+/);
+    const words = element.innerText.trim().split(/\s+/);
     // Cell labels and numbers each occupy one line. Longer notes can wrap.
     let line = '';
     for (const word of words) {

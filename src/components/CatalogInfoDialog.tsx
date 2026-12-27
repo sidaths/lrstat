@@ -1,3 +1,4 @@
+import { useModalDialog } from '../lib/useModalDialog';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Download, Info, Trash2, X } from 'lucide-react';
 import {
@@ -81,48 +82,7 @@ export function CatalogInfoDialog({
     return () => { cancelled = true; };
   }, [details, metadata, open]);
 
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    if (open && !dialog.open) {
-      dialog.showModal();
-    } else if (!open && dialog.open) {
-      dialog.close();
-    }
-  }, [open]);
-
-  // Fallback light-dismiss for browsers without `closedBy` on HTMLDialogElement
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog || 'closedBy' in HTMLDialogElement.prototype) return;
-
-    const outside = (e: PointerEvent) => {
-      const r = dialog.getBoundingClientRect();
-      return (
-        e.clientX < r.left ||
-        e.clientX > r.right ||
-        e.clientY < r.top ||
-        e.clientY > r.bottom
-      );
-    };
-
-    let pressedOutside = false;
-    const onDown = (e: PointerEvent) => {
-      pressedOutside = outside(e);
-    };
-    const onUp = (e: PointerEvent) => {
-      if (pressedOutside && outside(e)) {
-        dialog.close();
-      }
-    };
-
-    dialog.addEventListener('pointerdown', onDown);
-    dialog.addEventListener('pointerup', onUp);
-    return () => {
-      dialog.removeEventListener('pointerdown', onDown);
-      dialog.removeEventListener('pointerup', onUp);
-    };
-  }, []);
+  useModalDialog(dialogRef, open, true);
 
   const scanAt = formatProcessedTimestamp(catalog?.scanAt);
   const loaded = details?.metadata === metadata ? details : null;
@@ -252,6 +212,9 @@ export function CatalogInfoDialog({
                 {toolActions != null && `${toolActions.toLocaleString()} ${toolActions === 1 ? 'action' : 'actions'} in Develop`}
               </InfoItem>
             </dl>
+            {metadata.videoCount > 0 && <p className="card-subtitle">
+              Item counts cover the full snapshot. Media filters can exclude copies, invalid dates and possible video clock resets.
+            </p>}
             <p className="card-subtitle catalog-provenance">
               The .lrstat download contains the full catalog snapshot and can include file paths.
             </p>

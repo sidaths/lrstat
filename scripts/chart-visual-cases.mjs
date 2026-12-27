@@ -57,6 +57,22 @@ function clearScale(frame, pattern) {
   return ticks;
 }
 
+async function scrollSeriesList(list, input) {
+  // Chrome can report the final scrollTop before it finishes the gesture.
+  const completion = await list.evaluateHandle(el => {
+    const state = { ended: false };
+    el.addEventListener('scrollend', () => { state.ended = true; }, { once: true });
+    return state;
+  });
+  try {
+    await input();
+    await list.page().waitForFunction(state => state.ended, completion, { timeout: 2000 });
+    return await list.evaluate(el => el.scrollTop);
+  } finally {
+    await completion.dispose();
+  }
+}
+
 async function decodePng(page, png) {
   return page.evaluateHandle(async data => {
     const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0));
@@ -124,6 +140,29 @@ async function checkExport(page, panel, frame, dark) {
 
 export function registerChartVisualTests(openApp) {
   const sample = '#/overview?sample=1';
+  test('chart visuals · twelve city labels fit on desktop and stay readable on a phone', async t => {
+    const route = '#/explorer?sample=1&e.type=heatmap&e.x=city&e.y=year&e.hx=12&e.hy=6&e.hxs=frequency_desc&e.hys=dim_desc';
+    const page = await openApp(t, route, { viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
+    const plot = page.locator('.explorer-layout .chart-host');
+    const cityTicks = async () => {
+      const frame = await painted(plot);
+      const expected = await plot.evaluate(async el => {
+        const { echarts } = await import('/src/lib/echartsCore.ts');
+        const [axis] = echarts.getInstanceByDom(el).getOption().xAxis;
+        return axis.data.map(label => axis.axisLabel.formatter?.(label) ?? label);
+      });
+      const ticks = frame.labels.filter(label => expected.includes(label.text)).sort((a, b) => a.x - b.x);
+      inside(frame, ticks);
+      assert.ok(frame.scale.y - Math.max(...ticks.map(tick => tick.bottom)) >= 3);
+      assert.ok(ticks.every((tick, index) => index === 0 || tick.x >= ticks[index - 1].right - 1));
+      return ticks.map(tick => tick.text);
+    };
+    assert.equal((await cityTicks()).length, 12);
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert.ok((await cityTicks()).length < 12);
+    await page.setViewportSize({ width: 1280, height: 900 });
+    assert.equal((await cityTicks()).length, 12);
+  });
   for (const [width, theme] of [[390, 'dark'], [1320, 'light']]) {
     const options = {
       viewport: { width, height: 900 }, colorScheme: theme, locale: 'en-US', reducedMotion: 'reduce',
@@ -139,6 +178,17 @@ export function registerChartVisualTests(openApp) {
       assert.equal(ticks[0].color, theme === 'dark' ? '#cbd5e1' : '#334155');
       assert.equal(frame.labels.filter(l => /^(Jan|Dec)$/.test(l.text)).length, 2);
       await checkHeatmapPixels(plot, theme);
+      const cell = await plot.evaluate(async el => {
+        const { echarts } = await import('/src/lib/echartsCore.ts');
+        const chart = echarts.getInstanceByDom(el);
+        const [column, row, count] = chart.getOption().series[0].data.find(([, , count]) => count > 0);
+        const [x, y] = chart.convertToPixel({ seriesIndex: 0 }, [column, row]);
+        return { x, y, label: count.toLocaleString('en-US') };
+      });
+      await plot.hover({ position: { x: cell.x, y: cell.y } });
+      const hovered = await painted(plot);
+      const indicator = hovered.labels.find(label => label.text === cell.label);
+      assert.ok(indicator && indicator.y >= Math.max(...ticks.map(tick => tick.bottom)), JSON.stringify(indicator));
     });
 
     visual('Explorer rotates month labels clear of the heatmap scale', async t => {
@@ -347,13 +397,9 @@ export function registerChartVisualTests(openApp) {
           if (i !== count - 1 || touch) continue;
           // Scrolling away from the last row must remain possible after reveal.
           await list.hover();
-          await page.mouse.wheel(0, -120);
-          await page.waitForFunction(({ el, before }) => el.scrollTop < before,
-            { el: await list.elementHandle(), before: visible.scroll }, { timeout: 2000 });
-          await list.press('Home');
-          await page.waitForFunction(el => el.scrollTop === 0, await list.elementHandle(), { timeout: 2000 });
-          await list.press('ArrowDown');
-          await page.waitForFunction(el => el.scrollTop > 0, await list.elementHandle(), { timeout: 2000 });
+          assert.ok(await scrollSeriesList(list, () => page.mouse.wheel(0, -120)) < visible.scroll);
+          assert.equal(await scrollSeriesList(list, () => list.press('Home')), 0);
+          assert.ok(await scrollSeriesList(list, () => list.press('ArrowDown')) > 0);
         }
       }
     });
@@ -409,5 +455,108 @@ export function registerChartVisualTests(openApp) {
     await page.setViewportSize({ width: 1320, height: 900 });
     await next.waitFor({ state: 'hidden' });
     assert.deepEqual((await entries()).sort(), labels.sort());
+  });
+
+  test('chart visuals · Top Lenses keys stay within the plot in both breakdowns', async t => {
+    const page = await openApp(t, '#/gear?sample=1', { viewport: { width: 390, height: 844 } });
+    const panel = card(page, 'Top Lenses');
+    const plot = panel.locator('.chart-host');
+    const breakdown = panel.getByRole('group', { name: 'Top lenses breakdown' });
+    for (const width of [390, 1320]) {
+      await page.setViewportSize({ width, height: 844 });
+      for (const mode of ['Camera', 'Focal range']) {
+        await breakdown.getByRole('button', { name: mode, exact: true }).click();
+        await panel.getByTitle('Save chart screenshot (PNG)').and(page.locator(':enabled')).waitFor();
+        const frame = await painted(plot);
+        const legend = await plot.evaluate(async el => {
+          const { echarts } = await import('/src/lib/echartsCore.ts');
+          return echarts.getInstanceByDom(el).getOption().legend.flatMap(row => row.data);
+        });
+        const labels = frame.labels.filter(({ text }) => legend.includes(text));
+        assert.equal(labels.length, legend.length);
+        inside(frame, labels);
+      }
+    }
+  });
+
+  test('chart visuals · mobile PNGs identify all series and preserve visibility across legend pages', async t => {
+    const page = await openApp(t, sample, { viewport: { width: 390, height: 844 } });
+    const panel = card(page, 'Shots per Year by Camera Model');
+    const plot = panel.locator('.chart-host');
+    const next = panel.getByRole('button', { name: 'Next legend page' });
+    const previous = panel.getByRole('button', { name: 'Previous legend page' });
+    const capture = async () => {
+      // Record text actually painted during the download. The live chart has
+      // a different canvas, and does not paint inside the export call.
+      const capture = await page.evaluateHandle(() => {
+        const paints = [];
+        const canvas = CanvasRenderingContext2D.prototype;
+        const fill = canvas.fillText;
+        canvas.fillText = function (text, x, y, ...rest) {
+          const transform = this.getTransform();
+          const point = transform.transformPoint({ x, y });
+          paints.push({ text, x: point.x, y: point.y, canvasHeight: this.canvas.height,
+            right: point.x + this.measureText(text).width * transform.a });
+          fill.call(this, text, x, y, ...rest);
+        };
+        return { paints, restore: () => { canvas.fillText = fill; } };
+      });
+      try {
+        const [file] = await Promise.all([
+          page.waitForEvent('download'),
+          panel.getByRole('button', { name: /screenshot as PNG/ }).click(),
+        ]);
+        const png = await readFile(await file.path());
+        const labels = await capture.evaluate(({ paints }, height) =>
+          paints.filter(item => item.canvasHeight >= height / 2), png.readUInt32BE(20));
+        return { png, labels };
+      } finally {
+        await capture.evaluate(({ restore }) => restore());
+        await capture.dispose();
+      }
+    };
+
+    const liveFrame = await painted(plot);
+    await next.waitFor();
+    const first = await capture();
+    assert.equal(await previous.isEnabled(), false);
+    await next.click();
+    const secondFrame = await painted(plot);
+    const second = await capture();
+    assert.equal(await previous.isEnabled(), true);
+    assert.deepEqual(first.png, second.png);
+    const names = new Set([...liveFrame.labels, ...secondFrame.labels].map(({ text }) => text).filter(text => /[A-Za-z]/.test(text)));
+    const key = second.labels.filter(({ text }) => names.has(text));
+    assert.deepEqual(new Set(key.map(({ text }) => text)), names);
+    assert.equal(names.size, 7);
+    const width = second.png.readUInt32BE(16);
+    const height = second.png.readUInt32BE(20);
+    assert.ok(height > liveFrame.height * 2);
+    for (const item of key) {
+      assert.ok(item.x >= 0 && item.right <= width && item.y >= 0 && item.y < height, JSON.stringify(item));
+    }
+
+    const hidden = liveFrame.labels.find(({ text }) => names.has(text)).text;
+    await previous.click();
+    await plot.evaluate(async (el, name) => {
+      const { echarts } = await import('/src/lib/echartsCore.ts');
+      echarts.getInstanceByDom(el).dispatchAction({ type: 'legendToggleSelect', name });
+    }, hidden);
+    const hiddenFirst = await capture();
+    await next.click();
+    const hiddenSecond = await capture();
+    assert.notDeepEqual(hiddenFirst.png, first.png);
+    assert.deepEqual(hiddenFirst.png, hiddenSecond.png);
+    assert.equal(await previous.isEnabled(), true);
+    const visibleImage = await decodePng(page, first.png);
+    const hiddenImage = await decodePng(page, hiddenSecond.png);
+    const plotChanged = await visibleImage.evaluate((visible, { hidden, width, plotHeight }) => {
+      const a = visible.getImageData(0, 0, width, plotHeight).data;
+      const b = hidden.getImageData(0, 0, width, plotHeight).data;
+      return a.some((value, index) => value !== b[index]);
+    }, { hidden: hiddenImage, width, plotHeight: (liveFrame.height - 100) * 2 });
+    assert.ok(plotChanged, 'hiding a series must change the bars as well as the legend');
+    await visibleImage.dispose();
+    await hiddenImage.dispose();
   });
 }

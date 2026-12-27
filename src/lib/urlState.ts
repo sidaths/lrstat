@@ -1,36 +1,41 @@
 import type {
-  CleanupRules, ExplorerChartConfig, ExplorerViewConfig, GlobalFilters, GpsViewportBounds, MetricKey,
+  CleanupRules, ColorScaleMode, ExplorerChartConfig, ExplorerViewConfig, GlobalFilters, GpsViewportBounds, MetricKey, SavedChart,
 } from '../types/photo';
-import { ACTIVITY_TYPES } from '../types/photo';
+import { ACTIVITY_TYPES, CALENDAR_OPENINGS } from '../types/photo';
 import { DEFAULT_VIEW_LABELS, MAX_CHART_VIEWS, selectChartView, validViewLabels } from './chartViews';
 import { canFilterClockResets, createDefaultFilters } from './catalogFilters';
+import { DEVELOP_KPI_KEYS } from './developKpis';
+import { BUILT_IN_DASHBOARDS, isNamedDashboardId } from './dashboards';
 import { EDIT_FEATURE_DEFS } from './editFeatures';
 import { DEFAULT_CALENDAR_BREAKDOWNS, validCalendarPeriod } from './activityCalendar';
 import {
   CHART_TYPES, CROP_METRICS, DEFAULT_EXPLORER_CONFIG, READABLE_DIMENSIONS, METRICS, SORT_ORDERS,
 } from './explorerOptions';
 import {
-  canOrderExplorerSeries, configureExplorer, explorerLimitTarget, SERIES_ORDERS, supportsBreakdown,
-  usesSeparateExplorerCategoryLimit, validCalendarBreakdown, validDevelopTool, validGroupSize,
+  canOrderExplorerSeries, configureExplorer, explorerLimitTarget, SERIES_ORDERS,
+  DEFAULT_GROUP_SIZE, supportsBreakdown, supportsGroupSize, supportsUnratedExclusion,
+  usesSeparateExplorerCategoryLimit, validCalendarBreakdown, validGroupSize, validHeatmapLimit,
 } from './explorerRules';
+import { selectedDevelopTools, validDevelopTool, validDevelopTools } from './developToolSelection';
 import {
-  compressYearRuns, createDateFilters, dateBoundsError, hasDateFilter, isDateFilterYear, yearSetFilter,
+  DATE_PRESETS, compressYearRuns, createDateFilters, dateBoundsError, hasDateFilter, isDateFilterYear,
+  validActivityRange, yearSetFilter,
 } from './dateFilters';
 import { isMedianChoice } from './medianRules';
-import type { CullingRate } from './metrics';
+import { isActivityMetric, type CullingRate } from './metrics';
 
 export const TAB_TITLES = {
-  overview: 'Overview', gear: 'Gear & Optics', travel: 'Travel & Map',
-  culling: 'Culling & Tags', develop: 'Develop & AI', explorer: 'Chart Explorer',
+  overview: BUILT_IN_DASHBOARDS.overview.title, gear: BUILT_IN_DASHBOARDS.gear.title, travel: BUILT_IN_DASHBOARDS.travel.title,
+  culling: BUILT_IN_DASHBOARDS.culling.title, develop: BUILT_IN_DASHBOARDS.develop.title, explorer: 'Chart Explorer',
   custom: 'Custom Board', cleanup: 'Cleanup Rules',
 };
-export type ActiveTab = keyof typeof TAB_TITLES;
+export type ActiveTab = keyof typeof TAB_TITLES | `board-${string}`;
 
 // Link values are stable even when a label changes with the media filter.
 // The first entry is the original dashboard and needs no URL parameter.
 const dashboardViews = {
   years: ['overview', 'models', 'brands', 'sensor'],
-  activity: ['overview', 'photos', 'days'],
+  activity: ['overview', 'photos', 'days', 'calendar'],
   lenses: ['gear', 'camera', 'focal', 'year'],
   focal: ['gear', 'total', 'type', 'pick'],
   compensation: ['gear', 'year', 'program', 'metering'],
@@ -38,7 +43,7 @@ const dashboardViews = {
   gps: ['travel', 'gps', 'source'],
   tags: ['culling', 'year', 'flag'],
   collections: ['culling', 'year', 'flag'],
-  crop: ['develop', 'table', 'plot'],
+  crop: ['develop', 'plot', 'table'],
 } satisfies Record<string, [ActiveTab, ...string[]]>;
 export type DashboardViewKey = keyof typeof dashboardViews;
 export type ViewSelections = Partial<Record<DashboardViewKey, number>>;
@@ -48,6 +53,7 @@ export function dashboardKeys(tab: ActiveTab) {
 
 export interface TravelState {
   mode: 'choropleth' | 'gps';
+  colorScale?: ColorScaleMode;
   bounds: GpsViewportBounds | null;
   gpsYearMode: 'stacked_bar' | 'stacked_bar_100';
   breakdownMode: 'gps' | 'source';
@@ -62,6 +68,7 @@ type GearStackedMode = 'stacked_hbar' | 'stacked_hbar_100';
 export interface GearState {
   cameraMode: GearStackedMode;
   lensMode: GearStackedMode;
+  compensationCount?: true;
 }
 
 export interface NavigationState {
@@ -70,6 +77,8 @@ export interface NavigationState {
   sample: boolean;
   filters: GlobalFilters;
   explorer: ExplorerChartConfig;
+  // Browser history may remember which card was opened for editing.
+  explorerSource?: { boardId: string; card: SavedChart; sessionId?: string; saveSequence?: number };
   // A dashboard can seed the live Explorer camera. Never put this in a
   // hash, shared link or saved chart. Only explicit area filters travel.
   explorerCamera?: GpsViewportBounds | null;
@@ -77,9 +86,12 @@ export interface NavigationState {
   gear: GearState;
   cleanup: keyof CleanupRules;
   yearCameraMode: 'stacked_bar' | 'stacked_bar_100';
+  ratingsExcludeUnrated?: true;
   timelineMode: 'line' | 'stacked_bar';
   cameraRate: CullingRate;
   lensRate: CullingRate;
+  cameraRateMinimum?: number;
+  lensRateMinimum?: number;
 }
 
 export function createNavigation(): NavigationState {
@@ -100,13 +112,9 @@ const lists = {
   lens: 'lenses', lbrand: 'lensBrands', 'lens.exclude': 'excludedLenses',
   ltype: 'lensTypes', lspeed: 'lensSpeedClasses', laptype: 'lensApertureTypes',
   lfocal: 'lensFocalClasses', lcov: 'lensFocalCoverages', ltrait: 'lensTraits',
-  country: 'countries', color: 'colorLabels', file: 'fileFormats',
+  country: 'countries', city: 'cities', color: 'colorLabels', file: 'fileFormats',
   fl35: 'focalLength35mmBuckets',
   ap: 'apertureBuckets', iso: 'isoBuckets', shutter: 'shutterBuckets',
-} as const;
-const singleValues = {
-  fl: 'focalLengthBucket',
-  kw: 'keyword', col: 'collection', shoot: 'shootName',
 } as const;
 const matchNone = {
   cam: 'camerasMatchNone', lens: 'lensesMatchNone', sensor: 'sensorFormatsMatchNone',
@@ -114,7 +122,7 @@ const matchNone = {
   ltype: 'lensTypesMatchNone', lspeed: 'lensSpeedClassesMatchNone',
   laptype: 'lensApertureTypesMatchNone', lfocal: 'lensFocalClassesMatchNone',
   lcov: 'lensFocalCoveragesMatchNone', ltrait: 'lensTraitsMatchNone',
-  country: 'countriesMatchNone', file: 'fileFormatsMatchNone', r: 'ratingsMatchNone',
+  country: 'countriesMatchNone', city: 'citiesMatchNone', file: 'fileFormatsMatchNone', r: 'ratingsMatchNone',
   pick: 'picksMatchNone', color: 'colorLabelsMatchNone', feat: 'editFeaturesMatchNone',
   fl35: 'focalLength35mmBucketsMatchNone',
   ap: 'apertureBucketsMatchNone', iso: 'isoBucketsMatchNone', shutter: 'shutterBucketsMatchNone',
@@ -145,7 +153,9 @@ class Writer {
 }
 
 function writeFilters(q: Writer, f: GlobalFilters) {
-  if (f.years.length > 0) {
+  if (f.datePreset) {
+    q.set('d.preset', f.datePreset);
+  } else if (f.years.length > 0) {
     const runs = compressYearRuns(f.years);
     if (runs.length > 0) {
       const tokens = runs.map(([start, end]) => (start === end ? String(start) : `${start}-${end}`));
@@ -157,6 +167,7 @@ function writeFilters(q: Writer, f: GlobalFilters) {
     q.set('y', f.yearFrom === f.yearTo ? String(f.yearFrom) : (f.yearFrom ?? '') + '-' + (f.yearTo ?? ''));
   }
   for (const [key, field] of Object.entries(lists)) {
+    if (key === 'city' && f.citiesMatchNone) continue;
     if ((key === 'fl35' || key === 'ap' || key === 'iso' || key === 'shutter') && f[matchNone[key]]) continue;
     q.list(key, f[field]);
   }
@@ -169,6 +180,7 @@ function writeFilters(q: Writer, f: GlobalFilters) {
   if (f.editStatus === 'edited') q.set('edit', 'yes');
   else if (f.editStatus === 'unedited') q.set('edit', 'no');
   q.list('feat', f.editFeatures);
+  q.list('develop', f.developKpis);
   if (f.onlyHdr) q.set('hdr', '1');
   if (f.onlyBw) q.set('bw', '1');
   if (f.media === 'all' && !f.excludeVirtualCopies) {
@@ -182,7 +194,11 @@ function writeFilters(q: Writer, f: GlobalFilters) {
   }
   if (!f.excludeInvalidDates) q.set('invdate', '1');
   if (f.includeSuspectedClockResets) q.set('resets', '1');
-  for (const [key, field] of Object.entries(singleValues)) q.set(key, f[field]);
+  q.set('fl', f.focalLengthBucket);
+  // Keep each name in its own parameter so legacy single names can contain commas.
+  for (const keyword of canonical(f.keywords)) q.set('kw', keyword);
+  q.set('col', f.collection);
+  for (const shoot of canonical(f.shootNames)) q.set('shoot', shoot);
   q.list('none', Object.entries(matchNone).filter(([, field]) => f[field]).map(([key]) => key));
 }
 
@@ -207,6 +223,7 @@ function writeExplorerView(q: Writer, c: ExplorerViewConfig, prefix: ExplorerVie
   if (c.chartType === 'calendar') {
     q.set(`${prefix}.activity`, c.calendarMetric ?? 'captures', 'captures');
     if (validCalendarPeriod(c.calendarPeriod)) q.set(`${prefix}.period`, c.calendarPeriod);
+    if (c.calendarOpen && CALENDAR_OPENINGS.includes(c.calendarOpen)) q.set(`${prefix}.open`, c.calendarOpen);
     for (const activity of ACTIVITY_TYPES) {
       const breakdown = c.calendarBreakdowns?.[activity];
       if (validCalendarBreakdown(activity, breakdown)) {
@@ -216,7 +233,11 @@ function writeExplorerView(q: Writer, c: ExplorerViewConfig, prefix: ExplorerVie
   } else {
     writeExplorerFields(q, c, prefix, markUnavailable);
   }
-  if (c.colorScale === 'linear') q.set(`${prefix}.scale`, 'linear');
+  if (validActivityRange(c.activityRange)) {
+    q.set(`${prefix}.from`, c.activityRange.from);
+    q.set(`${prefix}.to`, c.activityRange.to);
+  }
+  if (c.colorScale === 'linear' || (c.chartType === 'world_map' && c.colorScale === 'log')) q.set(`${prefix}.scale`, c.colorScale);
   if (isMedianChoice(c, c.median)) q.set(`${prefix}.median`, c.median);
 }
 
@@ -227,19 +248,38 @@ function writeExplorerFields(q: Writer, c: ExplorerViewConfig, prefix: ExplorerV
   if (c.chartType === 'scatter') {
     const y = c.yMetric && linkMetrics.includes(c.yMetric) ? c.yMetric : markUnavailable ? unavailableMetric : null;
     q.set(`${prefix}.ym`, y);
-    if (validGroupSize(c.minGroupSize)) q.set(`${prefix}.min`, String(c.minGroupSize), '1');
+  }
+  if (supportsGroupSize(c) && (c.minGroupSize === undefined || validGroupSize(c.minGroupSize))) {
+    q.set(`${prefix}.min`, String(c.minGroupSize ?? DEFAULT_GROUP_SIZE), String(DEFAULT_GROUP_SIZE));
+    if (c.showThreshold) q.set(`${prefix}.showmin`, '1');
+  }
+  if (c.chartType === 'scatter') {
     if (c.scatterRank === 'cropped') q.set(`${prefix}.rank`, 'cropped');
     if (c.scatterView === 'table') q.set(`${prefix}.display`, 'table');
   }
+  if (supportsUnratedExclusion(c)) {
+    if (c.excludeUnrated) q.set(`${prefix}.rated`, '1');
+    if (c.showExcludeUnrated) q.set(`${prefix}.showrated`, '1');
+  }
   q.set(`${prefix}.x`, c.xDim, d.xDim);
-  if (c.chartType === 'heatmap') q.set(`${prefix}.y`, c.yDim, d.yDim);
+  if (c.chartType === 'heatmap') {
+    q.set(`${prefix}.y`, c.yDim, d.yDim);
+    if (validHeatmapLimit(c.heatmapXLimit)) q.set(`${prefix}.hx`, String(c.heatmapXLimit));
+    if (validHeatmapLimit(c.heatmapYLimit)) q.set(`${prefix}.hy`, String(c.heatmapYLimit));
+    q.set(`${prefix}.hxs`, c.heatmapXOrder ?? null, 'dim_asc');
+    q.set(`${prefix}.hys`, c.heatmapYOrder ?? null, 'dim_asc');
+  }
   else if (supportsBreakdown(c.chartType)) {
     q.set(`${prefix}.by`, c.breakdownDim, d.breakdownDim);
     if (target === 'series' && c.showUnknownBreakdown) q.set(`${prefix}.bunk`, '1');
   }
   const metric = linkMetrics.includes(c.metric) ? c.metric : markUnavailable ? unavailableMetric : null;
   q.set(`${prefix}.m`, metric, d.metric);
-  if (metric === 'develop_actions' && validDevelopTool(c.developTool)) q.set(`${prefix}.tool`, c.developTool);
+  if (metric === 'develop_actions') {
+    const tools = selectedDevelopTools(c);
+    if (tools.length === 1) q.set(`${prefix}.tool`, tools[0]);
+    else q.list(`${prefix}.tools`, tools);
+  }
   if (target === 'series' || (target === 'categories' && !separate)) {
     if (c.topMode === 'percentile') q.set(`${prefix}.top`, (c.topPercentile ?? 90) + 'p');
     else if (c.topMode === 'all') q.set(`${prefix}.top`, 'all');
@@ -249,6 +289,7 @@ function writeExplorerFields(q: Writer, c: ExplorerViewConfig, prefix: ExplorerV
     if (c.xTopMode === 'percentile') q.set(`${prefix}.xtop`, (c.xTopPercentile ?? 90) + 'p');
     else if (c.xTopN !== undefined) q.set(`${prefix}.xtop`, String(c.xTopN));
   }
+  if (c.chartType === 'pie' && c.pieRemainder) q.set(`${prefix}.other`, '1');
   q.set(`${prefix}.sort`, c.sortOrder, d.sortOrder);
   if (c.seriesOrder && SERIES_ORDERS.includes(c.seriesOrder) && canOrderExplorerSeries(c)) {
     q.set(`${prefix}.series`, c.seriesOrder);
@@ -279,7 +320,7 @@ export function explorerPanelKey(config: ExplorerChartConfig): string {
   return q.parts.join('&');
 }
 
-export function formatHash(s: NavigationState, { markUnavailable = false } = {}): string {
+export function formatHash(s: NavigationState, { markUnavailable = false, explicitOverview = false } = {}): string {
   const q = new Writer();
   if (s.sample) q.set('sample', '1');
   writeFilters(q, s.filters);
@@ -293,6 +334,7 @@ export function formatHash(s: NavigationState, { markUnavailable = false } = {})
     case 'cleanup': q.set('v.field', cleanupKeys[s.cleanup], 'cam'); break;
     case 'travel':
       q.set('v.map', s.travel.mode, 'choropleth');
+      q.set('v.scale', s.travel.colorScale ?? 'adaptive', 'adaptive');
       q.bounds('v.view', s.travel.bounds);
       if (s.travel.gpsYearMode === 'stacked_bar') q.set('v.year', 'count');
       if (s.travel.breakdownMode === 'source') q.set('v.by', 'source');
@@ -300,29 +342,37 @@ export function formatHash(s: NavigationState, { markUnavailable = false } = {})
     case 'gear':
       if (s.gear.cameraMode === 'stacked_hbar_100') q.set('v.cam', 'pct');
       if (s.gear.lensMode === 'stacked_hbar_100') q.set('v.lens', 'pct');
+      if (s.gear.compensationCount) q.set('v.comp.scale', 'count');
       break;
     case 'culling':
       if (s.cameraRate === 'rated_3_plus_rate') q.set('v.cam', 'stars');
       if (s.lensRate === 'rated_3_plus_rate') q.set('v.lens', 'stars');
+      if (validGroupSize(s.cameraRateMinimum)) q.set('v.cam.min', String(s.cameraRateMinimum), String(DEFAULT_GROUP_SIZE));
+      if (validGroupSize(s.lensRateMinimum)) q.set('v.lens.min', String(s.lensRateMinimum), String(DEFAULT_GROUP_SIZE));
       break;
     case 'overview':
       if (s.yearCameraMode === 'stacked_bar_100') q.set('v.year', 'pct');
       break;
     case 'develop': q.set('v.timeline', s.timelineMode, 'line'); break;
   }
-  if (s.tab === 'overview' && !q.parts.length) return '';
+  if ((s.tab === 'overview' || s.tab === 'culling') && s.ratingsExcludeUnrated) q.set('v.rated', '1');
+  if (s.tab === 'overview' && !q.parts.length && !explicitOverview) return '';
   return '#/' + s.tab + (q.parts.length ? '?' + q.parts.join('&') : '');
 }
 
 export function formatViewLinkHash(state: NavigationState, includePrivateDetails = false): string {
-  if (includePrivateDetails) return formatHash(state);
-  const { viewSwitch, ...view } = state.explorer;
+  if (includePrivateDetails) return formatHash(state, { explicitOverview: true });
+  const { viewSwitch, activityRange: _range, ...view } = state.explorer;
   const explorer = viewSwitch?.alternates.length
-    ? { ...view, viewSwitch: { ...viewSwitch, labels: DEFAULT_VIEW_LABELS.slice(0, viewSwitch.alternates.length + 1) } }
+    ? { ...view, viewSwitch: {
+      active: viewSwitch.active,
+      alternates: viewSwitch.alternates.map(({ activityRange, ...rest }) => rest),
+      labels: DEFAULT_VIEW_LABELS.slice(0, viewSwitch.alternates.length + 1),
+    } }
     : view;
   return formatHash({
     ...state, explorer, filters: createDefaultFilters(), travel: { ...state.travel, bounds: null },
-  });
+  }, { explicitOverview: true });
 }
 
 // Split raw list delimiters before decoding, so a literal comma, plus or
@@ -342,13 +392,13 @@ class Reader {
     }
   }
 
-  take(key: string, list = false): string[] {
+  take(key: string, mode: 'single' | 'list' | 'repeat' = 'single'): string[] {
     const raw = this.pending.get(key);
     if (!raw) return [];
     this.pending.delete(key);
-    if (!list && raw.length !== 1) { this.warning = true; return []; }
+    if (mode === 'single' && raw.length !== 1) { this.warning = true; return []; }
     const result: string[] = [];
-    for (const part of list ? raw.flatMap(s => s.split(',')) : raw) {
+    for (const part of mode === 'list' ? raw.flatMap(s => s.split(',')) : raw) {
       try {
         const value = decodeURIComponent(part.replace(/\+/g, ' '));
         if (value && !value.includes('\0')) result.push(value);
@@ -371,7 +421,7 @@ class Reader {
   flag(key: string, on = '1') { return this.choice(key, [on], '') === on; }
 
   members<T extends string>(key: string, allowed: readonly T[]): T[] {
-    return canonical(this.take(key, true)).filter((v): v is T => {
+    return canonical(this.take(key, 'list')).filter((v): v is T => {
       if (allowed.some(x => x === v)) return true;
       this.warning = true;
       return false;
@@ -448,12 +498,17 @@ function readFilters(q: Reader): GlobalFilters {
       Object.assign(f, createDateFilters({ dateFrom: from, dateTo: to }));
     }
   }
-  for (const [key, field] of Object.entries(lists)) f[field] = canonical(q.take(key, true));
+  const datePreset = q.choice('d.preset', DATE_PRESETS, '');
+  if (datePreset) {
+    if (hasDateFilter(f)) q.warning = true;
+    Object.assign(f, createDateFilters({ datePreset }));
+  }
+  for (const [key, field] of Object.entries(lists)) f[field] = canonical(q.take(key, 'list'));
   const gps = q.choice('gps', ['yes', 'no'], '');
   if (gps) f.gps = gps === 'yes' ? 'with_gps' : 'without_gps';
   f.includeOfflineGps = !q.flag('offgps', '0');
   f.locationBounds = q.bounds('bbox');
-  const ratings = canonical(q.take('r', true));
+  const ratings = canonical(q.take('r', 'list'));
   if (ratings.length === 1 && /^[1-5]-$/.test(ratings[0])) f.minRating = Number(ratings[0][0]);
   else if (ratings.every(r => /^[0-5]$/.test(r))) f.ratings = ratings.length === 6 ? [] : ratings.map(Number);
   else q.warning = true;
@@ -463,6 +518,7 @@ function readFilters(q: Reader): GlobalFilters {
   const edit = q.choice('edit', ['yes', 'no'], '');
   if (edit) f.editStatus = edit === 'yes' ? 'edited' : 'unedited';
   f.editFeatures = q.members('feat', EDIT_FEATURE_DEFS.map(d => d.key));
+  f.developKpis = q.members('develop', DEVELOP_KPI_KEYS);
   f.onlyHdr = q.flag('hdr');
   f.onlyBw = q.flag('bw');
   // A copy belongs to a photo or a video. "vc" modifies those media types
@@ -488,7 +544,10 @@ function readFilters(q: Reader): GlobalFilters {
     f.includeSuspectedClockResets = false;
     q.warning = true;
   }
-  for (const [key, field] of Object.entries(singleValues)) f[field] = q.one(key);
+  f.focalLengthBucket = q.one('fl');
+  f.keywords = canonical(q.take('kw', 'repeat'));
+  f.collection = q.one('col');
+  f.shootNames = canonical(q.take('shoot', 'repeat'));
   return f;
 }
 
@@ -498,16 +557,27 @@ export function readSelectionFilters(key: string): GlobalFilters | null {
   return reader.warning || reader.pending.size ? null : filters;
 }
 
+function readActivityRange(q: Reader, prefix: ExplorerViewPrefix, view: ExplorerViewConfig) {
+  const range = { from: q.one(`${prefix}.from`), to: q.one(`${prefix}.to`) };
+  if (!range.from && !range.to) return;
+  if (validActivityRange(range)) view.activityRange = range;
+  else q.warning = true;
+}
+
 function readExplorerView(q: Reader, prefix: ExplorerViewPrefix): ExplorerViewConfig {
   const c: ExplorerViewConfig = { ...DEFAULT_EXPLORER_CONFIG };
   c.chartType = q.choice(`${prefix}.type`, CHART_TYPES, c.chartType);
   if (c.chartType === 'gps_clusters') return configureExplorer(c);
-  if (q.flag(`${prefix}.scale`, 'linear')) c.colorScale = 'linear';
+  const colorScale = q.choice(`${prefix}.scale`, c.chartType === 'world_map' ? ['linear', 'log'] : ['linear'], 'adaptive');
+  if (colorScale !== 'adaptive') c.colorScale = colorScale;
   if (c.chartType === 'calendar') {
     c.calendarMetric = q.choice(`${prefix}.activity`, ACTIVITY_TYPES, 'captures');
+    if (c.calendarMetric !== 'captures') readActivityRange(q, prefix, c);
     const period = q.one(`${prefix}.period`);
     if (validCalendarPeriod(period)) c.calendarPeriod = period;
     else if (period !== null) q.warning = true;
+    const opening = q.choice(`${prefix}.open`, CALENDAR_OPENINGS, '');
+    if (opening) c.calendarOpen = opening;
     const calendarBreakdowns: NonNullable<ExplorerViewConfig['calendarBreakdowns']> = {};
     const legacy = q.one(`${prefix}.by`);
     if (validCalendarBreakdown(c.calendarMetric, legacy)) calendarBreakdowns[c.calendarMetric] = legacy;
@@ -521,27 +591,51 @@ function readExplorerView(q: Reader, prefix: ExplorerViewPrefix): ExplorerViewCo
     return configureExplorer(c);
   }
   c.xDim = q.choice(`${prefix}.x`, READABLE_DIMENSIONS, c.xDim);
-  if (c.chartType === 'heatmap') c.yDim = q.choice(`${prefix}.y`, READABLE_DIMENSIONS, c.yDim);
+  if (c.chartType === 'heatmap') {
+    c.yDim = q.choice(`${prefix}.y`, READABLE_DIMENSIONS, c.yDim);
+    for (const [suffix, key] of [['hx', 'heatmapXLimit'], ['hy', 'heatmapYLimit']] as const) {
+      const value = q.one(`${prefix}.${suffix}`);
+      if (value === null) continue;
+      if (/^\d{1,2}$/.test(value) && validHeatmapLimit(Number(value))) c[key] = Number(value);
+      else q.warning = true;
+    }
+    c.heatmapXOrder = q.choice(`${prefix}.hxs`, SORT_ORDERS, 'dim_asc');
+    c.heatmapYOrder = q.choice(`${prefix}.hys`, SORT_ORDERS, 'dim_asc');
+  }
   else if (supportsBreakdown(c.chartType)) {
     c.breakdownDim = q.choice(`${prefix}.by`, [...READABLE_DIMENSIONS, 'none'] as const, c.breakdownDim);
     if (q.flag(`${prefix}.bunk`)) c.showUnknownBreakdown = true;
   }
   // Preserve the existing explanation for legacy saved charts opened in Explorer.
   c.metric = q.choice(`${prefix}.m`, readableMetrics, c.metric);
+  if (supportsUnratedExclusion(c)) {
+    if (q.flag(`${prefix}.rated`)) c.excludeUnrated = true;
+    if (q.flag(`${prefix}.showrated`)) c.showExcludeUnrated = true;
+  }
+  if (isActivityMetric(c.metric)) readActivityRange(q, prefix, c);
   if (c.metric === 'develop_actions') {
     const tool = q.one(`${prefix}.tool`);
     if (validDevelopTool(tool)) c.developTool = tool;
     else if (tool !== null) q.warning = true;
+    const tools = q.take(`${prefix}.tools`, 'list');
+    if (tools.length) {
+      if (validDevelopTools(tools)) {
+        if (c.developTool) q.warning = true;
+        c.developTools = tools;
+      } else q.warning = true;
+    }
+  }
+  if (supportsGroupSize(c)) {
+    c.minGroupSize = readMinimumGroupSize(q, `${prefix}.min`) ?? DEFAULT_GROUP_SIZE;
+    if (q.flag(`${prefix}.showmin`)) c.showThreshold = true;
   }
   if (c.chartType === 'scatter') {
     c.yMetric = q.choice(`${prefix}.ym`, readableMetrics, c.metric === 'pick_rate' ? 'count' : 'pick_rate');
-    const size = q.one(`${prefix}.min`);
-    if (size && /^\d+$/.test(size) && validGroupSize(Number(size))) c.minGroupSize = Number(size);
-    else if (size) q.warning = true;
     if (q.flag(`${prefix}.rank`, 'cropped')) c.scatterRank = 'cropped';
     if (q.flag(`${prefix}.display`, 'table')) c.scatterView = 'table';
   }
   c.sortOrder = q.choice(`${prefix}.sort`, SORT_ORDERS, c.sortOrder);
+  if (c.chartType === 'pie' && q.flag(`${prefix}.other`)) c.pieRemainder = true;
   c.hideUnknown = !q.flag(`${prefix}.unk`);
   const config = configureExplorer(c);
   const seriesOrder = q.choice(`${prefix}.series`, SERIES_ORDERS, '');
@@ -577,6 +671,14 @@ function readExplorerView(q: Reader, prefix: ExplorerViewPrefix): ExplorerViewCo
   return config;
 }
 
+function readMinimumGroupSize(q: Reader, key: string): number | undefined {
+  const raw = q.one(key);
+  if (raw === null) return;
+  const size = Number(raw);
+  if (/^\d+$/.test(raw) && validGroupSize(size)) return size;
+  q.warning = true;
+}
+
 function readExplorer(q: Reader): ExplorerChartConfig {
   const config = readExplorerView(q, 'e');
   const selected = q.choice('e.view', viewPositions, '');
@@ -610,6 +712,7 @@ export function parseUrlState(hash: string) {
   const q = new Reader(query.join('?'));
   const state = createNavigation();
   if (path && Object.hasOwn(TAB_TITLES, path)) state.tab = path as ActiveTab;
+  else if (isNamedDashboardId(path)) state.tab = path;
   else if (path) q.warning = true;
   state.sample = q.flag('sample');
   state.filters = readFilters(q);
@@ -628,19 +731,27 @@ export function parseUrlState(hash: string) {
       else if (field) q.warning = true;
       break;
     }
-    case 'travel':
+    case 'travel': {
       if (q.flag('v.map', 'gps')) state.travel.mode = 'gps';
+      const colorScale = q.choice('v.scale', ['linear', 'log'], 'adaptive');
+      if (colorScale !== 'adaptive') state.travel.colorScale = colorScale;
       state.travel.bounds = q.bounds('v.view');
       if (q.flag('v.year', 'count')) state.travel.gpsYearMode = 'stacked_bar';
       if (q.flag('v.by', 'source')) state.travel.breakdownMode = 'source';
       break;
+    }
     case 'gear':
       if (q.flag('v.cam', 'pct')) state.gear.cameraMode = 'stacked_hbar_100';
       if (q.flag('v.lens', 'pct')) state.gear.lensMode = 'stacked_hbar_100';
+      if (q.flag('v.comp.scale', 'count')) state.gear.compensationCount = true;
       break;
     case 'culling':
       if (q.flag('v.cam', 'stars')) state.cameraRate = 'rated_3_plus_rate';
       if (q.flag('v.lens', 'stars')) state.lensRate = 'rated_3_plus_rate';
+      for (const [key, field] of [['v.cam.min', 'cameraRateMinimum'], ['v.lens.min', 'lensRateMinimum']] as const) {
+        const size = readMinimumGroupSize(q, key);
+        if (size !== undefined) state[field] = size;
+      }
       break;
     case 'overview':
       if (q.flag('v.year', 'pct')) state.yearCameraMode = 'stacked_bar_100';
@@ -649,5 +760,6 @@ export function parseUrlState(hash: string) {
       if (q.flag('v.timeline', 'stacked_bar')) state.timelineMode = 'stacked_bar';
       break;
   }
-  return { state, warning: q.warning || q.pending.size > 0 };
+  if ((state.tab === 'overview' || state.tab === 'culling') && q.flag('v.rated')) state.ratingsExcludeUnrated = true;
+  return { state, explicitPage: Boolean(path), warning: q.warning || q.pending.size > 0 };
 }

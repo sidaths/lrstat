@@ -1,12 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
-import type { CleanupRules, FieldCleanupRules, LensProfile, SnapshotMetadata, WorkspaceConfig } from '../types/photo';
+import type { CleanupRules, FieldCleanupRules, GlobalFilters, LensProfile, SnapshotMetadata, WorkspaceConfig } from '../types/photo';
 import { decisionsFor, prepareCatalog, type Catalog, type CatalogSource } from './catalogSources';
-import type { FilterGain } from './cleanupFilterImpact';
-import { filterKey } from './urlState';
+import {
+  applyActiveFilterRepair, applySavedFilterRepairs, StaleRenameFilterCheck, type FilterGain, type FilterRepair,
+  type RenameFilterCheck, type RenameFilterPlan,
+} from './cleanupFilterImpact';
+import { filterKey, readSelectionFilters } from './urlState';
 import { queryReviewValues, type ReviewField, type ReviewRow } from './cleanupReview';
 import { InvalidCleanupRules, needsCleanupPreflight } from './cleanupValidation';
 import type { DuckDbEngine, ParquetLoadStage } from './duckdbEngine';
 import { loadCatalogEngine } from './catalogAnalytics';
+import { recordCardRemoval, type RemovedDashboardCard } from './customBoardLayout';
 import { lensSpecKey, normalizeLensSpecOverrides, type LensSpecOverride } from './lensSpecOverrides';
 import { normalizeLensProfiles } from './lensProfiles';
 import { perfMonitor } from './perfMonitor';
@@ -14,9 +18,12 @@ import { localSnapshotStore, type PublicationGuard, type SnapshotLoadProgress } 
 import { parseThemePreference, WORKSPACE_STORAGE_KEY } from './theme';
 import type { useNavigationState } from './useNavigationState';
 import {
-  mergeWorkspaceEdit, preferencePatch, withWorkspaceLock, workspaceWrite, type PreferenceUpdate,
+  mergeWorkspaceEdit, preferencePatch, STALE_REPLACEMENT, syncPreferences, withWorkspaceLock, workspaceWrite,
+  type PreferenceUpdate,
 } from './workspacePublication';
-import { loadWorkspace, parseWorkspaceImport, readSavedSelections, recoverySource, saveWorkspace } from './workspaceStore';
+import {
+  loadWorkspace, parseWorkspaceImport, parseWorkspaceJson, recoverySource, restoreWorkspace, saveWorkspace,
+} from './workspaceStore';
 
 export interface BootLoadState {
   phase: 'sample' | 'searching' | 'found' | 'reading_cache' | ParquetLoadStage;
@@ -40,6 +47,8 @@ export interface CleanupReceipt extends HistoryStep {
   edit: CleanupEdit;
   rows: ReviewRow[];
   previous: FieldCleanupRules;
+  repair?: FilterRepair;
+  activeRepairSkipped?: boolean;
   impact?: { selection: string; gains: FilterGain[] };
 }
 
@@ -56,6 +65,23 @@ export interface LensReceipt extends HistoryStep, LensEdit {
 }
 
 type PendingReceipt = Omit<CleanupReceipt, 'revision'> | Omit<LensReceipt, 'revision'>;
+
+function sameCleanupInputs(before: WorkspaceConfig, after: WorkspaceConfig) {
+  const inputs = (workspace: WorkspaceConfig) => [workspace.cleanupRules, workspace.lensProfiles, workspace.lensSpecs];
+  return JSON.stringify(inputs(before)) === JSON.stringify(inputs(after));
+}
+
+function syncSessionPreferences(previous: WorkspaceConfig, latest: WorkspaceConfig) {
+  if (sameCleanupInputs(restoreWorkspace(previous), latest)) return syncPreferences(previous, latest);
+  // The storage event can arrive before the source tab's DuckDB commit.
+  // Keep a changed selection paired with the cleanup revision in this tab.
+  const retained = new Map(previous.savedSelections?.map(selection => [selection.id, selection]));
+  const savedSelections = latest.savedSelections?.map(selection => {
+    const current = retained.get(selection.id);
+    return current && current.filterKey !== selection.filterKey ? current : selection;
+  });
+  return syncPreferences(previous, { ...latest, savedSelections });
+}
 
 function cacheProgress(event: SnapshotLoadProgress): BootLoadState {
   const { phase, metadata, bytesTotal, bytesLoaded } = event;
@@ -85,13 +111,31 @@ export interface WorkspaceRecovery {
   error?: string;
 }
 
+export interface WorkspaceImportPreview {
+  current: WorkspaceConfig;
+  next: WorkspaceConfig;
+  original: string;
+  temporary: boolean;
+}
+
 // One session owns the live DuckDB worker, cache publication, workspace and
 // revision. Views read the engine, but only this hook replaces its contents.
 export function useCatalogSession(
-  { state, bindCatalog, refreshGear }: Navigation,
+  { state, bindCatalog, refreshGear, getFilters, replaceFilters, captureFilterEntry }: Navigation,
   loadCatalogControls: () => Promise<void>
 ) {
   const [workspace, setWorkspace] = useState(loadWorkspace);
+  const [filterUrlUpdateFailed, setFilterUrlUpdateFailed] = useState(false);
+  const [externalWorkspace, setExternalWorkspace] = useState<WorkspaceConfig>();
+  const [removedCards, setRemovedCards] = useState<RemovedDashboardCard[]>([]);
+  useEffect(() => {
+    setRemovedCards(previous => {
+      const active = previous.filter(({ boardId, chart }) =>
+        workspace.dashboards.some(board => board.id === boardId) &&
+        !workspace.dashboards.some(board => board.charts.some(item => item.id === chart.id)));
+      return active.length === previous.length ? previous : active;
+    });
+  }, [workspace.dashboards]);
   const [recovery, setRecovery] = useState<WorkspaceRecovery>();
   const hasTemporaryWorkspace = Boolean(recovery);
   const [catalog, setCatalog] = useState<Catalog | null>(null);
@@ -104,6 +148,7 @@ export function useCatalogSession(
   const committedRevision = useRef(0);
   const [operation, setOperation] = useState<Operation | null>('boot');
   const pending = useRef(false);
+  const pendingFilterCheck = useRef<Promise<unknown> | undefined>(undefined);
   const [bootState, setBootState] = useState<BootLoadState>(() => state.sample
     ? { phase: 'sample', percent: null, statusMessage: 'Loading sample catalog...' }
     : cacheProgress({ phase: 'searching' }));
@@ -119,12 +164,13 @@ export function useCatalogSession(
 
   // React disables controls on the next render. Also guard synchronous
   // re-entry, including actions in dialogs outside the inert page.
-  async function run(op: Operation, action: () => Promise<void>) {
+  async function run<T>(op: Operation, action: () => Promise<T>): Promise<T> {
     if (pending.current) throw new Error('Another catalog change is in progress.');
     pending.current = true;
     setOperation(op);
     try {
-      await action();
+      if (pendingFilterCheck.current) await pendingFilterCheck.current.catch(() => {});
+      return await action();
     } finally {
       pending.current = false;
       setOperation(null);
@@ -230,7 +276,7 @@ export function useCatalogSession(
           setRecovery({ ...recovery, error: 'The saved workspace changed in another tab. Export your edits before reloading.' });
           return;
         }
-        if (!saveWorkspace(workspace)) throw new Error();
+        workspaceWrite().save(workspace);
         setRecovery(undefined);
       }));
       return;
@@ -288,25 +334,50 @@ export function useCatalogSession(
     });
   }
 
+  async function prepareWorkspaceImport(file: File, guard?: PublicationGuard): Promise<WorkspaceImportPreview> {
+    return run('workspace', async () => {
+      const json = await file.text();
+      guard?.check();
+      const temporary = Boolean(recovery && !recovery.source);
+      const { current, original } = temporary
+        ? { current: workspace, original: JSON.stringify(workspace) }
+        : await withWorkspaceLock(() => workspaceWrite());
+      const next = parseWorkspaceImport(json, current);
+      const engine = await loadCatalogEngine();
+      await engine.validateWorkspaceRules(next.cleanupRules, decisionsFor(catalog?.id ?? '', next.lensProfiles));
+      guard?.check();
+      return { current, next, original, temporary };
+    });
+  }
+
   function changeWorkspace(
     build: () => WorkspaceConfig | Promise<WorkspaceConfig>,
     edit?: CleanupEdit | LensEdit,
     action: HistoryStep['action'] = 'undo',
     guard?: PublicationGuard,
-    replace = false,
+    replacement?: WorkspaceImportPreview,
+    repair?: FilterRepair,
   ) {
+    const isActiveEntry = repair?.active ? captureFilterEntry() : undefined;
     return run('workspace', async () => {
       const draft = await build();
       // Workspace imports can start on Welcome. Load the code before
       // taking the cross-tab lock, then recheck ownership under it.
       const engine = await loadCatalogEngine();
       const temporary = recovery && !recovery.source;
+      if (replacement && (replacement.temporary !== Boolean(temporary) || (temporary && replacement.current !== workspace))) {
+        throw new Error(STALE_REPLACEMENT);
+      }
       if (temporary) return commit(engine, draft);
       return withWorkspaceLock(() => {
         guard?.check();
         const write = workspaceWrite();
-        const target = edit ? ('snapshotId' in edit ? 'profiles' : edit.field) : replace ? 'import' : 'reset';
-        return commit(engine, mergeWorkspaceEdit(workspace, draft, write.current, target), write);
+        if (replacement && replacement.original !== write.original) throw new Error(STALE_REPLACEMENT);
+        if (repair && !sameCleanupInputs(restoreWorkspace(workspace), write.current)) {
+          throw new Error('Cleanup changed in another tab. Reload and check the filter matches again.');
+        }
+        const target = edit ? ('snapshotId' in edit ? 'profiles' : edit.field) : replacement ? 'import' : 'reset';
+        return commit(engine, mergeWorkspaceEdit(replacement?.current ?? workspace, draft, write.current, target), write);
       });
     });
 
@@ -319,6 +390,42 @@ export function useCatalogSession(
         throw new Error('The active snapshot has changed.');
       }
       guard?.check();
+      if (repair?.saved.length) {
+        next = { ...next, savedSelections: applySavedFilterRepairs(next.savedSelections ?? [], repair.saved) };
+      }
+      function repairedActive(filters: GlobalFilters) {
+        if (!repair?.active) return;
+        if (isActiveEntry && !isActiveEntry()) {
+          if (repair.activeFilterKey !== undefined) throw new Error('The current view changed. Check the filter matches again.');
+          return;
+        }
+        if (repair.activeFilterKey !== undefined && repair.activeFilterKey !== filterKey(filters)) {
+          throw new Error('The current filters changed. Check the filter matches again.');
+        }
+        let updated: GlobalFilters;
+        try {
+          updated = applyActiveFilterRepair(filters, repair.active);
+        } catch (error) {
+          if (repair.activeFilterKey !== undefined) throw error;
+          return;
+        }
+        if (!readSelectionFilters(filterKey(updated))) throw new Error('The repaired current filters could not be saved in the URL.');
+        return updated;
+      }
+      const liveFilters = getFilters();
+      const activeRepair = repairedActive(liveFilters);
+      const filterCheck: RenameFilterCheck | undefined = repair && {
+        mapping: repair.mapping,
+        scopes: [
+          ...(activeRepair ? [{ before: liveFilters, repaired: activeRepair }] : []),
+          ...repair.saved.map(selection => {
+            const before = readSelectionFilters(selection.before);
+            const repaired = readSelectionFilters(selection.after);
+            if (!before || !repaired) throw new StaleRenameFilterCheck();
+            return { before, repaired };
+          }),
+        ],
+      };
       // Capture the whole field under the session guard using the current
       // rules and lens decisions. Failed reads and saves keep the prior action.
       // Optical edits never merge the names monitored by trackCleanupEdit.
@@ -341,11 +448,12 @@ export function useCatalogSession(
       const decisions = decisionsFor(catalogId, next.lensProfiles);
       const apply = () => duckdbEngine.applyCleanupRules(next.cleanupRules, decisions, () => {
         guard?.check();
-        write?.save(next);
-      }, next.lensSpecs);
+        repairedActive(getFilters());
+        write?.save(next, Boolean(replacement));
+      }, next.lensSpecs, filterCheck);
       let gains: FilterGain[] = [];
       try {
-        if (editField) gains = await duckdbEngine.trackCleanupEdit(editField, state.filters, apply);
+        if (editField && !repair?.active) gains = await duckdbEngine.trackCleanupEdit(editField, state.filters, apply);
         else await apply();
       } catch (error) {
         // A database COMMIT can fail after the localStorage write succeeded.
@@ -356,13 +464,38 @@ export function useCatalogSession(
         }
         throw error;
       }
+      let restoredActive = false;
+      let urlUpdateFailed = false;
+      if (repair?.active) {
+        // A history traversal owns its newly opened entry, even if the
+        // filters it carries match the entry that approved the repair.
+        const live = getFilters();
+        let repaired: GlobalFilters | undefined;
+        try { repaired = repairedActive(live); } catch { /* A later navigation owns these filters. */ }
+        if (repaired) {
+          restoredActive = replaceFilters(repaired);
+          urlUpdateFailed = !restoredActive;
+        }
+      } else {
+        urlUpdateFailed = !refreshGear();
+      }
+      if (receipt && 'edit' in receipt && repair) {
+        receipt.activeRepairSkipped = Boolean(repair.active && !restoredActive && !urlUpdateFailed);
+        const active = restoredActive && repair.active ? { before: repair.active.after, after: repair.active.before } : undefined;
+        const saved = repair.saved.map(item => ({ ...item, before: item.after, after: item.before }));
+        if (active || saved.length) receipt.repair = {
+          mapping: { ...repair.mapping, from: repair.mapping.to, to: repair.mapping.from }, active, saved,
+        };
+      }
       if (receipt && gains.length) receipt.impact = { selection: filterKey(state.filters), gains };
       setWorkspace(next);
+      setFilterUrlUpdateFailed(urlUpdateFailed);
+      setExternalWorkspace(undefined);
+      if (replacement) setRemovedCards([]);
       // A valid, explicitly imported JSON can replace broken settings
       // before the user chooses to open a temporary session.
       if (recovery?.source) setRecovery(undefined);
       advanceRevision(receipt);
-      refreshGear();
     }
   }
 
@@ -377,7 +510,30 @@ export function useCatalogSession(
       }
       const { edit, previous } = history;
       return { ...workspace, cleanupRules: { ...workspace.cleanupRules, [edit.field]: previous } };
-    }, cleanupReceipt?.edit ?? lensReceipt, history?.action === 'undo' ? 'redo' : 'undo');
+    }, cleanupReceipt?.edit ?? lensReceipt, history?.action === 'undo' ? 'redo' : 'undo',
+    undefined, undefined, cleanupReceipt?.repair).catch(error => {
+      if (error instanceof StaleRenameFilterCheck) {
+        throw new Error('The matching items changed. Use Rename to review the current filter matches before changing the name again.');
+      }
+      throw error;
+    });
+  }
+
+  async function checkFilterMatches(rules: CleanupRules, plan: RenameFilterPlan) {
+    const engine = await loadCatalogEngine();
+    if (pending.current || revision !== committedRevision.current || !catalog) {
+      throw new Error('Cleanup changed. Open the editor again to check the filter matches.');
+    }
+    const update = engine.checkRenameFilterMatches(rules, decisionsFor(catalog.id, workspace.lensProfiles),
+      workspace.lensSpecs ?? [], plan);
+    pendingFilterCheck.current = update;
+    try {
+      const matches = await update;
+      if (revision !== committedRevision.current) throw new Error('Cleanup changed. Check the filter matches again.');
+      return matches;
+    } finally {
+      if (pendingFilterCheck.current === update) pendingFilterCheck.current = undefined;
+    }
   }
 
   function changeLensSpecs(model: string, maker: string, value: LensSpecOverride | null) {
@@ -415,15 +571,14 @@ export function useCatalogSession(
         // This event can arrive after a newer write to the same workspace.
         const latest = localStorage.getItem(WORKSPACE_STORAGE_KEY);
         if (!latest) return;
-        const saved = JSON.parse(latest) as Partial<WorkspaceConfig>;
+        const saved = parseWorkspaceJson(latest);
         const theme = parseThemePreference(saved.theme, 'system');
-        const selections = hasTemporaryWorkspace ? undefined : readSavedSelections(saved.savedSelections, 'restore');
-        setWorkspace(prev => {
-          const savedSelections = selections && JSON.stringify(selections) !== JSON.stringify(prev.savedSelections)
-            ? selections : prev.savedSelections;
-          return prev.theme === theme && prev.savedSelections === savedSelections
-            ? prev : { ...prev, theme, savedSelections };
-        });
+        if (hasTemporaryWorkspace) setWorkspace(prev => prev.theme === theme ? prev : { ...prev, theme });
+        else {
+          const latestWorkspace = restoreWorkspace(saved);
+          setExternalWorkspace(latestWorkspace);
+          setWorkspace(prev => syncSessionPreferences(prev, latestWorkspace));
+        }
       } catch {
         // Ignore malformed storage updates.
       }
@@ -433,43 +588,65 @@ export function useCatalogSession(
   }, [hasTemporaryWorkspace]);
 
   async function updatePreferences(update: PreferenceUpdate): Promise<boolean> {
-    if (recovery) {
-      setWorkspace(prev => ({ ...prev, ...('theme' in update
-        ? update : 'savedSelections' in update
-          ? { savedSelections: update.savedSelections(prev.savedSelections ?? []) }
-          : { savedCharts: update.savedCharts(prev.savedCharts) }) }));
-      return true;
+    function rememberRemoval(current: WorkspaceConfig) {
+      if (!('dashboard' in update) || update.dashboard.type !== 'remove-card') return;
+      const { boardId, targetId } = update.dashboard;
+      const board = current.dashboards.find(item => item.id === boardId);
+      const card = board?.charts.find(item => item.id === targetId);
+      if (board && card) setRemovedCards(previous => recordCardRemoval(previous, boardId, board.charts, card));
     }
     try {
+      if (recovery) {
+        const patch = preferencePatch(update, workspace, workspace);
+        setWorkspace(prev => syncPreferences(prev, { ...prev, ...patch }));
+        rememberRemoval(workspace);
+        return true;
+      }
       await withWorkspaceLock(() => {
         const write = workspaceWrite();
-        const patch = preferencePatch(update, workspace, write.current);
-        if (!('savedCharts' in patch) || patch.savedCharts !== write.current.savedCharts) {
-          write.save({ ...write.current, ...patch });
+        try {
+          const patch = preferencePatch(update, workspace, write.current);
+          const next = { ...write.current, ...patch };
+          if (Object.keys(patch).length) write.save(next);
+          rememberRemoval(write.current);
+          setWorkspace(prev => syncSessionPreferences(prev, next));
+        } catch (error) {
+          setWorkspace(prev => syncSessionPreferences(prev, write.current));
+          throw error;
         }
-        setWorkspace(prev => ({ ...prev, ...patch }));
       });
       return true;
     } catch (error) {
-      alert(error instanceof Error ? error.message : 'Could not save the workspace.');
+      const message = error instanceof Error ? error.message : 'Could not save the workspace.';
+      if ('onError' in update && update.onError) update.onError(message);
+      else alert(message);
       return false;
     }
+  }
+
+  async function readWorkspaceForExport(): Promise<WorkspaceConfig> {
+    return recovery && !recovery.source ? workspace : withWorkspaceLock(() => workspaceWrite().exportConfig());
   }
 
   const cleanupMergeImpact = history?.impact && history.impact.selection === filterKey(state.filters)
     ? { revision: history.revision, gains: history.impact.gains }
     : undefined;
+  const incomingFilterKeys = new Map(externalWorkspace?.savedSelections?.map(item => [item.id, item.filterKey]));
+  const staleSavedFilters = workspace.savedSelections?.some(selection =>
+    incomingFilterKeys.has(selection.id) && incomingFilterKeys.get(selection.id) !== selection.filterKey);
 
   return {
-    workspace, catalog, revision, operation, bootState, sampleError, clear,
-    recovery, openTemporarily, saveRecoveredWorkspace,
+    workspace, catalog, revision, operation, bootState, sampleError, clear, removedCards,
+    recovery, openTemporarily, saveRecoveredWorkspace, readWorkspaceForExport, prepareWorkspaceImport,
     importFile: (source: FileSource, guard?: PublicationGuard) =>
       run('import', () => requestOpen(source, guard?.signal, guard)),
     loadSample: () => run('sample', () => openSample()),
-    importWorkspace: (file: File, guard?: PublicationGuard) =>
-      changeWorkspace(async () => parseWorkspaceImport(await file.text(), workspace), undefined, 'undo', guard, true),
-    changeRules: (cleanupRules: CleanupRules, edit?: CleanupEdit) =>
-      changeWorkspace(() => ({ ...workspace, cleanupRules }), edit),
+    importWorkspace: (preview: WorkspaceImportPreview, guard?: PublicationGuard) =>
+      changeWorkspace(() => preview.next, undefined, 'undo', guard, preview),
+    changeRules: (cleanupRules: CleanupRules, edit?: CleanupEdit, repair?: FilterRepair) =>
+      changeWorkspace(() => ({ ...workspace, cleanupRules }), edit, 'undo', undefined, undefined, repair),
+    checkFilterMatches, staleSavedFilters, filterUrlUpdateFailed,
+    dismissFilterUrlNotice: () => setFilterUrlUpdateFailed(false),
     cleanupReceipt, lensReceipt, cleanupMergeImpact, reverseCleanupEdit,
     changeLensProfile, changeLensSpecs, updatePreferences,
   };

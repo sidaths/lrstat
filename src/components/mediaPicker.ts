@@ -6,7 +6,7 @@ import type { FilterOptions } from '../lib/duckdbEngine';
 import { deriveMediaCounts } from '../lib/mediaFacets';
 import { ALL_VIDEO_FORMATS, canFilterClockResets } from '../lib/catalogFilters';
 import type { GlobalFilters, MediaFilter } from '../types/photo';
-import { catalogRadioSection, resolveCatalogRadio } from './catalogRadioSection';
+import { catalogCheckboxSection, catalogSelectionSummary } from './catalogSections';
 
 const mediaLabels: Record<MediaFilter, string> = {
   photos: 'Photos only', all: 'Photos + Videos', videos: 'Videos only',
@@ -16,7 +16,7 @@ function formatLabel(value: string) {
   return value === ALL_VIDEO_FORMATS ? 'All video formats' : value;
 }
 
-function mediaSummary(filters: GlobalFilters) {
+export function mediaSummary(filters: GlobalFilters, compact = false) {
   const parts = [];
   if (filters.media !== 'photos' || !filters.excludeVirtualCopies) parts.push(mediaLabels[filters.media]);
   if (!filters.excludeVirtualCopies) parts.push('Virtual copies');
@@ -25,7 +25,7 @@ function mediaSummary(filters: GlobalFilters) {
   if (filters.fileFormatsMatchNone) parts.push('No formats (0)');
   else if (filters.fileFormats.length === 1) parts.push(formatLabel(filters.fileFormats[0]));
   else if (filters.fileFormats.length > 1) parts.push(`${filters.fileFormats.length} formats`);
-  if (filters.shootName) parts.push(`Shoot: ${filters.shootName}`);
+  if (filters.shootNames.length) parts.push(catalogSelectionSummary(filters.shootNames, 'Shoot', compact));
   return parts.join(' · ') || mediaLabels.photos;
 }
 
@@ -36,7 +36,7 @@ export function mediaPicker(filters: GlobalFilters, options: FilterOptions, coun
     invalidDates: { kind: 'toggle', checked: !filters.excludeInvalidDates },
     clockResets: { kind: 'toggle', checked: filters.includeSuspectedClockResets },
     formats: checkboxValue(filters.fileFormats, filters.fileFormatsMatchNone),
-    shoots: { kind: 'radio', value: filters.shootName ?? '' },
+    shoots: checkboxValue(filters.shootNames, false),
   };
 
   function readDraft(draft: FilterDropdownValue): GlobalFilters {
@@ -50,7 +50,7 @@ export function mediaPicker(filters: GlobalFilters, options: FilterOptions, coun
       includeSuspectedClockResets: clockResets?.kind === 'toggle' && clockResets.checked,
       fileFormats: selected,
       fileFormatsMatchNone: matchNone,
-      shootName: resolveCatalogRadio(draft.shoots),
+      shootNames: resolveCheckbox(draft.shoots).selected,
     };
   }
 
@@ -59,7 +59,9 @@ export function mediaPicker(filters: GlobalFilters, options: FilterOptions, coun
     return canFilterClockResets(next) ? next : { ...next, includeSuspectedClockResets: false };
   }
 
-  function sectionsFor(next: GlobalFilters, counts: ReturnType<typeof deriveMediaCounts>) {
+  function sectionsFor(next: GlobalFilters, counts: Pick<FilterOptions,
+    'mediaCounts' | 'virtualCopyCount' | 'invalidDateCount' | 'suspectedClockResetCount' | 'fileFormats' | 'shoots'
+  >) {
     const sections: FilterSectionConfig[] = [
       {
         id: 'media', kind: 'radio', label: 'Media Type', defaultValue: 'photos',
@@ -90,8 +92,8 @@ export function mediaPicker(filters: GlobalFilters, options: FilterOptions, coun
         value, label: formatLabel(value), count: countsReady ? count : undefined,
       })),
     });
-    if (counts.shoots.length || filters.shootName || next.shootName) {
-      sections.push(catalogRadioSection('shoots', 'Shoots / Folders', counts.shoots, countsReady));
+    if (counts.shoots.length || filters.shootNames.length || next.shootNames.length) {
+      sections.push(catalogCheckboxSection('shoots', 'Shoots / Folders', counts.shoots, countsReady));
     }
     return sections;
   }
@@ -103,12 +105,25 @@ export function mediaPicker(filters: GlobalFilters, options: FilterOptions, coun
     // A legacy "All video formats" choice remains available until Apply,
     // even if the draft has just unchecked it.
     const counts = deriveMediaCounts(options.mediaFacetRows, next, filters.fileFormats.includes(ALL_VIDEO_FORMATS));
+    const exclusions = [];
+    if (countsReady && counts.videosWithClockResetsExcluded) {
+      const n = counts.videosWithClockResetsExcluded;
+      exclusions.push(`${n.toLocaleString()} possible clock ${n === 1 ? 'reset' : 'resets'}`);
+    }
+    if (countsReady && counts.videosWithInvalidDatesExcluded) {
+      const n = counts.videosWithInvalidDatesExcluded;
+      exclusions.push(`${n.toLocaleString()} invalid ${n === 1 ? 'date' : 'dates'}`);
+    }
+    const warning = !next.excludeInvalidDates && next.media !== 'photos'
+      ? 'This also includes videos with possible clock resets. Year charts can reach back to 1904 or 1970.'
+      : exclusions.length ? `Video counts exclude ${exclusions.join(' and ')}.` : undefined;
     return {
+      warning,
       // Keep any format or shoot selected earlier in the draft editable.
       sections: withMissingSelections(sectionsFor(next, counts), draft),
       matching: countsReady ? counts.mediaCounts[next.media] : undefined,
     };
   }
 
-  return { value, sections: sectionsFor(filters, options), summary: mediaSummary(filters), apply, deriveDraft };
+  return { value, sections: sectionsFor(filters, options), summary: mediaSummary(filters, true), apply, deriveDraft };
 }

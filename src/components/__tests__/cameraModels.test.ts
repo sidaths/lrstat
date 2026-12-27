@@ -1,8 +1,8 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
+import { workspaceWithLegacyDashboard } from '../../lib/__tests__/fixtures/legacyWorkspace';
 import { createDefaultFilters } from '../../lib/sqlQueryBuilder';
-import { createDefaultSavedCharts } from '../../lib/workspaceStore';
 import { CullingDashboard } from '../dashboards/CullingDashboard';
 import { GearDashboard } from '../dashboards/GearDashboard';
 import { OverviewDashboard } from '../dashboards/OverviewDashboard';
@@ -14,6 +14,7 @@ const dashboardProps = { ...shared, onOpenInExplorer: () => {} };
 it('describes camera counts and groups as models across the dashboards', () => {
   const overview = renderToStaticMarkup(createElement(OverviewDashboard, {
     ...dashboardProps, yearCameraMode: 'stacked_bar', onChangeYearCameraMode: () => {},
+    onChangeExcludeUnrated: () => {},
     onOpenCatalogInfo: () => {}, tabHref: tab => '#/' + tab,
   }));
   expect(overview).toContain('class="kpi-label">Camera Models<');
@@ -28,17 +29,20 @@ it('describes camera counts and groups as models across the dashboards', () => {
   expect(gear).toContain('Photos by Camera Brand');
   const culling = renderToStaticMarkup(createElement(CullingDashboard, {
     ...dashboardProps, cameraRate: 'pick_rate', lensRate: 'pick_rate',
-    onChangeCameraRate: () => {}, onChangeLensRate: () => {},
+    onChangeCameraRate: () => {}, onChangeLensRate: () => {}, onChangeExcludeUnrated: () => {},
+    onChangeCameraRateMinimum: () => {}, onChangeLensRateMinimum: () => {},
   }));
   expect(culling).toContain('by Camera Model');
 });
 
-it('names the same model dimension in the saved preset and Explorer', () => {
-  const preset = createDefaultSavedCharts().find(chart => chart.config.breakdownDim === 'camera')!;
-  expect(preset.title).toContain('by Camera Model');
+it('names the same model dimension in a saved chart and Explorer', () => {
+  const [board] = workspaceWithLegacyDashboard().dashboards;
+  const chart = board.charts.find(card => card.config.breakdownDim === 'camera')!;
+  expect(chart.title).toContain('by Camera Model');
   const html = renderToStaticMarkup(createElement(ExplorerView, {
-    ...shared, config: preset.config, edited: false, onLoadPreset: () => {},
-    onChangeConfig: () => {}, onSaveChart: async () => true,
+    ...shared, config: chart.config, edited: false, onLoadPreset: () => {},
+    onChangeConfig: () => {}, onSaveChart: async () => undefined, onOpenDashboard: () => {}, onCreateDashboard: () => {},
+    onUpdateCard: async () => true, dashboards: [],
   }));
   expect(html).toContain('>Camera Model<');
 });

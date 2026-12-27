@@ -8,5 +8,6 @@ export interface DashboardProps {
   theme: 'dark' | 'light';
   metadata?: SnapshotMetadata | null;
   onCrossFilter: (patch: Partial<GlobalFilters>) => void;
+  onAddToDashboard?: (config: ExplorerChartConfig) => (title: string, trigger: HTMLButtonElement) => void;
   onOpenInExplorer: (config: ExplorerChartConfig, bounds?: GpsViewportBounds | null) => void;
 }

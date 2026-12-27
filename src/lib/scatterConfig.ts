@@ -16,8 +16,8 @@ const cropScatter: ExplorerViewConfig = {
 };
 
 export const CROP_SCATTER_VIEWS = [
-  { label: 'Table', config: { ...cropScatter, scatterView: 'table' } },
   { label: 'Plot', config: cropScatter },
+  { label: 'Table', config: { ...cropScatter, scatterView: 'table' } },
 ] satisfies readonly { label: string; config: ExplorerViewConfig }[];
 
 export const CROP_SCATTER_CONFIG = dashboardViews(CROP_SCATTER_VIEWS, 0);

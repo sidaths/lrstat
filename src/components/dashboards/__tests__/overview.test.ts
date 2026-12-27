@@ -10,6 +10,7 @@ function renderOverview(media: MediaFilter) {
     theme: 'light',
     yearCameraMode: 'stacked_bar',
     onChangeYearCameraMode: () => {},
+    onChangeExcludeUnrated: () => {},
     filters: { ...createDefaultFilters(), media },
     metadata: {
       sourceFileName: 'example.lrcat', ingestedAt: '2026-01-01T00:00:00Z', parquetBytes: 123,
@@ -34,10 +35,12 @@ describe('Overview population labels', () => {
 
   it.each<[MediaFilter, string]>([
     ['photos', 'Total Shots'], ['videos', 'Total Videos'], ['all', 'Total Items'],
-  ])('labels the headline count for %s and shows the ISO sample size', (media, label) => {
+  ])('labels the headline count for %s and leaves unpublished KPIs pending', (media, label) => {
     const html = renderOverview(media);
-    expect(html).toContain(label);
-    expect(html).toMatch(/Median ISO[^]*?0 readings/);
-    expect(html).toMatch(/Edited %[^]*?—[^]*?0 edited/);
+    expect(html).toContain('aria-label="Catalog Summary KPIs" aria-busy="true"');
+    const labels = [label, 'Shooting Days', 'Camera Models', 'Lenses', 'Countries', 'Picked', 'Edited %', 'Edit time'];
+    expect([...html.matchAll(/class="kpi-label">([^<]+)<\/span><span class="kpi-value">—<\/span><span class="kpi-sub[^"]*">Loading…/g)]
+      .map(match => match[1])).toEqual(labels);
+    expect(html).not.toMatch(/0 readings|0 edited|No matching items/);
   });
 });

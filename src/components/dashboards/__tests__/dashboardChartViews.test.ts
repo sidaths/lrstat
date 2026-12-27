@@ -82,7 +82,9 @@ describe('dashboard chart views', () => {
   });
 
   it('counts unique local dates inside the same heatmap cells', async () => {
-    const cells = await Promise.all(activityViews('photos').map(({ config }) => engine.queryHeatmap(
+    const [photos, daysView, calendar] = activityViews('photos');
+    expect(calendar).toMatchObject({ label: 'Calendar', config: { chartType: 'calendar' } });
+    const cells = await Promise.all([photos, daysView].map(({ config }) => engine.queryHeatmap(
       config.xDim, config.yDim, config.metric, filters, config.hideUnknown
     )));
     expect(cells[1].map(cell => [cell.x_val, cell.y_val, cell.row_count]))

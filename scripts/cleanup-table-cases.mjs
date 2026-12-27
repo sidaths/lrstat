@@ -52,6 +52,29 @@ export function registerTableTests({ test, openSampleCameras, readWorkspace, ope
       a.from === 'FC7303' ? { ...a, enabled: false } : a));
   });
 
+  test('lens identification and countries fit at tablet width', async t => {
+    const { page } = await openSampleCameras(t);
+    await page.setViewportSize({ width: 768, height: 850 });
+    const categories = page.getByRole('group', { name: 'Rule category' });
+    await button(categories, 'Lenses').click();
+    const lenses = page.getByRole('region', { name: 'Lenses', exact: true });
+    const filter = lenses.getByLabel('Filter lenses', { exact: true });
+    await filter.waitFor();
+    assert.equal(await filter.evaluate(select => getComputedStyle(select).appearance), 'none');
+    await button(lenses, 'Lens rules').click();
+    await button(lenses, /Identification/).click();
+    await lenses.getByRole('table').waitFor();
+    for (const selector of ['html', 'main', '.cleanup-categories', '.lens-review']) {
+      assert.ok(await page.locator(selector).evaluate(el => el.scrollWidth <= el.clientWidth + 1), selector);
+    }
+    await button(categories, 'Countries').click();
+    const countries = page.getByRole('region', { name: 'Countries', exact: true });
+    await button(countries, 'Rename Japan').waitFor();
+    for (const selector of ['html', 'main', '.cleanup-categories', '.camera-review']) {
+      assert.ok(await page.locator(selector).evaluate(el => el.scrollWidth <= el.clientWidth + 1), selector);
+    }
+  });
+
   test('pending rows match the badge and resolving the last one clears the header indicator', async t => {
     const page = await openApp(t);
     const file = snapshot('Places.lrstat', 3, { country_raw: ['Türkiye', 'Türkiye', 'United Kingdom'] });
@@ -87,7 +110,7 @@ export function registerTableTests({ test, openSampleCameras, readWorkspace, ope
       lens_raw: ['70-200mm F4 OSS', '70-200mm F4 OSS', '70-200mm F4 OSS', 'Mandler 35mm f/2', 'Mandler 35mm f/2'],
     });
     await selectFile(page, file);
-    await page.locator('.brand-title').filter({ hasText: file.name }).waitFor();
+    await page.locator('.brand-catalog-name').filter({ hasText: file.name }).waitFor();
     const link = page.getByRole('link', { name: 'Cleanup Rules', exact: true });
     await link.locator('.cleanup-dot').waitFor();
     await link.click();
@@ -123,5 +146,51 @@ export function registerTableTests({ test, openSampleCameras, readWorkspace, ope
     assert.equal(await rows.count(), 1);
     await filter(panel, 'Identification').press('Escape');
     assert.equal(await rows.count(), 2);
+  });
+
+  test('lens brand review flags usable fixed lens reports and updates after mapping and Undo', async t => {
+    const page = await openApp(t);
+    const report = '6.7 mm f/1.7';
+    const camera = 'iPhone11,2';
+    const file = snapshot('Lens brand review.lrstat', 5, {
+      camera_raw: Array(5).fill(camera),
+      lens_raw: [report, report, '', 'Unknown', '0.0 mm f/0.0'],
+      country_raw: Array(5).fill('United Kingdom'),
+    });
+    await selectFile(page, file);
+    const dot = page.getByRole('link', { name: 'Cleanup Rules', exact: true }).locator('.cleanup-dot');
+    await dot.waitFor();
+    await page.getByRole('link', { name: 'Cleanup Rules', exact: true }).click();
+    const categories = page.getByRole('group', { name: 'Rule category' });
+    const category = button(categories, 'Lens Brands');
+    const badge = category.locator('.cleanup-badge');
+    assert.equal(await badge.innerText(), '1');
+    assert.equal(await button(categories, 'Lenses').locator('.cleanup-badge').count(), 0);
+    await category.click();
+
+    const panel = page.getByRole('region', { name: 'Lens Brands', exact: true });
+    const setBrand = button(panel, `Set brand ${report} · ${camera}`);
+    await setBrand.waitFor();
+    const rows = panel.locator('tbody tr[aria-current]');
+    assert.equal(await rows.count(), 4);
+    const review = button(panel, 'Needs review (1)');
+    await review.click();
+    assert.equal(await rows.count(), 1);
+    assert.equal(await rows.first().locator('td').nth(2).innerText(), '2');
+
+    await setBrand.click();
+    await panel.getByLabel('Brand', { exact: true }).fill('Apple');
+    await button(panel, 'Save global mapping').click();
+    await dot.waitFor({ state: 'detached' });
+    assert.equal(await badge.count(), 0);
+    await review.waitFor({ state: 'detached' });
+    await rows.filter({ hasText: report }).locator('td').nth(1).getByText('Apple', { exact: true }).waitFor();
+
+    await button(panel, 'Undo').click();
+    await dot.waitFor();
+    await review.waitFor();
+    assert.equal(await badge.innerText(), '1');
+    await rows.first().locator('td').nth(1).getByText('Unknown', { exact: true }).waitFor();
+    assert.equal(await rows.count(), 1);
   });
 }

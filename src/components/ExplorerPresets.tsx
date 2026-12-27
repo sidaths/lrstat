@@ -1,4 +1,5 @@
-import { useEffect, useId, useMemo, useRef, useState, type PointerEvent } from 'react';
+import { pointerOutsideDialog } from '../lib/useModalDialog';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   BarChart3, BarChartHorizontal, CalendarDays, ChevronDown, ChevronLeft, ChevronRight,
   ChartScatter, Earth, Grid2x2, Layers, PieChart, Search, Table2, TrendingUp, X,
@@ -39,27 +40,32 @@ function renderPresetIcon(chartType: ChartKind) {
 
 interface ExplorerPresetsProps {
   presets: readonly ExplorerPreset[];
+  recordedTools?: readonly string[];
   active: number;
   unsaved: boolean;
-  onLoad: (config: ExplorerChartConfig) => void;
+  editingCard?: boolean;
+  onLoad: (config: ExplorerChartConfig, keepCard?: boolean) => void;
+  onViewChart: () => void;
 }
 
-function outside(event: PointerEvent<HTMLDialogElement>) {
-  const bounds = event.currentTarget.getBoundingClientRect();
-  return event.clientX < bounds.left || event.clientX > bounds.right ||
-    event.clientY < bounds.top || event.clientY > bounds.bottom;
-}
-
-export function ExplorerPresets({ presets, active, unsaved, onLoad }: ExplorerPresetsProps) {
+export function ExplorerPresets({ presets, recordedTools, active, unsaved, editingCard, onLoad, onViewChart }: ExplorerPresetsProps) {
   const id = useId();
   const [expanded, setExpanded] = useState(true);
-  // Recompute against this tab's shuffle on entry, without fighting manual paging.
-  const [presetPage, setPresetPage] = useState(() => Math.floor(Math.max(0, active) / PRESETS_PER_PAGE));
   const [query, setQuery] = useState('');
   const [searchPage, setSearchPage] = useState(0);
+  const initialPage = Math.floor(Math.max(0, active) / PRESETS_PER_PAGE);
+  const [presetPage, setPresetPage] = useState(initialPage);
+  const [previousPresets, setPreviousPresets] = useState(presets);
+  // Each subject has a stable list. Start on its matching page, keeping
+  // the search and the user's choice to collapse the panel.
+  if (presets !== previousPresets) {
+    setPreviousPresets(presets);
+    setPresetPage(initialPage);
+    setSearchPage(0);
+  }
   const searchInput = useRef<HTMLInputElement>(null);
   const searching = !!query.trim();
-  const matches = useMemo(() => filterExplorerPresets(presets, query), [presets, query]);
+  const matches = useMemo(() => filterExplorerPresets(presets, query, recordedTools), [presets, query, recordedTools]);
   const pagedPresets = paginatePresets(matches, searching ? searchPage : presetPage);
   const setPage = searching ? setSearchPage : setPresetPage;
   const [pending, setPending] = useState<ExplorerPreset>();
@@ -167,10 +173,10 @@ export function ExplorerPresets({ presets, active, unsaved, onLoad }: ExplorerPr
                 className={`preset-chip${isActive ? ' is-active' : ''}`}
                 data-tone={getPresetChartTone(preset.config.chartType)}
                 aria-pressed={isActive}
-                aria-haspopup={unsaved ? 'dialog' : undefined}
+                aria-haspopup={unsaved || editingCard ? 'dialog' : undefined}
                 aria-description={views ? `${views.length} views: ${views.join(', ')}` : undefined}
                 title={views?.join(' · ')}
-                onClick={() => unsaved ? setPending(preset) : onLoad(preset.config)}
+                onClick={() => unsaved || editingCard ? setPending(preset) : onLoad(preset.config)}
               >
                 {views ? <Layers size={12} aria-hidden="true" /> : renderPresetIcon(preset.config.chartType)}
                 <span>{preset.label}</span>
@@ -180,22 +186,32 @@ export function ExplorerPresets({ presets, active, unsaved, onLoad }: ExplorerPr
           })}
         </div>
       </div>
+      {expanded && active >= 0 && (
+        <button type="button" className="btn btn-ghost btn-sm" onClick={onViewChart}>View chart</button>
+      )}
       {pending && (
         <dialog ref={dialog} className="import-dialog preset-confirm" aria-labelledby="preset-confirm-title"
           aria-describedby="preset-confirm-detail" {...({ closedby: 'any' } as Record<string, string>)}
           onClose={() => setPending(undefined)}
-          onPointerDown={e => { pressedOutside.current = !('closedBy' in HTMLDialogElement.prototype) && outside(e); }}
-          onPointerUp={e => { if (pressedOutside.current && outside(e)) e.currentTarget.close(); }}>
+          onPointerDown={e => { pressedOutside.current = !('closedBy' in HTMLDialogElement.prototype) && pointerOutsideDialog(e.currentTarget, e); }}
+          onPointerUp={e => { if (pressedOutside.current && pointerOutsideDialog(e.currentTarget, e)) e.currentTarget.close(); }}>
           <div className="dialog-body">
-            <div className="dialog-header"><h1 id="preset-confirm-title">Replace unsaved chart?</h1></div>
+            <div className="dialog-header"><h1 id="preset-confirm-title">{unsaved ? 'Replace unsaved chart?' : 'Use this preset?'}</h1></div>
             <p id="preset-confirm-detail">
               Loading <strong>{pending.label}</strong> will replace this chart and all its views.
-              Save to Custom Board first to keep your changes.
+              {editingCard ? ' Your saved card will only change after you choose Update card.'
+                : ' Use Save to Dashboard to keep your changes.'}
             </p>
             <div className="preset-actions">
               <button type="button" className="btn" onClick={() => dialog.current?.close()}>Keep editing</button>
+              {editingCard && (
+                <button type="button" className="btn"
+                  onClick={() => { dialog.current?.close(); onLoad(pending.config, true); }}>Apply to card</button>
+              )}
               <button type="button" className="btn btn-danger-ghost"
-                onClick={() => { dialog.current?.close(); onLoad(pending.config); }}>Load preset</button>
+                onClick={() => { dialog.current?.close(); onLoad(pending.config); }}>
+                {editingCard ? 'Start new chart' : 'Load preset'}
+              </button>
             </div>
           </div>
         </dialog>

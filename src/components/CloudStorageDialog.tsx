@@ -19,6 +19,7 @@ import {
   formatProcessedTimestamp,
 } from '../lib/snapshotMeta';
 import type { IngestProgress, WorkspaceConfig } from '../types/photo';
+import { WORKSPACE_VERSION } from '../lib/workspaceStore';
 import { CloudAvatar } from './CloudAvatar';
 
 interface CloudStorageDialogProps {
@@ -26,11 +27,11 @@ interface CloudStorageDialogProps {
   onClose: () => void;
   cloud: ReturnType<typeof useCloudStorage>;
   catalog: Catalog | null;
-  workspace: WorkspaceConfig;
+  readWorkspaceForExport: () => Promise<WorkspaceConfig>;
   busy: boolean;
   progress: IngestProgress | null;
   onLoadSnapshotFile: (file: File, connection: DriveConnection) => Promise<void>;
-  onLoadWorkspaceFile: (file: File, connection: DriveConnection) => Promise<void>;
+  onLoadWorkspaceFile: (file: File, connection: DriveConnection) => Promise<boolean>;
 }
 
 const SECTIONS = [
@@ -107,7 +108,7 @@ function DriveDialog({
   onClose,
   cloud,
   catalog,
-  workspace,
+  readWorkspaceForExport,
   busy,
   onLoadSnapshotFile,
   onLoadWorkspaceFile,
@@ -216,7 +217,8 @@ function DriveDialog({
     )) return;
     void run(async () => {
       const name = replace?.workspaceName ?? (workspaceName.trim() || 'Default Workspace');
-      const saved = await files.provider.saveWorkspace({ name, config: workspace, replace }, connection);
+      const config = await readWorkspaceForExport();
+      const saved = await files.provider.saveWorkspace({ name, config, replace }, connection);
       return `${replace ? 'Updated' : 'Saved'} workspace "${saved.workspaceName}" in Google Drive.`;
     }, true);
   }
@@ -225,7 +227,8 @@ function DriveDialog({
     void run(async () => {
       const { json, name } = await files.provider.loadWorkspace(item.id, connection);
       connection.check();
-      await onLoadWorkspaceFile(new File([json], name, { type: 'application/json' }), connection);
+      const replaced = await onLoadWorkspaceFile(new File([json], name, { type: 'application/json' }), connection);
+      if (!replaced) return;
       return `Loaded workspace "${item.workspaceName}" into this browser.`;
     });
   }
@@ -456,8 +459,8 @@ function DriveDialog({
                 </div>
                 {!snapshots && (
                   <p className="cloud-hint">
-                    Loading a full workspace replaces this browser’s theme, saved charts, cleanup rules,
-                    lens decisions and lens specifications.
+                    Loading a full workspace replaces this browser’s theme, dashboards, navigation, saved selections,
+                    cleanup rules, lens decisions and lens specifications.
                   </p>
                 )}
                 {currentItems.length > 0 ? (
@@ -482,6 +485,9 @@ function DriveDialog({
                         key={item.id}
                         name={item.workspaceName}
                         details={<>
+                          {item.dashboardCount !== undefined && <span>
+                            {item.dashboardCount} {item.dashboardCount === 1 ? 'dashboard' : 'dashboards'}
+                          </span>}
                           {item.savedChartsCount !== undefined && <span>{item.savedChartsCount} charts</span>}
                           {item.lensProfilesCount !== undefined && item.lensProfilesCount > 0 && (
                             <span>{item.lensProfilesCount} lens profiles</span>
@@ -491,7 +497,7 @@ function DriveDialog({
                         disabled={isBusy}
                         loadFirst={loadFirst}
                         onLoad={() => loadWorkspace(item)}
-                        onReplace={() => saveWorkspace(item)}
+                        onReplace={(item.workspaceVersion ?? 0) <= WORKSPACE_VERSION ? () => saveWorkspace(item) : undefined}
                         onTrash={() => trashFile(item, item.workspaceName)}
                       />
                     ))}

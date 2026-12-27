@@ -12,10 +12,13 @@ The Drive group appears when the build has a Google OAuth client ID.
   filenames, capture dates and GPS coordinates. Saving a snapshot uploads
   that file to Drive. Opening your Lightroom catalog reads the original
   `.lrcat` locally.
-- **Workspaces** save the theme, saved charts, cleanup rules, lens decisions
-  and custom lens specifications as JSON in a `.lrstat-workspace` file. Loading a full workspace
-  replaces those settings in this browser. Older JSON imports can omit
-  sections, which keep their current settings. Local import accepts
+- **Workspaces** save dashboards and chart layouts, dashboard navigation,
+  saved selections, theme, cleanup rules, lens decisions and lens
+  specifications in a `.lrstat-workspace` file. Dashboard and chart counts
+  in Drive include all saved custom boards. Loading shows a replacement
+  preview in the browser. Confirm to apply the file and keep a local copy
+  of the previous workspace. An omitted section keeps its current settings. Importing a chart list from an older file updates the
+  original Custom Board and keeps other boards. Local import accepts
   `.lrstat-workspace` and legacy `.json` files, including
   `.lrstat-workspace.json`. The Drive picker lists legacy files that LRStat
   previously saved as workspaces.
@@ -27,7 +30,9 @@ Drive. The app requests Google's [per-file access scope](https://developers.goog
 Drive's Trash, where it can be recovered using Drive. LRStat compares the
 listed file version with Drive immediately before Replace or Trash and
 stops if it has changed. A separate client can still make an edit after
-that check.
+that check. LRStat blocks Replace on files marked with a newer workspace
+format. When using older versions of LRStat on another device, save your
+upgraded workspace as a new Drive file to keep the older copy available.
 
 A successful save or Trash action is reported independently of a file list
 refresh. Use **Retry list** if the list fails. If Drive cannot confirm a

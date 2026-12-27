@@ -1,5 +1,5 @@
 import type { DimensionKey, ExplorerChartConfig } from '../types/photo';
-import { isPhotoFrequencyMetric, METRIC_DEFINITIONS } from './metrics';
+import { isActivityMetric, isPhotoFrequencyMetric, METRIC_DEFINITIONS } from './metrics';
 
 type MedianConfig = Pick<ExplorerChartConfig, 'chartType' | 'metric'> &
   Partial<Pick<ExplorerChartConfig, 'xDim' | 'sortOrder' | 'median'>>;
@@ -23,13 +23,18 @@ export const ORDERED_AREA_MEDIAN_DIMS: ReadonlySet<DimensionKey> = new Set<Dimen
 ]);
 
 // A horizontal measurement reference survives sorting and nominal X labels.
-// A vertical photo median requires a distribution along an ordered axis.
+// A vertical median requires a distribution along an ordered axis.
 export function medianOption(config: MedianConfig): 'x' | 'y' | undefined {
   const { chartType, xDim, metric, sortOrder } = config;
   if (chartType !== 'line' && chartType !== 'area') return;
   if (!Object.hasOwn(METRIC_DEFINITIONS, metric)) return;
   if (METRIC_DEFINITIONS[metric].kind === 'measurement') return 'y';
-  if (!isPhotoFrequencyMetric(metric) || (sortOrder && !sortOrder.startsWith('dim_'))) return;
+  if (sortOrder && !sortOrder.startsWith('dim_')) return;
+  if (isActivityMetric(metric)) {
+    if (xDim === 'year' || xDim === 'year_month') return 'x';
+    return;
+  }
+  if (!isPhotoFrequencyMetric(metric)) return;
   if (xDim === undefined || ORDERED_AREA_MEDIAN_DIMS.has(xDim)) return 'x';
 }
 
@@ -42,7 +47,7 @@ export function isMedianChoice(
   return axis !== undefined && (value === 'off' || value === axis);
 }
 
-// Existing charts include photo medians. Measurement queries are opt-in.
+// Ordered distributions include a median by default. Measurements are opt-in.
 export function medianAxis(config: MedianConfig): 'x' | 'y' | undefined {
   const axis = medianOption(config);
   if (axis === 'x' && config.median === undefined) return 'x';

@@ -78,6 +78,7 @@ export function createDefaultCleanupRules(): CleanupRules {
         { id: 'lens-brand-rx-13', pattern: '^XCD\\b|^Hasselblad\\b', replacement: 'Hasselblad', enabled: true },
         { id: 'lens-brand-rx-14', pattern: '^DJI\\b', replacement: 'DJI', enabled: true },
         { id: 'lens-brand-rx-15', pattern: '^iPhone|^iPad|^Apple\\b', replacement: 'Apple', enabled: true },
+        { id: 'lens-brand-rx-16', pattern: '^Fujinon\\b', replacement: 'Fujifilm', enabled: true },
       ],
     },
     cropFactor: {
@@ -283,15 +284,6 @@ export function matchCropPattern(rawCamera: string, cleanedCamera: string, rules
   }
 
   return null;
-}
-
-/** Exact aliases take priority over the first case-insensitive pattern. */
-export function applyCropFactorOverride(
-  rawCamera: string, cleanedCamera: string, rules?: FieldCleanupRules
-): number | null {
-  if (!rules) return null;
-  return matchCropAlias(rawCamera, cleanedCamera, rules)?.value ??
-    matchCropPattern(rawCamera, cleanedCamera, rules)?.value ?? null;
 }
 
 const CLEANUP_RULE_FIELDS = [

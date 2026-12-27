@@ -19,7 +19,7 @@ beforeAll(async () => {
   const encoder = createPhotoArrowAccumulator();
   let id = 1;
   for (const tag of ['Other', 'Other', 'Other', 'A', 'A', 'B']) {
-    encoder.append({ ...photo, id: id++, keywords: [tag] });
+    encoder.append({ ...photo, id: id++, keywords: [tag], megapixels: tag === 'Other' ? 2 : tag === 'A' ? 0.015 : 0.04 });
   }
   const readings: [number, number, string[]][] = [
     [1, 100, ['Other', 'Dropped A', 'Dropped B']],
@@ -37,6 +37,53 @@ beforeAll(async () => {
   const catalog = await openAnalyticsCatalog(encoder.finish());
   engine = catalog.engine;
   return catalog.close;
+});
+
+it.each(['count', 'percentile'] as const)('groups omitted doughnut memberships with a %s limit', async topMode => {
+  const pie = {
+    ...config, chartType: 'pie', breakdownDim: 'none', xDim: 'keyword', metric: 'count',
+    topMode, topN: 2, topPercentile: 50, pieRemainder: true, sortOrder: 'metric_desc',
+  } as const;
+  const rows = await engine.queryExplorer(pie, { ...createDefaultFilters(), yearFrom: 2023 });
+  expect(rows).toEqual([
+    { x_val: 'Other', series_val: 'Total', row_count: 3, metric_val: 3 },
+    { x_val: 'Remaining keywords', series_val: 'Total', row_count: 3, metric_val: 3 },
+    { x_val: 'Remaining keywords (3)', series_val: 'Total', row_count: 5, metric_val: 5, series_is_remainder: true },
+  ]);
+});
+
+it('rounds the doughnut remainder after combining the original megapixels', async () => {
+  const pie = {
+    ...config, chartType: 'pie', breakdownDim: 'none', xDim: 'keyword', metric: 'total_megapixels',
+    topN: 1, pieRemainder: true, sortOrder: 'metric_desc',
+  } as const;
+  const filters = { ...createDefaultFilters(), yearTo: 2022 };
+  const rows = await engine.queryExplorer(pie, filters);
+  expect(rows).toEqual([
+    { x_val: 'Other', series_val: 'Total', metric_val: 6, row_count: 3, eligible_count: 3 },
+    { x_val: 'Remaining keywords', series_val: 'Total', metric_val: 0.1, row_count: 3, eligible_count: 3,
+      series_is_remainder: true },
+  ]);
+  const legacy = await engine.queryExplorer({ ...pie, pieRemainder: undefined }, filters);
+  expect(legacy).toEqual([rows[0]]);
+});
+
+it('keeps an older doughnut with a fixed dimension uncapped until it has an explicit X limit', async () => {
+  const pie = {
+    ...config, chartType: 'pie', breakdownDim: 'none', xDim: 'year_month', metric: 'count',
+    topN: 1, sortOrder: 'metric_desc',
+  } as const;
+  const filters = createDefaultFilters();
+  const legacy = await engine.queryExplorer(pie, filters);
+  expect(legacy).toEqual([
+    { x_val: '2022-01', series_val: 'Total', row_count: 6, metric_val: 6 },
+    { x_val: '2023-01', series_val: 'Total', row_count: 6, metric_val: 6 },
+  ]);
+  const reduced = await engine.queryExplorer({ ...pie, xTopN: 1, pieRemainder: true }, filters);
+  expect(reduced).toEqual([
+    legacy[0],
+    { x_val: 'Other', series_val: 'Total', row_count: 6, metric_val: 6, series_is_remainder: true },
+  ]);
 });
 
 it('keeps literal Other at 3/6 when switching from Top 3 to Top 2', async () => {

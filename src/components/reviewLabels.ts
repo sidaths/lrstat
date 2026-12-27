@@ -25,7 +25,7 @@ export const reviewReasons = {
   cameraBrand: 'These cameras have no known brand.',
   cropFactor: 'These cameras have no known crop factor.',
   lens: 'Review lens identities and missing specifications.',
-  lensBrand: 'These pending lens reports have no known brand.',
+  lensBrand: 'These recorded lenses have no known brand.',
   country: 'These country names don’t match a region on the map.',
 };
 

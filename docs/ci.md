@@ -28,15 +28,7 @@ npm run test:browser
   welcome data, CI tooling and application tests. The build runs the type
   checker and Vite. If a welcome query changed intentionally, review the
   result of `npm run generate:sample -- --showcase-only` and its captions.
-- **Chrome** runs two files at a time across navigation, date selection,
-  maps, offline operation, ingestion, storage and catalog recovery. Drive
-  tests simulate identity and file requests locally. Use the [individual
-  commands](../README.md#development-scripts) to isolate failures.
-  The offline suite builds its own preview. No private catalog is needed.
-  Node 26 starts files in name order. Keeping the two longest suites,
-  `test-app-navigation.mjs` and `test-catalog.mjs`, first lets the shorter
-  suites fill both workers towards the end of the run. Recheck the timings
-  when splitting suites or changing Node versions.
+- **Chrome** runs four independent lanes with a 20-minute limit and two test files at a time per runner. Each lane reports cases as they finish, with their position in the lane and their duration in milliseconds. Failures include the test location and error. The `Chrome` summary runs after all lanes and passes only when all four report success. The suites use the bundled sample, synthetic catalogs and simulated Drive requests. The offline suite builds its own preview.
 - **Privacy** works without installing dependencies. Run
   `npm run check:privacy -- --staged` before committing. Both modes read
   the Git index, so an unstaged edit cannot hide a staged secret. Only
@@ -52,6 +44,18 @@ npm run test:browser
   Other majors and sensitive data, map and chart packages get individual
   reviews. Security fixes can arrive sooner. Keep DuckDB and its bundled
   extensions in sync.
+
+### Repeat one Chrome lane
+
+After `npm ci`, use the lane number from the failed job. Use `npm run test:browser` for the full local suite or the [individual commands](../README.md#development-scripts) to narrow a failure further.
+
+```sh
+node scripts/run-browser-lane.mjs 1
+```
+
+When adding or moving a `scripts/test-*.mjs` file, assign it to one lane in the [runner](../scripts/run-browser-lane.mjs). Each lane validates the entire assignment before starting Chrome. Run `node scripts/run-browser-lane.mjs --check` to check the assignment without launching tests. Use recent run timings to balance the lanes, with longer files first so the two workers stay busy as shorter files start.
+
+The runner counts the lane's top-level `test()` declarations before running them. Register generated cases at module scope and keep browser and server setup in test bodies or hooks so counting the cases only evaluates their declarations.
 
 ## Vite upgrades
 
@@ -101,8 +105,15 @@ of the selected revision to estimate normal variation. Read the job
 summary for raw and gzipped initial JavaScript bytes, browser timings,
 query timings and changes in sample counts.
 
-To repeat locally, build each checkout with `npm ci` and `npm run build`.
-Set `BASE_DIR` to the other checkout and run from the candidate checkout.
+The advisory job compares the tracked sample bytes, benchmark command and analytics driver before installing dependencies or building. It reports a skip when these inputs differ, including any change to the benchmark entry point, even a change to an optional scenario. Changes to the queried implementation and Node adapter can still be measured. For matching revisions the job bundles each checkout with its locked Vite. Build and correctness still runs the type checker and Vite.
+
+To repeat locally, set `BASE_DIR` to the other checkout and run from the candidate checkout. Start with the preflight and continue if it prints no skip reason.
+
+```sh
+node scripts/report-performance.mjs preflight "${BASE_DIR:?set BASE_DIR}" .
+```
+
+Install each checkout with `npm ci` and bundle it with `./node_modules/.bin/vite build`.
 
 ```sh
 results=$(mktemp -d)
@@ -116,10 +127,7 @@ sample. Gzip sizes are calculated locally. Timings cover navigation to the
 welcome controls and the sample click to the expected Overview count.
 Each observation starts in a fresh browser context. The
 [analytics benchmark](../src/benchmarks/analytics.ts) runs independently.
-Both report five measurements after a warm-up. Different sample hashes
-or runtime versions prevent comparison. Check any population change before
-interpreting timings. This job remains advisory because runner load and
-sub-millisecond queries can produce large percentage swings.
+Both report five measurements after a warm-up. Measurement verifies the bundled sample matches the source. Comparison checks the measured sample, analytics workload and runtime versions again. Check population changes before interpreting timings. This job remains advisory because runner load and sub-millisecond queries can produce large percentage swings.
 
 ## Configure GitHub
 

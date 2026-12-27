@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Compass, Maximize2, Minimize2 } from 'lucide-react';
+import { BookmarkPlus, Compass, Maximize2, Minimize2 } from 'lucide-react';
 
 // A preview can enable Save or hide the entire list between keystrokes.
 // Resolve the two ends on demand and leave ordinary Tab traversal native.
@@ -31,25 +31,57 @@ export function usePanelFullscreen() {
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     const focusToggle = () => panelRef.current?.querySelector<HTMLButtonElement>('[data-fullscreen-toggle]')?.focus();
-    focusToggle();
-
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Tab' && e.key !== 'Escape') return;
-      // A dialog or portalled control owns its own keyboard interaction.
-      if (e.defaultPrevented || e.isComposing || document.querySelector('dialog:modal')) return;
-      // A saved view can replace a chart with a table while fullscreen.
-      const current = panelRef.current;
-      if (!current) return;
-      if (e.target !== document.body && !(e.target instanceof Node && current.contains(e.target))) return;
-      if (e.key === 'Tab' && !e.ctrlKey && !e.altKey && !e.metaKey) wrapPanelTab(current, e);
-      if (e.key === 'Escape') {
-        setIsFullscreen(false);
+    const inerted = new Set<HTMLElement>();
+    const inertSiblings = () => {
+      for (let el = panelRef.current; el?.parentElement && el.parentElement !== document.body; el = el.parentElement) {
+        for (const sibling of el.parentElement.children) {
+          // A native modal can escape inherited inertness, but setting it
+          // on the dialog itself would disable its controls in the top layer.
+          if (sibling !== el && sibling instanceof HTMLElement &&
+              !(sibling instanceof HTMLDialogElement) && !sibling.inert) {
+            sibling.inert = true;
+            inerted.add(sibling);
+          }
+        }
       }
     };
-    window.addEventListener('keydown', onKeyDown);
+    const observeSiblings = new MutationObserver(inertSiblings);
+    for (let parent = panel.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
+      observeSiblings.observe(parent, { childList: true });
+    }
+    inertSiblings();
+    focusToggle();
+
+    let active = true;
+    const containFocus = (event: FocusEvent) => {
+      if (document.querySelector('dialog:modal') || !(event.target instanceof Node)) return;
+      if (!panelRef.current?.contains(event.target)) focusToggle();
+    };
+
+    const canHandle = (e: KeyboardEvent) =>
+      !e.defaultPrevented && !e.isComposing && !document.querySelector('dialog:modal');
+    const onEscape = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || !canHandle(e)) return;
+      // Let nested controls consume Escape before dismissing the panel.
+      window.setTimeout(() => {
+        if (active && canHandle(e)) setIsFullscreen(false);
+      }, 0);
+    };
+    const onTab = (e: KeyboardEvent) => {
+      if (e.key !== 'Tab' || e.ctrlKey || e.altKey || e.metaKey || !canHandle(e)) return;
+      if (panelRef.current) wrapPanelTab(panelRef.current, e);
+    };
+    window.addEventListener('keydown', onEscape, true);
+    window.addEventListener('keydown', onTab);
+    document.addEventListener('focusin', containFocus);
 
     return () => {
-      window.removeEventListener('keydown', onKeyDown);
+      active = false;
+      window.removeEventListener('keydown', onEscape, true);
+      window.removeEventListener('keydown', onTab);
+      document.removeEventListener('focusin', containFocus);
+      observeSiblings.disconnect();
+      for (const sibling of inerted) sibling.inert = false;
       document.body.style.overflow = prevOverflow;
       focusToggle();
     };
@@ -91,9 +123,11 @@ export function FullscreenButton({ isFullscreen, onToggle, title }: FullscreenBu
 export interface PanelHeaderProps {
   title: string;
   subtitle?: ReactNode;
+  scope?: ReactNode;
   toolbar?: ReactNode;
   cornerActions?: ReactNode;
   onOpenInExplorer?: () => void;
+  onAddToDashboard?: (title: string, trigger: HTMLButtonElement) => void;
 }
 
 /**
@@ -103,9 +137,11 @@ export interface PanelHeaderProps {
 export function PanelHeader({
   title,
   subtitle,
+  scope,
   toolbar,
   cornerActions,
   onOpenInExplorer,
+  onAddToDashboard,
 }: PanelHeaderProps) {
   return (
     <div className={`card-header${toolbar ? ' has-toolbar' : ''}`}>
@@ -113,7 +149,7 @@ export function PanelHeader({
         <h3 className="card-title">{title}</h3>
         {toolbar && <div className="card-toolbar">{toolbar}</div>}
       </div>
-      {(onOpenInExplorer || cornerActions) && (
+      {(onOpenInExplorer || onAddToDashboard || cornerActions) && (
         <div className="card-actions">
           {onOpenInExplorer && (
             <button
@@ -126,10 +162,18 @@ export function PanelHeader({
               <Compass size={14} aria-hidden="true" />
             </button>
           )}
+          {onAddToDashboard && (
+            <button type="button" className="btn btn-ghost btn-sm" aria-haspopup="dialog"
+              onClick={event => onAddToDashboard(title, event.currentTarget)} title="Add to dashboard"
+              aria-label={`Add ${title} to dashboard`}>
+              <BookmarkPlus size={14} aria-hidden="true" />
+            </button>
+          )}
           {cornerActions}
         </div>
       )}
       {subtitle && <p className="card-subtitle">{subtitle}</p>}
+      {scope}
     </div>
   );
 }
@@ -138,10 +182,12 @@ interface PanelCardProps {
   fullscreen?: ReturnType<typeof usePanelFullscreen>;
   title: string;
   subtitle?: ReactNode;
+  scope?: ReactNode;
   className?: string;
   headerRight?: ReactNode;
   cornerActions?: ReactNode;
   onOpenInExplorer?: () => void;
+  onAddToDashboard?: (title: string, trigger: HTMLButtonElement) => void;
   ariaLabel?: string;
   onEscape?: () => void;
   children: ReactNode;
@@ -155,10 +201,12 @@ export function PanelCard({
   fullscreen,
   title,
   subtitle,
+  scope,
   className = '',
   headerRight,
   cornerActions,
   onOpenInExplorer,
+  onAddToDashboard,
   ariaLabel,
   onEscape,
   children,
@@ -171,18 +219,23 @@ export function PanelCard({
       ref={panelRef}
       onKeyDown={event => {
         if (onEscape && event.key === 'Escape' && !event.nativeEvent.isComposing) {
+          event.preventDefault();
           event.stopPropagation();
           onEscape();
         }
       }}
       className={`card ${className} ${isFullscreen ? 'is-fullscreen' : ''}`.trim()}
-      aria-label={ariaLabel}
+      role={isFullscreen ? 'dialog' : undefined}
+      aria-modal={isFullscreen || undefined}
+      aria-label={ariaLabel ?? (isFullscreen ? title : undefined)}
     >
       <PanelHeader
         title={title}
         subtitle={subtitle}
+        scope={scope}
         toolbar={headerRight}
         onOpenInExplorer={onOpenInExplorer}
+        onAddToDashboard={onAddToDashboard}
         cornerActions={
           <>
             {cornerActions}

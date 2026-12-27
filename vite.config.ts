@@ -46,8 +46,9 @@ export default defineConfig({
     format: 'es',
   },
   optimizeDeps: {
-    // The tile worker otherwise triggers another optimization on first use.
-    include: ['@maplibre/geojson-vt', '@maplibre/vt-pbf'],
+    // Prebundle tile worker dependencies and the ECharts feature entry.
+    // Older caches can otherwise trigger another optimization mid-page.
+    include: ['@maplibre/geojson-vt', '@maplibre/vt-pbf', 'echarts/features'],
     exclude: ['@journeyapps/wa-sqlite', '@duckdb/duckdb-wasm'],
   },
   test: {

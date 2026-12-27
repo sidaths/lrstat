@@ -27,10 +27,14 @@ import type {
 } from '../types/photo';
 import { ExposureFilter, exposureSummary } from './ExposureFilter';
 import { FilterBarLayout, type FilterSelection, type FilterSelectionDialogKind } from './FilterBarLayout';
-import { catalogRadioSection, resolveCatalogRadio } from './catalogRadioSection';
+import { catalogCheckboxSection, catalogRadioSection, resolveCatalogRadio } from './catalogSections';
 import { editPicker } from './editPicker';
 import { mediaPicker } from './mediaPicker';
-import { SearchableFilterDropdown } from './SearchableFilterDropdown';
+import { SearchableFilterDropdown, type DraftOptions } from './SearchableFilterDropdown';
+import {
+  describeCameraSpecs, describeGear, describeLensSpecs, describeLocation, describeRating,
+  PICK_OPTIONS, RATING_DEFAULT_SUMMARY,
+} from './filterDescriptions';
 
 interface GlobalFilterBarProps {
   revision: number;
@@ -45,17 +49,6 @@ interface GlobalFilterBarProps {
 }
 
 const STAR_VALUES = [5, 4, 3, 2, 1, 0] as const;
-const RATING_DEFAULT_SUMMARY = 'All ratings & tags';
-const TAG_FIELDS = [
-  { id: 'keywords', label: 'Keywords' },
-  { id: 'collections', label: 'Collections' },
-] as const;
-
-const PICK_OPTIONS: { value: Exclude<PickFilter, 'all'>; label: string }[] = [
-  { value: 'picked', label: 'Picked' },
-  { value: 'unflagged', label: 'Unflagged' },
-  { value: 'rejected', label: 'Rejected' },
-];
 
 function gearPicker(
   gear: 'camera' | 'lens',
@@ -82,13 +75,7 @@ function gearPicker(
     brands: checkboxValue(brands, false),
     models: { ...checkboxValue(models, matchNone && models.length === 0), excluded },
   };
-  const noun = gear === 'camera' ? 'camera models' : 'lenses';
-  const parts = [];
-  if (brands.length) parts.push(brands.length === 1 ? brands[0] : `${brands.length} brands`);
-  if (models.length) parts.push(models.length === 1 ? models[0] : `${models.length} ${noun}`);
-  const defaultSummary = gear === 'camera' ? 'All cameras' : 'All lenses';
-  const included = matchNone ? `No ${noun} (0)` : parts.join(' + ') || defaultSummary;
-  const summary = excluded.length ? `${included} · ${excluded.length} excluded` : included;
+  const { summary, defaultSummary } = describeGear(gear, brands, models, excluded, matchNone);
   return { sections, value, summary, defaultSummary };
 }
 
@@ -131,6 +118,24 @@ function MissingGearFilters({ gear, filters, onChange }: Pick<GlobalFilterBarPro
   </div>;
 }
 
+function MissingCountryFilters({ filters, onChange }: Pick<GlobalFilterBarProps, 'filters' | 'onChange'>) {
+  const available = duckdbEngine.catalogCountries;
+  const missing = filters.countries.filter(country => !available.has(country));
+  if (!missing.length) return null;
+  const retained = filters.countries.filter(country => available.has(country));
+
+  return <div className="sample-banner" role="status">
+    <span style={{ overflowWrap: 'anywhere' }}>
+      {missing.join(', ')} {missing.length === 1 ? 'is' : 'are'} missing from this catalog.
+      {' '}Choose a replacement in Locations or remove {missing.length === 1 ? 'it' : 'them'}.
+      {!retained.length && ' Removing the missing filters selects all countries.'}
+    </span>
+    <button type="button" className="btn btn-sm" onClick={() => onChange({ ...filters, countries: retained })}>
+      Remove missing country filters
+    </button>
+  </div>;
+}
+
 function CleanupMergeFilterWarning({
   cleanupMergeImpact,
   onDismiss,
@@ -169,6 +174,7 @@ export function GlobalFilterBar({
   onDismissCleanupMergeImpact,
 }: GlobalFilterBarProps) {
   const controlsId = useId();
+  const countScope = useMemo(() => ({ filters, revision }), [filters, revision]);
 
   // 1. Dates
   const dateSections = useMemo<FilterSectionConfig[]>(
@@ -180,12 +186,16 @@ export function GlobalFilterBar({
         minDate: options.minDate,
         maxDate: options.maxDate,
         availableYears: options.years,
+        relativePresets: true,
       },
     ],
     [options.minDate, options.maxDate, options.years]
   );
 
   const dateValue = useMemo<FilterDropdownValue>(() => {
+    if (filters.datePreset) {
+      return { dates: { kind: 'date-range', from: null, to: null, datePreset: filters.datePreset } };
+    }
     if (filters.years.length > 0) {
       return {
         dates: { kind: 'date-range', from: null, to: null, years: filters.years },
@@ -200,11 +210,12 @@ export function GlobalFilterBar({
     return {
       dates: { kind: 'date-range', from, to },
     };
-  }, [filters.dateFrom, filters.dateTo, filters.yearFrom, filters.yearTo, filters.years]);
+  }, [filters.datePreset, filters.dateFrom, filters.dateTo, filters.yearFrom, filters.yearTo, filters.years]);
 
   const applyDateDraft = (draft: FilterDropdownValue): GlobalFilters => {
     const r = draft.dates;
     if (r?.kind !== 'date-range') return { ...filters, ...createDateFilters() };
+    if (r.datePreset) return { ...filters, ...createDateFilters({ datePreset: r.datePreset }) };
     if (r.years?.length) return { ...filters, ...yearSetFilter(r.years) };
     const { from, to } = r;
     const isFullYearSpan =
@@ -291,30 +302,7 @@ export function GlobalFilterBar({
     };
   };
 
-  const cameraSpecsSummary = useMemo(() => {
-    if (
-      filters.sensorFormatsMatchNone ||
-      filters.cameraTypesMatchNone ||
-      filters.cameraMountsMatchNone
-    ) {
-      return 'No specs (0)';
-    }
-    const parts: string[] = [];
-    if (filters.sensorFormats.length === 1) parts.push(filters.sensorFormats[0]);
-    else if (filters.sensorFormats.length > 1) parts.push(`${filters.sensorFormats.length} formats`);
-    if (filters.cameraTypes.length === 1) parts.push(filters.cameraTypes[0]);
-    else if (filters.cameraTypes.length > 1) parts.push(`${filters.cameraTypes.length} types`);
-    if (filters.cameraMounts.length === 1) parts.push(filters.cameraMounts[0]);
-    else if (filters.cameraMounts.length > 1) parts.push(`${filters.cameraMounts.length} mounts`);
-    return parts.length > 0 ? parts.join(' · ') : 'All specs';
-  }, [
-    filters.cameraMounts,
-    filters.cameraMountsMatchNone,
-    filters.cameraTypes,
-    filters.cameraTypesMatchNone,
-    filters.sensorFormats,
-    filters.sensorFormatsMatchNone,
-  ]);
+  const cameraSpecsSummary = describeCameraSpecs(filters);
 
   // 3. Lens Specs
   const lensSpecsSections = useMemo<FilterSectionConfig[]>(
@@ -470,52 +458,7 @@ export function GlobalFilterBar({
     };
   };
 
-  const lensSpecsSummary = useMemo(() => {
-    if (
-      filters.lensTypesMatchNone ||
-      filters.lensSpeedClassesMatchNone ||
-      filters.lensApertureTypesMatchNone ||
-      filters.focalLength35mmBucketsMatchNone ||
-      filters.lensFocalClassesMatchNone ||
-      filters.lensFocalCoveragesMatchNone ||
-      filters.lensTraitsMatchNone
-    ) {
-      return 'No specs (0)';
-    }
-    const parts: string[] = [];
-    if (filters.lensTypes.length === 1) parts.push(filters.lensTypes[0]);
-    else if (filters.lensTypes.length > 1) parts.push(`${filters.lensTypes.length} types`);
-    if (filters.lensSpeedClasses.length === 1) parts.push(filters.lensSpeedClasses[0]);
-    else if (filters.lensSpeedClasses.length > 1) parts.push(`${filters.lensSpeedClasses.length} speeds`);
-    if (filters.lensApertureTypes.length === 1) parts.push(filters.lensApertureTypes[0]);
-    else if (filters.lensApertureTypes.length > 1) parts.push(`${filters.lensApertureTypes.length} aperture types`);
-    if (filters.focalLength35mmBuckets.length === 1) parts.push(`${filters.focalLength35mmBuckets[0]} equiv.`);
-    else if (filters.focalLength35mmBuckets.length > 1) parts.push(`${filters.focalLength35mmBuckets.length} equiv. ranges`);
-    if (filters.focalLengthBucket) parts.push(`Actual ${filters.focalLengthBucket}`);
-    if (filters.lensFocalClasses.length === 1) parts.push(`Class ${filters.lensFocalClasses[0]}`);
-    else if (filters.lensFocalClasses.length > 1) parts.push(`${filters.lensFocalClasses.length} lens classes`);
-    if (filters.lensFocalCoverages.length === 1) parts.push(`Covers ${filters.lensFocalCoverages[0]}`);
-    else if (filters.lensFocalCoverages.length > 1) parts.push(`Covers ${filters.lensFocalCoverages.length} bands`);
-    if (filters.lensTraits.length === 1) parts.push(filters.lensTraits[0]);
-    else if (filters.lensTraits.length > 1) parts.push(`${filters.lensTraits.length} traits`);
-    return parts.length > 0 ? parts.join(' · ') : 'All specs';
-  }, [
-    filters.focalLength35mmBuckets,
-    filters.focalLength35mmBucketsMatchNone,
-    filters.focalLengthBucket,
-    filters.lensApertureTypes,
-    filters.lensApertureTypesMatchNone,
-    filters.lensFocalClasses,
-    filters.lensFocalClassesMatchNone,
-    filters.lensFocalCoverages,
-    filters.lensFocalCoveragesMatchNone,
-    filters.lensSpeedClasses,
-    filters.lensSpeedClassesMatchNone,
-    filters.lensTraits,
-    filters.lensTraitsMatchNone,
-    filters.lensTypes,
-    filters.lensTypesMatchNone,
-  ]);
+  const lensSpecsSummary = describeLensSpecs(filters);
 
   // 4. A brand follows new catalog members. An explicit model list stays fixed.
   const { gearBrands } = duckdbEngine;
@@ -547,19 +490,29 @@ export function GlobalFilterBar({
     };
   };
 
-  // 4. Location (Optional Custom Map Area + GPS radio + Countries checkboxes + Offline GPS toggle)
+  // 4. Locations
   const locationSections = useMemo<FilterSectionConfig[]>(() => {
-    const secs: FilterSectionConfig[] = [];
-    if (filters.locationBounds) {
-      secs.push({
-        id: 'customArea',
-        kind: 'toggle',
-        label: 'Map Area',
-        optionLabel: `Custom (${formatBoundsShort(filters.locationBounds)})`,
-        defaultChecked: false,
-      });
-    }
-    secs.push(
+    const secs: FilterSectionConfig[] = [
+      {
+        id: 'countries',
+        kind: 'checkbox',
+        label: 'Countries',
+        unrestricted: { label: 'All countries' },
+        options: options.countries.map((c) => ({
+          value: c.value,
+          label: c.value,
+          count: c.count,
+        })),
+      },
+      {
+        id: 'cities',
+        kind: 'checkbox',
+        label: 'Cities',
+        optionPageSize: 20,
+        unrestricted: { label: 'All cities' },
+        singleSectionSearch: true,
+        options: [],
+      },
       {
         id: 'gps',
         kind: 'radio',
@@ -582,25 +535,23 @@ export function GlobalFilterBar({
         ],
       },
       {
-        id: 'countries',
-        kind: 'checkbox',
-        label: 'Countries',
-        unrestricted: { label: 'All countries' },
-        options: options.countries.map((c) => ({
-          value: c.value,
-          label: c.value,
-          count: c.count,
-        })),
-      },
-      {
         id: 'offlineGps',
         kind: 'toggle',
         label: 'Offline Lookup',
         optionLabel: 'Include offline GPS countries',
         count: options.gpsCounts.offlineGps,
         defaultChecked: true,
-      }
-    );
+      },
+    ];
+    if (filters.locationBounds) {
+      secs.push({
+        id: 'customArea',
+        kind: 'toggle',
+        label: 'Map Area',
+        optionLabel: `Custom (${formatBoundsShort(filters.locationBounds)})`,
+        defaultChecked: false,
+      });
+    }
     return secs;
   }, [filters.locationBounds, options.countries, options.gpsCounts]);
 
@@ -608,6 +559,7 @@ export function GlobalFilterBar({
     const val: FilterDropdownValue = {
       gps: { kind: 'radio', value: filters.gps },
       countries: checkboxValue(filters.countries, filters.countriesMatchNone),
+      cities: checkboxValue(filters.cities, filters.citiesMatchNone),
       offlineGps: { kind: 'toggle', checked: filters.includeOfflineGps },
     };
     if (filters.locationBounds) {
@@ -615,6 +567,8 @@ export function GlobalFilterBar({
     }
     return val;
   }, [
+    filters.cities,
+    filters.citiesMatchNone,
     filters.countries,
     filters.countriesMatchNone,
     filters.gps,
@@ -622,12 +576,27 @@ export function GlobalFilterBar({
     filters.locationBounds,
   ]);
 
+  const loadLocationOptions = useCallback<() => Promise<DraftOptions>>(async () => {
+    const cities = (await duckdbEngine.queryCityOptions(filters))
+      .map(city => ({ ...city, label: city.value }));
+    return (draft, base) => ({
+      sections: base.sections.map(section => {
+        if (section.kind !== 'checkbox' && section.kind !== 'radio') return section;
+        const options = section.id === 'cities' ? cities : section.options;
+        const current = (section.id === 'cities' || base.countsReady) &&
+          sectionCountsCurrent(section, draft, base.applied);
+        return { ...section, options: current ? options : options.map(({ count, ...option }) => option) };
+      }),
+    });
+  }, [filters, revision]);
+
   const applyLocationDraft = (draft: FilterDropdownValue): GlobalFilters => {
     const g = draft.gps;
     const off = draft.offlineGps;
     const area = draft.customArea;
     const gps: GpsFilter = g?.kind === 'radio' ? (g.value as GpsFilter) : 'all';
     const { selected: countries, matchNone: countriesMatchNone } = resolveCheckbox(draft.countries);
+    const { selected: cities, matchNone: citiesMatchNone } = resolveCheckbox(draft.cities);
     const includeOfflineGps = off?.kind === 'toggle' ? off.checked : true;
     const locationBounds =
       area?.kind === 'toggle' && area.checked ? filters.locationBounds : null;
@@ -636,30 +605,14 @@ export function GlobalFilterBar({
       gps,
       countries,
       countriesMatchNone,
+      cities,
+      citiesMatchNone,
       includeOfflineGps,
       locationBounds,
     };
   };
 
-  const locationSummary = useMemo(() => {
-    const parts: string[] = [];
-    if (filters.locationBounds) parts.push('Custom area');
-    if (filters.gps === 'with_gps') parts.push('GPS available');
-    else if (filters.gps === 'without_gps') parts.push('No GPS');
-
-    if (filters.countriesMatchNone) parts.push('No countries (0)');
-    else if (filters.countries.length === 1) parts.push(filters.countries[0]);
-    else if (filters.countries.length > 1) parts.push(`${filters.countries.length} countries`);
-
-    if (!filters.includeOfflineGps) parts.push('Excl. offline GPS');
-    return parts.length > 0 ? parts.join(' · ') : 'All locations';
-  }, [
-    filters.countries,
-    filters.countriesMatchNone,
-    filters.gps,
-    filters.includeOfflineGps,
-    filters.locationBounds,
-  ]);
+  const locationSummary = describeLocation(filters);
 
   // 5. Ratings & Tags
   const showColors = options.colorLabels.length > 0 || filters.colorLabels.length > 0 || filters.colorLabelsMatchNone;
@@ -707,10 +660,11 @@ export function GlobalFilterBar({
   }, [options.colorLabels, options.pickCounts, options.ratingCounts, showColors]);
 
   // Inline reset and the active summary work before opening the picker.
-  const ratingSections = [
+  const ratingSections = useMemo(() => [
     ...ratingCheckboxes,
-    ...TAG_FIELDS.map(({ id, label }) => catalogRadioSection(id, label, [], false)),
-  ];
+    catalogCheckboxSection('keywords', 'Keywords', [], false),
+    catalogRadioSection('collections', 'Collections', [], false),
+  ], [ratingCheckboxes]);
 
   const ratingValue = useMemo<FilterDropdownValue>(() => {
     const hasMinimum = filters.ratings.length === 0 && filters.minRating > 0;
@@ -722,7 +676,7 @@ export function GlobalFilterBar({
     const res: FilterDropdownValue = {
       stars: checkboxValue(ratings.map(String), ratingsMatchNone),
       flags: checkboxValue(picks, filters.picksMatchNone),
-      keywords: { kind: 'radio', value: filters.keyword ?? '' },
+      keywords: checkboxValue(filters.keywords, false),
       collections: { kind: 'radio', value: filters.collection ?? '' },
     };
     if (showColors) {
@@ -733,7 +687,7 @@ export function GlobalFilterBar({
     filters.collection,
     filters.colorLabels,
     filters.colorLabelsMatchNone,
-    filters.keyword,
+    filters.keywords,
     filters.minRating,
     filters.pick,
     filters.picks,
@@ -743,29 +697,38 @@ export function GlobalFilterBar({
     showColors,
   ]);
 
-  const loadRatingOptions = useCallback(async () => {
+  const loadRatingOptions = useCallback<() => Promise<DraftOptions>>(async () => {
     // Ratings and existing choices remain editable if the tag lists fail.
     const tags = await duckdbEngine.queryTagOptions(filters).catch(() => null);
-    return (draft: FilterDropdownValue) => {
+    return (draft, base) => {
       // The footer previews the whole draft. Suppress counts for a field
       // when a sibling changed since the options were queried.
-      const sections: FilterSectionConfig[] = ratingCheckboxes.map(section =>
-        countsStatus === 'ready' && sectionCountsCurrent(section, draft, ratingValue)
-          ? section
-          : { ...section, options: section.options.map(opt => ({ ...opt, count: undefined })) }
-      );
-      for (const { id, label } of TAG_FIELDS) {
-        const selected = resolveCatalogRadio(ratingValue[id]);
-        if (!tags?.[id].length && !selected) continue;
-        const choices = tags?.[id] ?? (selected ? [{ value: selected }] : []);
-        sections.push(catalogRadioSection(id, label, choices, sectionCountsCurrent({ id }, draft, ratingValue)));
+      const sections = base.sections
+        .filter(section => section.id !== 'keywords' && section.id !== 'collections')
+        .map(section => {
+          if (section.kind !== 'checkbox' || (base.countsReady && sectionCountsCurrent(section, draft, base.applied))) {
+            return section;
+          }
+          return { ...section, options: section.options.map(opt => ({ ...opt, count: undefined })) };
+        });
+      if (tags?.keywords.length || filters.keywords.length) {
+        sections.push(catalogCheckboxSection(
+          'keywords', 'Keywords', tags?.keywords ?? filters.keywords.map(value => ({ value })),
+          sectionCountsCurrent({ id: 'keywords' }, draft, base.applied),
+        ));
+      }
+      if (tags?.collections.length || filters.collection) {
+        sections.push(catalogRadioSection(
+          'collections', 'Collections', tags?.collections ?? (filters.collection ? [{ value: filters.collection }] : []),
+          sectionCountsCurrent({ id: 'collections' }, draft, base.applied),
+        ));
       }
       return {
         sections,
         warning: tags ? undefined : 'Could not load keywords and collections. Reopen the filter to try again.',
       };
     };
-  }, [countsStatus, filters, ratingCheckboxes, ratingValue]);
+  }, [filters]);
 
   const applyRatingDraft = (draft: FilterDropdownValue): GlobalFilters => {
     const stars = resolveCheckbox(draft.stars);
@@ -786,62 +749,12 @@ export function GlobalFilterBar({
       picksMatchNone: flags.matchNone,
       colorLabels,
       colorLabelsMatchNone,
-      keyword: resolveCatalogRadio(draft.keywords),
+      keywords: resolveCheckbox(draft.keywords).selected,
       collection: resolveCatalogRadio(draft.collections),
     };
   };
 
-  const ratingSummary = useMemo(() => {
-    const parts: string[] = [];
-    if (filters.ratingsMatchNone) {
-      parts.push('No ratings (0)');
-    } else if (filters.ratings.length > 0) {
-      if (filters.ratings.length === 1) {
-        parts.push(filters.ratings[0] === 0 ? 'Unrated' : `${filters.ratings[0]} ★`);
-      } else {
-        parts.push(`${filters.ratings.length} ratings`);
-      }
-    } else if (filters.minRating > 0) {
-      parts.push(`≥ ${filters.minRating} ★`);
-    }
-
-    if (filters.picksMatchNone) {
-      parts.push('No flags (0)');
-    } else if (filters.picks.length > 0) {
-      if (filters.picks.length === 1) {
-        const lbl = PICK_OPTIONS.find((p) => p.value === filters.picks[0])?.label ?? filters.picks[0];
-        parts.push(lbl);
-      } else {
-        parts.push(`${filters.picks.length} flags`);
-      }
-    } else if (filters.pick !== 'all') {
-      const lbl = PICK_OPTIONS.find((p) => p.value === filters.pick)?.label ?? filters.pick;
-      parts.push(lbl);
-    }
-
-    if (filters.colorLabelsMatchNone) {
-      parts.push('No colors (0)');
-    } else if (filters.colorLabels.length === 1) {
-      parts.push(filters.colorLabels[0]);
-    } else if (filters.colorLabels.length > 1) {
-      parts.push(`${filters.colorLabels.length} colors`);
-    }
-    if (filters.keyword) parts.push(`Keyword: ${filters.keyword}`);
-    if (filters.collection) parts.push(`Collection: ${filters.collection}`);
-
-    return parts.length > 0 ? parts.join(' · ') : RATING_DEFAULT_SUMMARY;
-  }, [
-    filters.collection,
-    filters.colorLabels,
-    filters.colorLabelsMatchNone,
-    filters.keyword,
-    filters.minRating,
-    filters.pick,
-    filters.picks,
-    filters.picksMatchNone,
-    filters.ratings,
-    filters.ratingsMatchNone,
-  ]);
+  const ratingSummary = describeRating(filters, true);
 
   const edits = useMemo(
     () => editPicker(filters, options.editCounts, countsStatus === 'ready'),
@@ -888,6 +801,7 @@ export function GlobalFilterBar({
         <>
           <MissingGearFilters gear="camera" filters={filters} onChange={onChange} />
           <MissingGearFilters gear="lens" filters={filters} onChange={onChange} />
+          <MissingCountryFilters filters={filters} onChange={onChange} />
           <CleanupMergeFilterWarning
             cleanupMergeImpact={cleanupMergeImpact}
             onDismiss={onDismissCleanupMergeImpact}
@@ -903,9 +817,9 @@ export function GlobalFilterBar({
         wrapSummaryAt=" → "
         sections={dateSections}
         value={dateValue}
-        searchPlaceholder="Search year or decade..."
+        searchPlaceholder="Search ranges, years or decades..."
         onApply={(d) => onChange(applyDateDraft(d))}
-        getDraftCount={(d) => duckdbEngine.queryFilterCount(applyDateDraft(d))}
+        draftCount={{ scope: countScope, query: (d) => duckdbEngine.queryFilterCount(applyDateDraft(d)) }}
       />
 
       <SearchableFilterDropdown
@@ -917,7 +831,7 @@ export function GlobalFilterBar({
         value={cameraSpecsValue}
         searchPlaceholder="Search format, type, or mount..."
         onApply={(d) => onChange(applyCameraSpecsDraft(d))}
-        getDraftCount={(d) => duckdbEngine.queryFilterCount(applyCameraSpecsDraft(d))}
+        draftCount={{ scope: countScope, query: (d) => duckdbEngine.queryFilterCount(applyCameraSpecsDraft(d)) }}
       />
 
       <SearchableFilterDropdown
@@ -929,7 +843,7 @@ export function GlobalFilterBar({
         value={camera.value}
         searchPlaceholder="Search camera brands or models..."
         onApply={(d) => onChange(applyCameraDraft(d))}
-        getDraftCount={(d) => duckdbEngine.queryFilterCount(applyCameraDraft(d))}
+        draftCount={{ scope: countScope, query: (d) => duckdbEngine.queryFilterCount(applyCameraDraft(d)) }}
       />
 
       <SearchableFilterDropdown
@@ -941,7 +855,7 @@ export function GlobalFilterBar({
         value={lensSpecsValue}
         searchPlaceholder="Search prime/zoom, speed, focal class, or trait..."
         onApply={(d) => onChange(applyLensSpecsDraft(d))}
-        getDraftCount={(d) => duckdbEngine.queryFilterCount(applyLensSpecsDraft(d))}
+        draftCount={{ scope: countScope, query: (d) => duckdbEngine.queryFilterCount(applyLensSpecsDraft(d)) }}
       />
 
       <SearchableFilterDropdown
@@ -953,7 +867,7 @@ export function GlobalFilterBar({
         value={lens.value}
         searchPlaceholder="Search brands or lenses..."
         onApply={(d) => onChange(applyLensDraft(d))}
-        getDraftCount={(d) => duckdbEngine.queryFilterCount(applyLensDraft(d))}
+        draftCount={{ scope: countScope, query: (d) => duckdbEngine.queryFilterCount(applyLensDraft(d)) }}
       />
 
       <ExposureFilter key={revision} filters={filters} summary={exposure} onChange={onChange} />
@@ -964,10 +878,11 @@ export function GlobalFilterBar({
         defaultSummary="All locations"
         summary={locationSummary}
         sections={locationSections}
+        loadDraftOptions={loadLocationOptions}
         value={locationValue}
-        searchPlaceholder="Search GPS or countries..."
+        searchPlaceholder="Search cities, countries or GPS..."
         onApply={(d) => onChange(applyLocationDraft(d))}
-        getDraftCount={(d) => duckdbEngine.queryFilterCount(applyLocationDraft(d))}
+        draftCount={{ scope: countScope, query: (d) => duckdbEngine.queryFilterCount(applyLocationDraft(d)) }}
       />
 
       <SearchableFilterDropdown
@@ -981,7 +896,7 @@ export function GlobalFilterBar({
         value={ratingValue}
         searchPlaceholder="Search ratings or tags..."
         onApply={(d) => onChange(applyRatingDraft(d))}
-        getDraftCount={(d) => duckdbEngine.queryFilterCount(applyRatingDraft(d))}
+        draftCount={{ scope: countScope, query: (d) => duckdbEngine.queryFilterCount(applyRatingDraft(d)) }}
       />
 
       <SearchableFilterDropdown
@@ -994,7 +909,7 @@ export function GlobalFilterBar({
         value={edits.value}
         searchPlaceholder="Search edits..."
         onApply={(d) => onChange(edits.apply(d))}
-        getDraftCount={(d) => duckdbEngine.queryFilterCount(edits.apply(d))}
+        draftCount={{ scope: countScope, query: (d) => duckdbEngine.queryFilterCount(edits.apply(d)) }}
       />
 
       <SearchableFilterDropdown

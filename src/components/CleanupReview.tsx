@@ -56,7 +56,7 @@ function CameraRow({ row, before, editing, disabled, open, toggle, inspect, rena
 }
 
 export function CleanupReview({
-  field, pending, decisions, rules, revision, save, applying, editors, receipt, reverseEdit,
+  field, pending, decisions, rules, selectionFilters, revision, save, checkFilterMatches, applying, editors, receipt, reverseEdit,
 }: ReviewConfig & { field: Exclude<ReviewField, 'lens'>; pending: ReadonlySet<string> }) {
   const { title, tab, one, many, subject, result: resultLabel } = reviewLabels[field];
   const searchLabel = 'Search ' + title.toLowerCase();
@@ -249,8 +249,8 @@ export function CleanupReview({
         </table>
       </div>
       {selected && <ExactEditor key={selected.id} row={selected} field={field} decisions={decisions} values={rows} rules={rules}
-        cancel={close} commit={async preview => {
-          await save(preview.rules);
+        selectionFilters={selectionFilters} checkFilterMatches={checkFilterMatches} cancel={close} commit={async (preview, repair) => {
+          await save(preview.rules, repair);
           close();
         }} />}
     </div>}

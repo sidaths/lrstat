@@ -2,11 +2,8 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { gzipSync } from 'node:zlib';
-import { chromium } from 'playwright-core';
-import { preview } from 'vite';
 
 // Both revisions use the same harness, including when the base predates it.
 // Accept only known metrics, so arbitrary benchmark output cannot enter Markdown.
@@ -17,9 +14,44 @@ const queries = [
 const welcome = 'Navigation to welcome';
 const sample = 'Sample click to Overview';
 const metrics = [welcome, sample, ...queries];
+const samplePath = 'public/sample.lrstat';
+const benchmarkPath = 'src/benchmarks/analytics.ts';
+const benchmarkScript = 'bench:analytics';
+const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 
 function check(ok, message) {
   if (!ok) throw new Error(message);
+}
+
+async function workloadFingerprint(read) {
+  const [manifest, source] = await Promise.all(['package.json', benchmarkPath].map(read));
+  if (!manifest || !source) return null;
+  const { scripts } = JSON.parse(manifest);
+  if (typeof scripts?.[benchmarkScript] !== 'string' || !scripts[benchmarkScript].trim()) return null;
+  const commands = [benchmarkScript, 'pre' + benchmarkScript, 'post' + benchmarkScript].map(key => scripts[key] ?? null);
+  return digest(JSON.stringify([commands, digest(source)]));
+}
+
+async function trackedInputs(root) {
+  const git = (...args) => execFileSync('git', args, { cwd: root, stdio: 'pipe' });
+  const paths = [samplePath, 'package.json', benchmarkPath];
+  const tree = new Map(git('ls-tree', '--full-tree', 'HEAD', '--', ...paths).toString().split('\n').flatMap(line => {
+    const entry = /^100(?:644|755) blob ([0-9a-f]+)\t(.+)$/.exec(line);
+    return entry ? [[entry[2], entry[1]]] : [];
+  }));
+  return {
+    sample: tree.get(samplePath),
+    workload: await workloadFingerprint(path => tree.has(path) ? git('cat-file', 'blob', tree.get(path)) : null),
+  };
+}
+
+export async function preflight(baseRoot, candidateRoot) {
+  const [base, candidate] = await Promise.all([trackedInputs(baseRoot), trackedInputs(candidateRoot)]);
+  if (!base.sample || !candidate.sample) return 'a tracked sample file is missing';
+  if (base.sample !== candidate.sample) return 'the tracked sample files differ';
+  if (!base.workload || !candidate.workload) return 'the tracked analytics benchmark is incomplete';
+  if (base.workload !== candidate.workload) return 'the tracked analytics workloads differ';
+  return null;
 }
 
 export function parseAnalytics(output) {
@@ -38,6 +70,7 @@ export function parseAnalytics(output) {
 }
 
 async function measureBrowser(root, report) {
+  const [{ chromium }, { preview }] = await Promise.all([import('playwright-core'), import('vite')]);
   const server = await preview({
     root, configFile: false, envFile: false, logLevel: 'silent',
     preview: { host: '127.0.0.1', port: 0 },
@@ -101,12 +134,12 @@ async function measure(root) {
       throw new Error(`Could not run ${command} ${args.join(' ')} in the target checkout`);
     }
   }
-  const digest = async folder => createHash('sha256')
-    .update(await readFile(resolve(root, folder, 'sample.lrstat'))).digest('hex');
-  const input = await digest('public');
-  check(input === await digest('dist'), 'Rebuild dist before comparing samples');
+  const input = digest(await readFile(resolve(root, samplePath)));
+  check(input === digest(await readFile(resolve(root, 'dist/sample.lrstat'))), 'Rebuild dist before comparing samples');
+  const workload = await workloadFingerprint(path => readFile(resolve(root, path)));
+  check(workload, 'Incomplete analytics workload');
   const report = {
-    revision: run('git', 'rev-parse', 'HEAD'), node: process.versions.node, input,
+    revision: run('git', 'rev-parse', 'HEAD'), node: process.versions.node, input, workload,
     ...parseAnalytics(run('npm', 'run', '--silent', 'bench:analytics')),
   };
   await measureBrowser(root, report);
@@ -116,7 +149,9 @@ async function measure(root) {
 
 function validate(report) {
   check(typeof report.revision === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(report.revision)
-    && typeof report.input === 'string' && /^[a-f0-9]{64}$/.test(report.input), 'Invalid revision or input hash');
+    && typeof report.input === 'string' && /^[a-f0-9]{64}$/.test(report.input)
+    && typeof report.workload === 'string' && /^[a-f0-9]{64}$/.test(report.workload),
+    'Invalid revision, input hash or workload hash');
   for (const version of [report.node, report.chrome]) {
     check(typeof version === 'string' && /^\d+(?:\.\d+){2,3}$/.test(version), 'Invalid runtime version');
   }
@@ -134,11 +169,12 @@ export function compare(base, candidate) {
   validate(base);
   validate(candidate);
   check(base.input === candidate.input, 'Sample files differ. Re-run with identical input.');
+  check(base.workload === candidate.workload, 'Analytics workloads differ');
   check(base.node === candidate.node && base.chrome === candidate.chrome, 'Runtime versions differ');
   const rows = [
     '## Performance · advisory',
     '',
-    `Node ${base.node} · Chrome ${base.chrome} · Sample SHA-256 \`${base.input.slice(0, 12)}\``,
+    `Node ${base.node} · Chrome ${base.chrome} · Sample SHA-256 \`${base.input.slice(0, 12)}\` · Analytics workload \`${base.workload.slice(0, 12)}\``,
     '',
     `| Metric | Base \`${base.revision.slice(0, 12)}\` | Candidate \`${candidate.revision.slice(0, 12)}\` | Change |`,
     '| --- | ---: | ---: | ---: |',
@@ -165,14 +201,19 @@ export function compare(base, candidate) {
   return rows.join('\n');
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (import.meta.main) {
   const { values, positionals } = parseArgs({ options: { root: { type: 'string' } }, allowPositionals: true });
   if (positionals[0] === 'measure' && positionals.length === 1) {
     console.log(JSON.stringify(await measure(resolve(values.root ?? '.')), null, 2));
+  } else if (positionals[0] === 'preflight' && positionals.length === 3 && !values.root) {
+    const reason = await preflight(resolve(positionals[1]), resolve(positionals[2]));
+    if (reason) console.log(`## Performance · advisory
+
+Comparison skipped because ${reason}.`);
   } else if (positionals[0] === 'compare' && positionals.length === 3 && !values.root) {
     const load = async path => JSON.parse(await readFile(path, 'utf8'));
     console.log(compare(await load(positionals[1]), await load(positionals[2])));
   } else {
-    throw new Error('Expected measure [--root DIR] or compare BASE.json CANDIDATE.json');
+    throw new Error('Expected preflight BASE CANDIDATE, measure [--root DIR] or compare BASE.json CANDIDATE.json');
   }
 }

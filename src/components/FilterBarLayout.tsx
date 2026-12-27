@@ -1,4 +1,4 @@
-import { Component, createRef, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
+import { Component, createRef, useLayoutEffect, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { MEDIA_NOUNS } from '../lib/metricPresentation';
 import type { MediaFilter } from '../types/photo';
 import { Bookmark, ChevronDown, Columns2, Pin } from 'lucide-react';
@@ -26,6 +26,48 @@ interface FilterBarLayoutProps {
 
 const percent = new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 1 });
 const FILTER_GROUP_SEPARATOR = ' / ';
+
+function FilterSummaryValues({ selections }: { selections: FilterSelection[] }) {
+  const container = useRef<HTMLSpanElement>(null);
+  const marker = useRef<HTMLSpanElement>(null);
+  const [kept, setKept] = useState(selections.length);
+  const hidden = Math.max(0, selections.length - kept);
+  const description = selections.map(selection => selection.label).join(FILTER_GROUP_SEPARATOR);
+  useLayoutEffect(() => {
+    const row = container.current;
+    if (!row || !marker.current) return;
+    const indicator = marker.current;
+    const items = Array.from(row.querySelectorAll('.filter-summary-value'));
+    const measure = () => {
+      if (!row.clientWidth || !items.length) return;
+      const { right } = row.getBoundingClientRect();
+      const ends = items.map(item => item.getBoundingClientRect().right);
+      const max = right - indicator.getBoundingClientRect().width;
+      const firstHidden = ends.findIndex(end => end > max);
+      setKept(ends.at(-1)! <= right || firstHidden === -1 ? items.length : firstHidden);
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(row);
+    for (const item of items) observer.observe(item);
+    measure();
+    return () => observer.disconnect();
+  }, [selections]);
+  return (
+    <span ref={container} className="filter-summary-values" title={description}>
+      {selections.map(({ icon, label }, index) => (
+        <span key={icon} className="filter-summary-value" data-clipped={index >= kept}>
+          {index > 0 && FILTER_GROUP_SEPARATOR}
+          <GlobalFilterIcon id={icon} />
+          {label}
+        </span>
+      ))}
+      {selections.length > 0 && <span ref={marker} className="filter-summary-more" data-measure aria-hidden="true">
+        +{selections.length} more
+      </span>}
+      {hidden > 0 && <span className="filter-summary-more" aria-hidden="true">+{hidden} more</span>}
+    </span>
+  );
+}
 
 function FilterResult({ counts, media }: Pick<FilterBarLayoutProps, 'counts' | 'media'>) {
   if (counts === 'pending') return <>Updating…</>;
@@ -60,9 +102,12 @@ interface FilterBarLayoutState {
   pinned: boolean;
   docked: { inlineHeight: number } | null;
   dockExpansion: 'hover' | 'explicit' | null;
+  animateDock: boolean;
 }
 
 const PHONE_FILTER_QUERY = '(max-width: 760px)';
+const HOVER_OPEN_DELAY = 150;
+const HOVER_CLOSE_DELAY = 600;
 
 function focusVisibleContent(bar: HTMLElement) {
   const main = bar.closest('main');
@@ -100,6 +145,7 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
     pinned: true,
     docked: null,
     dockExpansion: null,
+    animateDock: false,
   };
 
   private readonly bar = createRef<HTMLElement>();
@@ -140,8 +186,9 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
   private readonly togglePin = ({ currentTarget: pin, detail }: MouseEvent<HTMLButtonElement>) => {
     if (this.state.pinned) {
       this.pinObserver?.disconnect();
+      window.clearTimeout(this.hoverTimer);
       const keyboardUnpin = detail === 0 && !!this.state.docked;
-      this.setState({ pinned: false, docked: null, dockExpansion: null }, () => {
+      this.setState({ pinned: false, docked: null, dockExpansion: null, animateDock: false }, () => {
         const bar = this.bar.current;
         if (keyboardUnpin && bar && document.activeElement === pin && pin.getBoundingClientRect().top < 0) {
           focusVisibleContent(bar);
@@ -161,13 +208,15 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
       const entry = entries[entries.length - 1];
       const docked = entry.boundingClientRect.bottom < 0;
       if (this.state.pinned && docked !== !!this.state.docked) {
+        window.clearTimeout(this.hoverTimer);
         // Reserve the original space until the panel returns inline. If
         // the grid changes height, closing it must not move the chart.
-        const inlineHeight = docked ? this.controls.current?.getBoundingClientRect().height ?? 0 : 0;
+        const inlineHeight = docked ? this.bar.current?.getBoundingClientRect().height ?? 0 : 0;
         const editing = !docked && this.state.dockExpansion !== null && !!this.openPicker();
         this.setState(state => ({
           docked: docked ? { inlineHeight } : null,
           dockExpansion: null,
+          animateDock: false,
           phoneExpanded: state.phoneExpanded || (state.isPhone && editing),
           desktopExpanded: state.desktopExpanded || (!state.isPhone && editing),
         }));
@@ -188,7 +237,7 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
 
   private readonly toggleExpanded = () => {
     if (this.state.docked) {
-      this.setState({ dockExpansion: this.state.dockExpansion ? null : 'explicit' });
+      this.setDockExpansion(this.state.dockExpansion ? null : 'explicit');
       return;
     }
     if (this.state.isPhone) {
@@ -198,17 +247,29 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
     }
   };
 
-  private readonly revealOnHover = ({ pointerType, target }: PointerEvent<HTMLElement>) => {
+  private setDockExpansion(dockExpansion: FilterBarLayoutState['dockExpansion'], animateDock = false) {
     window.clearTimeout(this.hoverTimer);
-    if (pointerType !== 'mouse' || !this.state.docked || this.state.dockExpansion ||
-      this.disclosure.current?.contains(target as Node)) return;
+    this.setState({ dockExpansion, animateDock });
+  }
+
+  private canRevealOnHover() {
+    const { docked, dockExpansion, isPhone, phoneExpanded, desktopExpanded } = this.state;
+    return docked && !dockExpansion && (isPhone ? phoneExpanded : desktopExpanded) &&
+      !this.disclosure.current?.matches(':hover');
+  }
+
+  private readonly revealOnHover = ({ currentTarget, pointerType, target }: PointerEvent<HTMLDivElement>) => {
+    if (pointerType !== 'mouse' || !currentTarget.contains(target as Node)) return;
+    window.clearTimeout(this.hoverTimer);
+    if (!this.canRevealOnHover()) return;
+    // Reverse an in-progress exit. A settled summary still uses hover intent.
+    if (currentTarget.getAnimations().length) {
+      this.setDockExpansion('hover', true);
+      return;
+    }
     this.hoverTimer = window.setTimeout(() => {
-      const { docked, dockExpansion, isPhone, phoneExpanded, desktopExpanded } = this.state;
-      if (docked && !dockExpansion && !this.disclosure.current?.matches(':hover') &&
-        (isPhone ? phoneExpanded : desktopExpanded)) {
-        this.setState({ dockExpansion: 'hover' });
-      }
-    }, 150);
+      if (this.canRevealOnHover()) this.setDockExpansion('hover', true);
+    }, HOVER_OPEN_DELAY);
   };
 
   private readonly endHover = () => {
@@ -216,7 +277,11 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
     // A picker lives outside the bar. Crossing the gap to it must not
     // dismiss a draft, even when the pointer briefly passes over a chart.
     if (this.state.dockExpansion === 'hover' && !this.openPicker()) {
-      this.setState({ dockExpansion: null });
+      this.hoverTimer = window.setTimeout(() => {
+        if (this.state.dockExpansion === 'hover' && !this.openPicker()) {
+          this.setDockExpansion(null, true);
+        }
+      }, HOVER_CLOSE_DELAY);
     }
   };
 
@@ -227,14 +292,14 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
     if (target instanceof Element && target.closest('.filter-selection-dialog:modal')) return;
     const picker = this.openPicker();
     if ((picker?.closest('.sfd-sheet-backdrop') ?? picker)?.contains(target)) return;
-    this.setState({ dockExpansion: null });
+    this.setDockExpansion(null);
   };
 
   private readonly dismissOnEscape = (event: KeyboardEvent) => {
     if (event.key !== 'Escape' || event.defaultPrevented || event.repeat || event.isComposing ||
       !this.state.dockExpansion || this.openPicker() || document.querySelector('dialog:modal')) return;
     event.preventDefault();
-    this.setState({ dockExpansion: null });
+    this.setDockExpansion(null);
   };
 
   private readonly handleEditorFocus = () => {
@@ -246,7 +311,7 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
   };
 
   private readonly openSelectionDialog = (kind: FilterSelectionDialogKind) => {
-    if (this.state.dockExpansion === 'hover') this.setState({ dockExpansion: 'explicit' });
+    if (this.state.dockExpansion === 'hover') this.setDockExpansion('explicit');
     this.props.onOpenSelectionDialog(kind);
   };
 
@@ -344,7 +409,7 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
 
   render() {
     const { selections, counts, media, controlsId, onReset, children, extras } = this.props;
-    const { isPhone, phoneExpanded, desktopExpanded, pinned, docked, dockExpansion } = this.state;
+    const { isPhone, phoneExpanded, desktopExpanded, pinned, docked, dockExpansion, animateDock } = this.state;
     const expanded = isPhone ? phoneExpanded : desktopExpanded;
     const mode = expanded ? 'expanded' : isPhone ? 'compact' : 'collapsed';
     const showGrid = docked ? dockExpansion !== null : expanded;
@@ -352,24 +417,26 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
     const disclosureAction = showGrid ? 'Hide' : 'Show';
     const disclosureLabel = `${disclosureAction} filters`;
     const canReset = selections.length > 0;
-    const description = selections.map(selection => selection.label).join(FILTER_GROUP_SEPARATOR);
     return (
       <search
         ref={this.bar}
         className="filter-bar"
         aria-label="Catalog filters"
-        onPointerLeave={this.endHover}
+        style={{ blockSize: docked?.inlineHeight }}
         onKeyDownCapture={event => {
-          if (event.key === 'Tab' && dockExpansion === 'hover') this.setState({ dockExpansion: 'explicit' });
+          if (event.key === 'Tab' && dockExpansion === 'hover') this.setDockExpansion('explicit');
         }}
       >
-        <div className="filter-summary-slot">
-          <div
-            className="filter-summary"
-            data-docked={!!docked}
-            data-open={dockExpansion !== null}
-            onPointerOver={this.revealOnHover}
-          >
+        <span ref={this.pinMarker} className="filter-pin-marker" aria-hidden="true" />
+        <div
+          className="filter-surface"
+          data-docked={!!docked}
+          data-open={dockExpansion !== null}
+          data-animate={animateDock}
+          onPointerOver={this.revealOnHover}
+          onPointerLeave={this.endHover}
+        >
+          <div className="filter-summary" data-docked={!!docked}>
             <div className="filter-bar-heading">
               <span>Filters</span>
               {canReset && (
@@ -381,15 +448,7 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
                 ? `${selections.length} active ${selections.length === 1 ? 'filter' : 'filters'}`
                 : 'No active filters'}
             </strong>
-            <span className="filter-summary-values" title={description}>
-              {selections.map(({ icon, label }, index) => (
-                <span key={`${icon}:${label}`}>
-                  {index > 0 && FILTER_GROUP_SEPARATOR}
-                  <GlobalFilterIcon id={icon} />
-                  {label}
-                </span>
-              ))}
-            </span>
+            <FilterSummaryValues selections={selections} />
             <span
               className="filter-summary-count"
               role="status"
@@ -402,7 +461,7 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
                 data-selection-dialog="saved" aria-label="Saved filters" aria-haspopup="dialog"
                 title="Saved filters" onClick={() => this.openSelectionDialog('saved')}>
                 <Bookmark size={16} aria-hidden="true" />
-                <span>Saved filters</span>
+                <span>Saved</span>
               </button>
               <button type="button" className="filter-selection-btn"
                 data-selection-dialog="compare" aria-label="Compare selections" aria-haspopup="dialog"
@@ -419,7 +478,7 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
                 onClick={() => { if (canReset) onReset(); }}
               >
                 <ResetArrowIcon size={14} strokeWidth={2.2} />
-                <span className="filter-action-label-full">Reset all</span>
+                <span className="filter-action-label-full">Reset</span>
               </button>
               <button
                 type="button"
@@ -447,29 +506,28 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
               </button>
             </div>
           </div>
-        </div>
-        <div className="filter-editor-slot" style={{ blockSize: docked?.inlineHeight }}>
-          <span ref={this.pinMarker} className="filter-pin-marker" aria-hidden="true" />
-          <div
-            ref={this.controls}
-            className="filter-editor"
-            data-location={controlLocation}
-            inert={controlLocation === 'hidden'}
-            onFocus={this.handleEditorFocus}
-            onPointerDown={event => {
-              if (event.pointerType !== 'mouse' && dockExpansion === 'hover') {
-                this.setState({ dockExpansion: 'explicit' });
-              }
-            }}
-          >
-            <div id={controlsId} className="filter-controls" data-mode={dockExpansion ? 'expanded' : mode}>
-              <FilterControlsContext.Provider value={{
-                fallbackFocus: this.disclosure, controlLocation, countsReady: typeof counts === 'object',
-              }}>
-                {children}
-              </FilterControlsContext.Provider>
+          <div className="filter-editor-slot">
+            <div
+              ref={this.controls}
+              className="filter-editor"
+              data-location={controlLocation}
+              inert={controlLocation === 'hidden'}
+              onFocus={this.handleEditorFocus}
+              onPointerDown={event => {
+                if (event.pointerType !== 'mouse' && dockExpansion === 'hover') {
+                  this.setDockExpansion('explicit');
+                }
+              }}
+            >
+              <div id={controlsId} className="filter-controls" data-mode={docked ? 'expanded' : mode}>
+                <FilterControlsContext.Provider value={{
+                  fallbackFocus: this.disclosure, controlLocation, countsReady: typeof counts === 'object',
+                }}>
+                  {children}
+                </FilterControlsContext.Provider>
+              </div>
+              {extras}
             </div>
-            {extras}
           </div>
         </div>
       </search>

@@ -33,10 +33,19 @@ jobs:
       - run: npm test
       - run: npm run build
 
-  chrome:
-    name: Chrome
+  chrome_lanes:
+    name: Chrome (lane ${{ matrix.lane }})
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [1, 2, 3, 4]
+    outputs:
+      lane_1: ${{ steps.browser.outputs.lane_1 }}
+      lane_2: ${{ steps.browser.outputs.lane_2 }}
+      lane_3: ${{ steps.browser.outputs.lane_3 }}
+      lane_4: ${{ steps.browser.outputs.lane_4 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -48,7 +57,43 @@ jobs:
           cache: npm
       - run: node --version && google-chrome --version
       - run: npm ci
-      - run: npm run test:browser
+      - name: Run browser tests
+        id: browser
+        env:
+          CHROME_LANE: ${{ matrix.lane }}
+        run: |
+          node scripts/run-browser-lane.mjs "$CHROME_LANE"
+          echo "lane_${CHROME_LANE}=success" >> "$GITHUB_OUTPUT"
+
+  chrome:
+    name: Chrome
+    needs: chrome_lanes
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require all four lanes
+        if: ${{ always() }}
+        env:
+          MATRIX_RESULT: ${{ needs.chrome_lanes.result }}
+          LANE_1: ${{ needs.chrome_lanes.outputs.lane_1 }}
+          LANE_2: ${{ needs.chrome_lanes.outputs.lane_2 }}
+          LANE_3: ${{ needs.chrome_lanes.outputs.lane_3 }}
+          LANE_4: ${{ needs.chrome_lanes.outputs.lane_4 }}
+        run: |
+          {
+            echo "Chrome matrix: $MATRIX_RESULT"
+            printf '\n- Lane %s: %s\n' \
+              1 "${LANE_1:-incomplete}" 2 "${LANE_2:-incomplete}" \
+              3 "${LANE_3:-incomplete}" 4 "${LANE_4:-incomplete}"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          # A matrix result alone cannot confirm that all four lanes ran.
+          if [[ "$MATRIX_RESULT" != success ||
+                "$LANE_1" != success || "$LANE_2" != success ||
+                "$LANE_3" != success || "$LANE_4" != success ]]; then
+            echo '::error::Chrome requires all four lanes to pass.'
+            exit 1
+          fi
 
   privacy:
     name: Privacy

@@ -36,6 +36,8 @@ export function createDefaultFilters(): GlobalFilters {
     lensTraitsMatchNone: false,
     countries: [],
     countriesMatchNone: false,
+    cities: [],
+    citiesMatchNone: false,
     fileFormats: [],
     fileFormatsMatchNone: false,
     media: 'photos',
@@ -51,6 +53,7 @@ export function createDefaultFilters(): GlobalFilters {
     editStatus: 'all',
     editFeatures: [],
     editFeaturesMatchNone: false,
+    developKpis: [],
     onlyHdr: false,
     onlyBw: false,
     includeOfflineGps: true,
@@ -67,9 +70,9 @@ export function createDefaultFilters(): GlobalFilters {
     isoBucketsMatchNone: false,
     shutterBuckets: [],
     shutterBucketsMatchNone: false,
-    keyword: null,
+    keywords: [],
     collection: null,
-    shootName: null,
+    shootNames: [],
   };
 }
 

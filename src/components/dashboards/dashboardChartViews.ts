@@ -9,8 +9,8 @@ export function yearViews(chartType: VerticalScale) {
   const models = { ...OVERVIEW_YEAR_CAMERA, chartType };
   return [
     { label: 'Models', config: models },
-    { label: 'Brands', config: { ...models, breakdownDim: 'camera_brand' } },
-    { label: 'Sensor', config: { ...models, breakdownDim: 'sensor_format' } },
+    { label: 'Brands', config: { ...models, breakdownDim: 'camera_brand', topN: 10 } },
+    { label: 'Sensor', config: { ...models, breakdownDim: 'sensor_format', topN: 10 } },
   ] satisfies DashboardChartView[];
 }
 
@@ -33,7 +33,8 @@ const ACTIVITY_CONFIG: ExplorerViewConfig = {
 export function activityViews(media: Media) {
   return [
     { label: MEDIA_NOUNS[media], config: ACTIVITY_CONFIG },
-    { label: 'Shooting days', config: { ...ACTIVITY_CONFIG, metric: 'distinct_days' } },
+    { label: 'Days', config: { ...ACTIVITY_CONFIG, metric: 'distinct_days' } },
+    { label: 'Calendar', config: { ...ACTIVITY_CONFIG, chartType: 'calendar' } },
   ] satisfies DashboardChartView[];
 }
 

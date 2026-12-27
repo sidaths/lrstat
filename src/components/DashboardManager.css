@@ -1,0 +1,389 @@
+.dashboard-manager,
+.dashboard-manager.dashboard-action-dialog {
+  inline-size: min(680px, calc(100vw - 20px));
+  overscroll-behavior: contain;
+}
+
+.dashboard-manager::backdrop {
+  overscroll-behavior: contain;
+}
+
+.dashboard-manager .dialog-body {
+  gap: 12px;
+}
+
+.dashboard-manager-draft {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.dashboard-manager-toolbar,
+.dashboard-manager-form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.dashboard-manager-toolbar {
+  justify-content: space-between;
+}
+
+.dashboard-manager-list {
+  display: grid;
+  gap: 4px;
+  list-style: none;
+  padding: 4px 0;
+  margin: 0;
+}
+
+.dashboard-manager-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px;
+  position: relative;
+  padding: 5px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+
+@media (hover: hover) {
+  .dashboard-manager-list:not([data-dragging]) > .dashboard-manager-row:hover:not([data-reordered]) {
+    background: var(--bg-elevated);
+  }
+}
+
+.dashboard-manager-list:not([data-dragging]) > .dashboard-manager-row:has(.dashboard-manager-page:focus-visible):not([data-reordered]) {
+  background: var(--bg-elevated);
+}
+
+.dashboard-manager[data-reordering] {
+  overflow-anchor: none;
+}
+
+.dashboard-manager[data-reordering] .dashboard-manager-list :is(.dashboard-manager-form, .dashboard-manager-confirm) {
+  display: none;
+}
+
+.dashboard-manager-list[data-dragging] .dashboard-manager-row {
+  transition: transform 140ms ease-out;
+}
+
+.dashboard-manager-row[data-drag-source] {
+  visibility: hidden;
+}
+
+.dashboard-manager-drag-copy {
+  position: fixed;
+  inset: 0 auto auto 0;
+  z-index: 2;
+  margin: 0;
+  background: var(--bg-surface);
+  box-shadow: 0 5px 15px rgb(0 0 0 / 22%);
+  pointer-events: none;
+}
+
+html.dashboard-manager-grabbing,
+html.dashboard-manager-grabbing *,
+html.dashboard-manager-grabbing .dashboard-manager::backdrop {
+  cursor: grabbing !important;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.dashboard-manager-row[data-reordered] {
+  animation: dashboard-manager-reordered 2s ease-out;
+}
+
+@keyframes dashboard-manager-reordered {
+  from {
+    border-color: var(--accent-border);
+    background: var(--accent-soft);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dashboard-manager-list[data-dragging] .dashboard-manager-row {
+    transition: none;
+  }
+
+  .dashboard-manager-row[data-reordered] {
+    animation: none;
+    border-color: var(--accent-border);
+    background: var(--accent-soft);
+  }
+}
+
+.dashboard-manager-page {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-inline-size: 0;
+  gap: 8px;
+  padding: 4px;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  text-align: start;
+  cursor: grab;
+}
+
+.dashboard-manager-page-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  inline-size: 32px;
+  block-size: 32px;
+  border-radius: var(--radius-sm);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.dashboard-manager-title {
+  display: grid;
+  gap: 2px;
+  min-inline-size: 0;
+}
+
+.dashboard-manager-title strong {
+  font-size: 13px;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.dashboard-manager-title small,
+.dashboard-template-help,
+.dashboard-manager-status {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.dashboard-manager-controls {
+  display: flex;
+  gap: 2px;
+  align-items: center;
+}
+
+.dashboard-manager .dashboard-manager-icon,
+.dashboard-manager .dashboard-manager-grip {
+  padding: 0;
+  inline-size: 32px;
+  block-size: 36px;
+  justify-content: center;
+}
+
+.dashboard-manager .dashboard-manager-icon[aria-disabled='true'] {
+  opacity: .45;
+  cursor: default;
+}
+
+.dashboard-manager .dashboard-manager-icon:has(.dashboard-is-home) {
+  opacity: 1;
+  color: var(--accent);
+}
+
+.dashboard-manager .dashboard-manager-icon:has(.dashboard-manager-delete-icon) {
+  color: var(--danger);
+}
+
+.dashboard-manager .dashboard-manager-icon:has(.dashboard-manager-delete-icon):is(:hover, :focus-visible) {
+  background: var(--danger-soft);
+}
+
+.dashboard-manager .dashboard-manager-grip {
+  cursor: grab;
+  touch-action: none;
+  color: var(--text-muted);
+}
+
+.dashboard-manager .dashboard-manager-grip:hover:not(:disabled) {
+  color: var(--text-primary);
+}
+
+.dashboard-manager .dashboard-manager-grip:disabled {
+  cursor: not-allowed;
+  touch-action: auto;
+}
+
+.dashboard-manager-form,
+.dashboard-manager-confirm {
+  grid-column: 1 / -1;
+  gap: 10px;
+  min-inline-size: 0;
+  padding: 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+}
+
+.dashboard-manager-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.dashboard-manager-form-actions {
+  justify-content: end;
+}
+
+.dashboard-manager-editor-row,
+.dashboard-manager-identity {
+  display: flex;
+  align-items: end;
+  gap: 8px;
+}
+
+.dashboard-manager-editor-row {
+  container: dashboard-editor / inline-size;
+  flex-wrap: wrap;
+}
+
+.dashboard-manager-identity {
+  position: relative;
+  flex: 1 1 200px;
+  min-inline-size: 0;
+}
+
+.dashboard-manager-identity .form-group {
+  flex: 1;
+  min-inline-size: 0;
+}
+
+.dashboard-manager-editor-row .dashboard-manager-form-actions {
+  margin-inline-start: auto;
+}
+
+.dashboard-manager-editor-row .btn,
+.dashboard-manager-identity input {
+  min-block-size: 34px;
+}
+
+.dashboard-editor-action-short {
+  display: none;
+}
+
+@container dashboard-editor (width < 410px) {
+  .dashboard-manager-identity {
+    flex-basis: 144px;
+  }
+
+  .dashboard-manager-identity label {
+    inline-size: max-content;
+    max-inline-size: 60cqi;
+  }
+
+  .dashboard-manager-form-actions .btn {
+    min-inline-size: 44px;
+    padding-inline: 6px;
+  }
+
+  .dashboard-editor-action-label {
+    display: none;
+  }
+
+  .dashboard-editor-action-short {
+    display: inline;
+  }
+}
+
+.dashboard-icon-picker {
+  flex: none;
+}
+
+.dashboard-icon-trigger {
+  gap: 4px;
+  padding: 4px 7px;
+  color: var(--accent);
+}
+
+.dashboard-icon-trigger[aria-expanded='true'] {
+  border-color: var(--accent);
+}
+
+.dashboard-icon-options {
+  position: absolute;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 3px;
+  inset-inline-start: 0;
+  inset-block-start: calc(100% + 6px);
+  inline-size: min(240px, 100cqi);
+  padding: 5px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+}
+
+.dashboard-icon-options[data-above='true'] {
+  inset-block-start: auto;
+  inset-block-end: calc(100% + 6px);
+}
+
+.dashboard-icon-options .btn {
+  padding: 0;
+}
+
+.dashboard-icon-options .btn[aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+}
+
+.dashboard-manager-status {
+  position: sticky;
+  inset-block-end: 0;
+  margin: 0;
+  padding: 7px 9px;
+  background: var(--bg-elevated);
+  border-radius: var(--radius-sm);
+  overflow-wrap: anywhere;
+}
+
+.dashboard-manager-status[role='alert'] {
+  color: var(--danger);
+}
+
+.dashboard-manager-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  font-size: 13px;
+}
+
+.dashboard-manager-confirm p {
+  flex: 1 1 18ch;
+  min-inline-size: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.dashboard-manager-confirm .dashboard-manager-form-actions {
+  margin-inline-start: auto;
+}
+
+@media (max-width: 530px) {
+  .dashboard-manager-row:has(.dashboard-manager-controls > :nth-child(5)) {
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0 4px;
+  }
+
+  .dashboard-manager-row:has(.dashboard-manager-controls > :nth-child(5)) .dashboard-manager-controls {
+    grid-column: 1 / -1;
+    justify-content: end;
+  }
+}
+
+@media (max-width: 360px) {
+  .dashboard-manager-row {
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0 4px;
+  }
+
+  .dashboard-manager-controls {
+    grid-column: 1 / -1;
+    justify-content: end;
+  }
+}

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { duckdbEngine, type ExplorerRow, type HeatmapResult } from '../lib/duckdbEngine';
+import { DEFAULT_TABLE_QUERY, type ChartTableQuery } from '../lib/chartTable';
+import { duckdbEngine, type ExplorerRow, type HeatmapGrid } from '../lib/duckdbEngine';
 import { canLimitExplorerCategories, chartIssue, stackScales, usesSeparateExplorerCategoryLimit } from '../lib/explorerRules';
 import { displayMetricConfig, stackShareRows } from '../lib/metricPresentation';
 import { isActivityMetric } from '../lib/metrics';
@@ -9,60 +10,71 @@ interface Result {
   config: ExplorerChartConfig;
   filters: GlobalFilters;
   rows?: ExplorerRow[];
-  heatCells?: HeatmapResult[];
+  heatmap?: HeatmapGrid;
   error?: string;
   pageIndex?: number;
   totalRows?: number;
+  unfilteredTotal?: number;
+  tableQuery?: ChartTableQuery;
 }
 
 const noRows: ExplorerRow[] = [];
-const noCells: HeatmapResult[] = [];
+const noCells: HeatmapGrid['cells'] = [];
 
 // A change to view labels, series order, color scale or the Count / 100%
 // switch can reuse the current query, on the board as well as in Explorer.
 function useQueryConfig(view: ExplorerChartConfig): ExplorerChartConfig {
   const {
-    yMetric, minGroupSize, scatterRank, developTool,
+    yMetric, minGroupSize, scatterRank, developTool, developTools, activityRange,
     xDim, yDim, breakdownDim, metric, median, topN, topMode, topPercentile,
     xTopN, xTopMode, xTopPercentile, sortOrder, hideUnknown, showUnknownBreakdown,
+    heatmapXLimit, heatmapYLimit, heatmapXOrder, heatmapYOrder,
+    pieRemainder, excludeUnrated,
   } = view;
   const chartType = metric === 'count' || isActivityMetric(metric) ? stackScales(view)?.count ?? view.chartType : view.chartType;
   return useMemo(() => ({
-    yMetric, minGroupSize, scatterRank, developTool,
+    yMetric, minGroupSize, scatterRank, developTool, developTools, activityRange,
     chartType, xDim, yDim, breakdownDim, metric, median, topN, topMode, topPercentile,
     xTopN, xTopMode, xTopPercentile, sortOrder, hideUnknown, showUnknownBreakdown,
+    heatmapXLimit, heatmapYLimit, heatmapXOrder, heatmapYOrder,
+    pieRemainder, excludeUnrated,
   }), [
-    yMetric, minGroupSize, scatterRank, developTool,
+    yMetric, minGroupSize, scatterRank, developTool, developTools, activityRange,
     chartType, xDim, yDim, breakdownDim, metric, median, topN, topMode, topPercentile,
     xTopN, xTopMode, xTopPercentile, sortOrder, hideUnknown, showUnknownBreakdown,
+    heatmapXLimit, heatmapYLimit, heatmapXOrder, heatmapYOrder,
+    pieRemainder, excludeUnrated,
   ]);
 }
 
-function categoryLimitNote(config: ExplorerChartConfig, rows: ExplorerRow[]): string {
-  if (!rows.length || !canLimitExplorerCategories(config)) return '';
+function categoryLimit(config: ExplorerChartConfig, rows: ExplorerRow[]) {
+  if (!rows.length || !canLimitExplorerCategories(config)) return;
   const separate = usesSeparateExplorerCategoryLimit(config);
   const mode = separate ? config.xTopMode : config.topMode;
   if (mode === 'percentile') {
     const target = separate ? config.xTopPercentile : config.topPercentile;
-    return ` · ${target ?? 90}% target (max 50)`;
+    return { note: ` · ${target ?? 90}% target (max 50)`, top: false };
   }
   const limit = separate ? config.xTopN : config.topN;
-  if (mode === 'all' || limit === undefined || rows.length < limit) return '';
-  if (separate && new Set(rows.map(row => row.x_val)).size < limit) return '';
-  return ` · Top ${limit}`;
+  if (mode === 'all' || limit === undefined || rows.length < limit) return;
+  if (separate && new Set(rows.map(row => row.x_val)).size < limit) return;
+  return { note: ` · Top ${limit}`, top: true };
 }
 
 /** Keep the chart, table and CSV tied to the same metric and filters. */
-export function useExplorerData(view: ExplorerChartConfig, filters: GlobalFilters, enabled = true) {
+export function useExplorerData(view: ExplorerChartConfig, filters: GlobalFilters, enabled = true, failureMessage?: string) {
   const config = useQueryConfig(view);
   const [result, setResult] = useState<Result | null>(null);
-  const [page, setPage] = useState({ config, filters, index: 0 });
-  if (page.config !== config || page.filters !== filters) {
-    setPage({ config, filters, index: 0 });
-  }
+  const viewKey = view.viewSwitch?.active;
+  const initialPage = { config, filters, viewKey, index: 0, query: DEFAULT_TABLE_QUERY };
+  const [savedPage, setPage] = useState(initialPage);
+  const page = savedPage.config === config && savedPage.filters === filters && savedPage.viewKey === viewKey
+    ? savedPage : initialPage;
+  if (page !== savedPage) setPage(initialPage);
   // Chart queries already need all plotted rows. Only a standalone table
   // asks DuckDB for another page when the user advances.
   const pageIndex = config.chartType === 'table' ? page.index : 0;
+  const tableQuery = config.chartType === 'table' ? page.query : DEFAULT_TABLE_QUERY;
   const invalid = chartIssue(config);
   useEffect(() => {
     // Clusters query the current padded map viewport, never country rows.
@@ -71,25 +83,27 @@ export function useExplorerData(view: ExplorerChartConfig, filters: GlobalFilter
     async function load() {
       try {
         if (config.chartType === 'heatmap') {
-          const heatCells = await duckdbEngine.queryHeatmap(
-            config.xDim, config.yDim, config.metric, filters, config.hideUnknown, config.developTool
-          );
-          if (!cancelled) setResult({ config, filters, heatCells });
+          const heatmap = await duckdbEngine.queryExplorerHeatmap(config, filters);
+          if (!cancelled) setResult({ config, filters, heatmap });
         } else if (config.chartType === 'table') {
-          const data = await duckdbEngine.queryExplorerPage(config, filters, pageIndex);
-          if (!cancelled) setResult({ config, filters, pageIndex, ...data });
+          const data = await duckdbEngine.queryExplorerPage(config, filters, pageIndex, tableQuery);
+          if (!cancelled) setResult(previous => ({
+            config, filters, pageIndex, tableQuery, ...data,
+            unfilteredTotal: tableQuery === DEFAULT_TABLE_QUERY ? data.totalRows
+              : previous?.config === config && previous.filters === filters ? previous.unfilteredTotal : undefined,
+          }));
         } else {
           const rows = await duckdbEngine.queryExplorer(config, filters);
           if (!cancelled) setResult({ config, filters, rows });
         }
       } catch (err) {
-        const error = err instanceof Error && err.message ? err.message : 'Unable to load chart data';
+        const error = failureMessage ?? (err instanceof Error && err.message ? err.message : 'Unable to load chart data');
         if (!cancelled) setResult({ config, filters, error });
       }
     }
     void load();
     return () => { cancelled = true; };
-  }, [config, enabled, filters, invalid, pageIndex]);
+  }, [config, enabled, failureMessage, filters, invalid, pageIndex, tableQuery]);
 
   // A changed metric is visible before effects run. Never pair its new
   // label with the last result, even if the replacement query fails.
@@ -99,18 +113,25 @@ export function useExplorerData(view: ExplorerChartConfig, filters: GlobalFilter
   const showShares = (config.metric === 'count' || isActivityMetric(config.metric))
     && view.chartType === stackScales(view)?.share;
   const rows = useMemo(() => showShares ? stackShareRows(rawRows) : rawRows, [rawRows, showShares]);
+  const limit = categoryLimit(config, rows);
   return {
     queryConfig: config,
     displayConfig,
     rows,
-    limitNote: categoryLimitNote(config, rows),
-    heatCells: current?.heatCells ?? noCells,
+    limitNote: limit?.note ?? '',
+    topLimitReached: limit?.top ?? false,
+    heatCells: current?.heatmap?.cells ?? noCells,
+    heatmap: current?.heatmap,
     issue: invalid ?? current?.error,
     loading: enabled && config.chartType !== 'gps_clusters' && !invalid && !current,
     pagination: {
-      index: current?.pageIndex ?? page.index,
-      total: current?.totalRows ?? current?.rows?.length ?? current?.heatCells?.length ?? 0,
-      onChange: (index: number) => setPage({ config, filters, index }),
+      index: current?.pageIndex ?? 0,
+      total: current?.unfilteredTotal ?? current?.rows?.length ?? current?.heatmap?.cells.length ?? 0,
+      matching: current?.totalRows ?? 0,
+      loading: config.chartType === 'table' && (current?.pageIndex !== pageIndex || current.tableQuery !== tableQuery) && !current?.error,
+      query: tableQuery,
+      onChange: (index: number) => setPage({ ...page, index }),
+      onQueryChange: (query: ChartTableQuery) => setPage({ ...page, index: 0, query }),
     },
   };
 }

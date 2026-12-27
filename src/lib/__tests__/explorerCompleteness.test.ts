@@ -21,6 +21,7 @@ beforeAll(async () => {
   function add(city: string, camera: string, rating: number) {
     encoder.append({
       ...photo, id: id++, city, camera_raw: camera, rating,
+      capture_time: `2023-${['12', '03', '01'][id % 3]}-10T12:00:00`,
       country_raw: city.replace('City', 'Country'),
     });
   }
@@ -87,4 +88,40 @@ it.each(['none', 'camera'] as const)('pages sorted groups after computing shares
   expect(second.totalRows).toBe(all.length);
   expect(first.rows).toHaveLength(200);
   expect([...first.rows, ...second.rows]).toEqual(all);
+});
+
+it('sorts all table groups before paging and uses chart order for ties', async () => {
+  const query = { filters: {}, sort: { column: 'metric', direction: 'ascending' } } as const;
+  const first = await engine.queryExplorerPage(table, filters, 0, query);
+  const second = await engine.queryExplorerPage(table, filters, 1, query);
+  expect(first.totalRows).toBe(201);
+  expect(first.rows).toHaveLength(200);
+  expect(first.rows[0]).toMatchObject({ x_val: 'City 052', metric_val: 1 });
+  expect(first.rows[199]).toMatchObject({ x_val: 'City 050', metric_val: 2 });
+  expect(second.rows).toMatchObject([{ x_val: 'City 051', metric_val: 4 }]);
+});
+
+it('combines column filters on grouped results after shares and remainder labels are set', async () => {
+  const config = { ...table, metric: 'pct', breakdownDim: 'camera' } as const;
+  const result = await engine.queryExplorerPage(config, filters, 0, {
+    filters: { category: 'city 05', series: 'OTHER', metric: '>= 50%', population: '> 1' },
+    sort: { column: 'series', direction: 'descending' },
+  });
+  expect(result).toEqual({
+    rows: [{ x_val: 'City 051', series_val: 'Other', series_is_remainder: true, metric_val: 50, row_count: 2, denominator_count: 4 }],
+    totalRows: 1,
+  });
+  const empty = await engine.queryExplorerPage(config, filters, 0, {
+    filters: { category: "' OR TRUE --", metric: '> 0' },
+  });
+  expect(empty).toEqual({ rows: [], totalRows: 0 });
+});
+
+it('sorts formatted calendar dimensions chronologically', async () => {
+  const config = { ...table, xDim: 'month' } as const;
+  const page = await engine.queryExplorerPage(config, filters, 0, {
+    filters: {}, sort: { column: 'category', direction: 'ascending' },
+  });
+  expect(page.rows.map(row => row.x_val)).toEqual(['Jan', 'Mar', 'Dec']);
+  expect(page.totalRows).toBe(3);
 });

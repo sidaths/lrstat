@@ -32,7 +32,7 @@ import {
   unprojectMercatorY,
 } from '../lib/gpsMapUtils';
 import { WORLD_PHOTO_MAP } from '../lib/mapConfig';
-import { metricLabel } from '../lib/metricPresentation';
+import { EDIT_TIME_UNAVAILABLE, editTimeNote, metricLabel } from '../lib/metricPresentation';
 import type { ExplorerChartConfig, GlobalFilters, ResolvedTheme } from '../types/photo';
 import { EChartCard } from './EChart';
 import { FullscreenButton, PanelHeader, usePanelFullscreen } from './PanelCard';
@@ -50,13 +50,14 @@ interface WorldPhotoCoverageCardProps {
   mode: WorldPhotoCoverageMode;
   filters: GlobalFilters;
   theme: ResolvedTheme;
-  onCrossFilter: (patch: Partial<GlobalFilters>) => void;
+  onCrossFilter?: (patch: Partial<GlobalFilters>) => void;
   countryConfig?: ExplorerChartConfig;
   countryRows?: ExplorerRow[];
   countryLoading?: boolean;
   countryIssue?: string;
   title?: string;
   headerRight?: ReactNode;
+  scope?: ReactNode;
   cornerActions?: ReactNode;
   fullscreen?: ReturnType<typeof usePanelFullscreen>;
   className?: string;
@@ -66,6 +67,7 @@ interface WorldPhotoCoverageCardProps {
   onCameraChange?: (bounds: CameraBounds) => void;
   onModeChange?: (mode: WorldPhotoCoverageMode) => void;
   onOpenInExplorer?: (mode: WorldPhotoCoverageMode, bounds: CameraBounds) => void;
+  onAddToDashboard?: (title: string, trigger: HTMLButtonElement) => void;
   renderDataTable?: (inline: boolean) => ReactNode;
 }
 
@@ -108,6 +110,7 @@ export function WorldPhotoCoverageCard({
   countryIssue,
   title = 'World Photo Coverage',
   headerRight,
+  scope,
   cornerActions,
   fullscreen,
   className = 'col-12',
@@ -116,6 +119,7 @@ export function WorldPhotoCoverageCard({
   onCameraChange,
   onModeChange,
   onOpenInExplorer,
+  onAddToDashboard,
   renderDataTable,
 }: WorldPhotoCoverageCardProps) {
   const [localCamera, setLocalCamera] = useState(camera);
@@ -138,6 +142,15 @@ export function WorldPhotoCoverageCard({
   const mapStageRef = useRef<HTMLDivElement | null>(null);
   const localFullscreen = usePanelFullscreen();
   const worldCardFullscreen = fullscreen ?? localFullscreen;
+  const [primaryTouch, setPrimaryTouch] = useState(() =>
+    typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches);
+  const cooperativeTouch = primaryTouch && !worldCardFullscreen.isFullscreen;
+  useEffect(() => {
+    const pointer = window.matchMedia('(pointer: coarse)');
+    const update = () => setPrimaryTouch(pointer.matches);
+    pointer.addEventListener('change', update);
+    return () => pointer.removeEventListener('change', update);
+  }, []);
   const basemap = useClusterBasemap(mapMode === 'gps' && !useCanvas, theme);
   const [gpsPoints, setGpsPoints] = useState<GpsPointRow[]>([]);
   const [gpsCount, setGpsCount] = useState<{
@@ -330,7 +343,7 @@ export function WorldPhotoCoverageCard({
   const soleCountry = filters.countries.length === 1 ? filters.countries[0] : null;
   const handleCountryClick = (country: string) => {
     if (!country || country === 'Unknown') return;
-    onCrossFilter({ countries: country === soleCountry ? [] : [country] });
+    onCrossFilter?.({ countries: country === soleCountry ? [] : [country] });
   };
 
   const handleDownloadMapPng = async () => {
@@ -434,11 +447,11 @@ export function WorldPhotoCoverageCard({
     // Back should remove the filter before undoing the preceding wheel gesture.
     pending.current?.commit();
     if (requested === null) {
-      onCrossFilter({ locationBounds: null });
+      onCrossFilter?.({ locationBounds: null });
       return;
     }
     const bounds = readCurrentBounds();
-    if (bounds && isSubGlobalBounds(bounds)) onCrossFilter({ locationBounds: bounds });
+    if (bounds && isSubGlobalBounds(bounds)) onCrossFilter?.({ locationBounds: bounds });
   };
 
   const visibleGpsStats = useMemo(() => {
@@ -476,30 +489,43 @@ export function WorldPhotoCoverageCard({
     return buildGpsClusterOption(visiblePoints, theme, { map: 'world', center, zoom, dateLine });
   }, [visiblePoints, theme, useCanvas, mapMode, countryData, dateLine]);
 
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (!useCanvas || !chart || renderedOption !== fallbackOption) return;
+    // Keep zoom available on touch. Leave single-finger dragging to the
+    // page until fullscreen while preserving the current camera and legend.
+    const roam = cooperativeTouch ? 'scale' : true;
+    chart.setOption(mapMode === 'gps' ? { geo: { roam } } : { series: [{ type: 'map', roam }] });
+  }, [cooperativeTouch, fallbackOption, mapMode, renderedOption, useCanvas]);
+
+  const gpsFailed = gpsError?.filters === filters && gpsError.bounds === activeMapBounds;
   const mapLoading = mapMode === 'choropleth' ? countryLoading : gpsLoading;
   const ready = useCanvas ? renderedOption === fallbackOption : mapReady;
   const mapPngDisabled = !ready || mapLoading || (mapMode === 'choropleth'
     ? Boolean(countryIssue) || countryRows.length === 0
-    : !visibleGpsStats?.items);
+    : gpsFailed || !visibleGpsStats?.items);
   const countryMetric = countryConfig.metric === 'count' ? ''
     : `${metricLabel(countryConfig, filters.media, true)} · `;
+  const timeNote = editTimeNote(countryConfig);
   const countrySubtitle = countryIssue ?? (countryLoading ? 'Loading countries…'
     : countryRows.length === 0 ? 'No matching items with country names'
-    : `${countryMetric}${countryRows.length.toLocaleString()} ${countryRows.length === 1 ? 'country' : 'countries'} · ` +
-      (soleCountry ? 'click again to clear' : 'click a country to filter'));
-  const gpsFailed = gpsError?.filters === filters && gpsError.bounds === activeMapBounds;
+    : timeNote && countryData.entries.length === 0 ? EDIT_TIME_UNAVAILABLE
+    : `${countryMetric}${countryRows.length.toLocaleString()} ${countryRows.length === 1 ? 'country' : 'countries'}` +
+      (onCrossFilter ? (soleCountry ? ' · click again to clear' : ' · click a country to filter') : '') +
+      (timeNote ? ` · ${timeNote}` : ''));
   const worldSubtitle: ReactNode =
     mapMode === 'choropleth' ? (
       countrySubtitle
     ) : (
       <>
-        {visibleGpsStats?.items === 0 ? 'No matching items with GPS in this view' : visibleGpsStats ? (
+        {gpsFailed ? 'Unable to load GPS clusters in this view'
+          : visibleGpsStats?.items === 0 ? 'No matching items with GPS in this view' : visibleGpsStats ? (
           <>
             {visibleGpsStats.clusters.toLocaleString()} {visibleGpsStats.clusters === 1 ? 'cluster' : 'clusters'}
             {' · '}{visibleGpsStats.items.toLocaleString()} {visibleGpsStats.items === 1 ? 'item' : 'items'} in view
             {visibleGpsStats.dateRange ? ` · ${visibleGpsStats.dateRange}` : ''}
           </>
-        ) : gpsFailed ? 'Unable to load GPS clusters in this view' : 'Counting items in view…'}
+        ) : 'Counting items in view…'}
         {!basemap.style && (basemap.loading ? ' · Loading streets…' : ' · Offline vector map')}
         {basemap.canRetry && (
           <>
@@ -517,7 +543,7 @@ export function WorldPhotoCoverageCard({
       <MapViewportFilter
         bounds={activeMapBounds}
         applied={filters.locationBounds}
-        onChange={applyViewport}
+        onChange={onCrossFilter ? applyViewport : undefined}
         onReturn={returnToArea}
       />
       <div className="segmented map-zoom-controls" role="group" aria-label="Map zoom controls">
@@ -578,12 +604,17 @@ export function WorldPhotoCoverageCard({
     <section
       ref={worldCardFullscreen.panelRef}
       className={`card world-map-card ${className} ${worldCardFullscreen.isFullscreen ? 'is-fullscreen' : ''}`.trim()}
+      role={worldCardFullscreen.isFullscreen ? 'dialog' : undefined}
+      aria-modal={worldCardFullscreen.isFullscreen || undefined}
+      aria-label={worldCardFullscreen.isFullscreen ? title : undefined}
     >
       <PanelHeader
         title={title}
         subtitle={worldSubtitle}
+        scope={scope}
         toolbar={worldHeaderRight}
         onOpenInExplorer={onOpenInExplorer && openInExplorer}
+        onAddToDashboard={onAddToDashboard}
         cornerActions={
           <>
             {cornerActions}
@@ -609,6 +640,7 @@ export function WorldPhotoCoverageCard({
         ref={mapStageRef}
         onPointerDownCapture={() => { dragging.current = useCanvas; }}
         className="gps-map-stage"
+        data-cooperative-touch={cooperativeTouch || undefined}
         data-zoom={gpsZoom.toFixed(2)}
         style={{ blockSize: worldCardFullscreen.isFullscreen ? undefined : height }}
       >
@@ -646,9 +678,10 @@ export function WorldPhotoCoverageCard({
               theme={theme}
               height={0}
               isFullscreen={worldCardFullscreen.isFullscreen}
+              cooperativeTouch={cooperativeTouch}
               loading={mapLoading}
               onViewportChange={handleViewport}
-              onCountryClick={handleCountryClick}
+              onCountryClick={onCrossFilter ? handleCountryClick : undefined}
               onFallback={handleMapFallback}
               onReady={handle => {
                 mapRef.current = handle;
@@ -661,6 +694,9 @@ export function WorldPhotoCoverageCard({
             />
           </Suspense>
         )}
+        {cooperativeTouch && <span className="map-touch-hint">
+          {useCanvas ? 'Open full screen to pan' : 'Use two fingers to move the map'}
+        </span>}
       </div>
       {worldCardFullscreen.isFullscreen && renderDataTable?.(true)}
     </section>

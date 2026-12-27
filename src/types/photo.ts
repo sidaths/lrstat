@@ -83,7 +83,13 @@ export type EditFeatureKey =
   | 'raw_details'
   | 'external_edit';
 
+export type DatePreset = 'this_year' | 'last_year' | 'last_12_months';
+export type DevelopKpiKey =
+  | 'adjusted' | 'cropped' | 'masks' | 'ai_masks' | 'generative_remove'
+  | 'merged' | 'ai_denoise' | 'hdr_edit' | 'external_edit';
+
 export interface GlobalFilters {
+  datePreset: DatePreset | null;
   yearFrom: number | null;
   yearTo: number | null;
   dateFrom: string | null;
@@ -117,6 +123,8 @@ export interface GlobalFilters {
   lensTraitsMatchNone: boolean;
   countries: string[];
   countriesMatchNone: boolean;
+  cities: string[];
+  citiesMatchNone: boolean;
   fileFormats: string[];
   fileFormatsMatchNone: boolean;
   media: MediaFilter;
@@ -132,6 +140,7 @@ export interface GlobalFilters {
   editStatus: EditStatusFilter;
   editFeatures: EditFeatureKey[];
   editFeaturesMatchNone: boolean;
+  developKpis: DevelopKpiKey[];
   onlyHdr: boolean;
   onlyBw: boolean;
   includeOfflineGps: boolean;
@@ -148,9 +157,9 @@ export interface GlobalFilters {
   isoBucketsMatchNone: boolean;
   shutterBuckets: string[];
   shutterBucketsMatchNone: boolean;
-  keyword: string | null;
+  keywords: string[];
   collection: string | null;
-  shootName: string | null;
+  shootNames: string[];
 }
 
 export type ChartKind =
@@ -262,6 +271,8 @@ export type MetricKey =
   | 'distinct_days'
   | 'total_file_size_mb'
   | 'median_file_size_mb'
+  | 'total_edit_seconds'
+  | 'avg_edit_seconds'
   | 'median_edit_seconds_60'
   | 'median_edit_seconds_120'
   | 'median_edit_seconds_300'
@@ -273,12 +284,20 @@ export type SeriesOrder = 'frequency' | 'dim_asc' | 'dim_desc';
 
 export type TopSeriesMode = 'count' | 'percentile';
 
-export type ColorScaleMode = 'adaptive' | 'linear';
+export type ColorScaleMode = 'adaptive' | 'linear' | 'log';
 
 export const ACTIVITY_TYPES = ['captures', 'develop', 'exports'] as const;
 export type ActivityType = typeof ACTIVITY_TYPES[number];
 
+export const CALENDAR_OPENINGS = ['all', 'decade', 'year', 'month', 'day'] as const;
+export type CalendarOpening = typeof CALENDAR_OPENINGS[number];
+
 export type CalendarBreakdown = ExplorerViewConfig['breakdownDim'];
+
+export interface ActivityDateRange {
+  from: string | null;
+  to: string | null;
+}
 
 export interface ExplorerViewConfig {
   chartType: ChartKind;
@@ -286,25 +305,40 @@ export interface ExplorerViewConfig {
   yDim: DimensionKey; // used when chartType === 'heatmap'
   breakdownDim: DimensionKey | 'none';
   metric: MetricKey;
-  // Optional tool key scoped to this view's dated Develop actions.
+  // Keep the original single key for saved views and links.
   developTool?: string;
+  developTools?: string[];
+  // Inclusive UTC days for recorded actions and exports in this view only.
+  activityRange?: ActivityDateRange;
   // Scatter groups by xDim, using metric and yMetric as coordinates.
   yMetric?: MetricKey;
+  // Denominator floor for single-axis rates, or minimum group count for scatter.
   minGroupSize?: number;
+  showThreshold?: true;
   scatterRank?: 'cropped';
   scatterView?: 'table' | 'plot';
   calendarMetric?: ActivityType;
+  // Omit for Auto. An exact period takes precedence over the opening resolution.
+  calendarOpen?: CalendarOpening;
   calendarPeriod?: string;
   calendarBreakdowns?: Partial<Record<ActivityType, CalendarBreakdown>>;
   topN: number;
   topMode?: TopSeriesMode | 'all';
   topPercentile?: number;
+  pieRemainder?: true;
   xTopN?: number;
   xTopMode?: TopSeriesMode;
   xTopPercentile?: number;
   sortOrder: SortOrder;
+  // Heatmaps used to ignore topN and sortOrder. Only these fields limit or reorder their axes.
+  heatmapXLimit?: number;
+  heatmapYLimit?: number;
+  heatmapXOrder?: SortOrder;
+  heatmapYOrder?: SortOrder;
   seriesOrder?: SeriesOrder;
   hideUnknown: boolean;
+  excludeUnrated?: true;
+  showExcludeUnrated?: true;
   showUnknownBreakdown?: boolean;
   colorScale?: ColorScaleMode;
   median?: 'off' | 'x' | 'y';
@@ -332,6 +366,7 @@ export interface SavedChart {
   height?: SavedChartHeight;
   row?: number;
   config: ExplorerChartConfig;
+  fixedFilterKey?: string;
   createdAt: string;
 }
 
@@ -355,6 +390,8 @@ export interface LensDecision {
 export interface LensProfile {
   snapshotId: string;
   name: string;
+  scanAt?: string;
+  itemCount?: number;
   decisions: LensDecision[];
 }
 
@@ -364,6 +401,19 @@ export interface SavedSelection {
   filterKey: string;
 }
 
+export interface Dashboard {
+  id: string;
+  name: string;
+  icon: string;
+  charts: SavedChart[];
+}
+
+export interface DashboardNavigation {
+  order: string[];
+  hidden: string[];
+  home: string;
+}
+
 export interface WorkspaceConfig {
   version: number;
   theme: ThemePreference;
@@ -371,7 +421,8 @@ export interface WorkspaceConfig {
   lensProfiles?: LensProfile[];
   // User-supplied optical data belongs to a model across catalogs and bodies.
   lensSpecs?: LensSpecOverride[];
-  savedCharts: SavedChart[];
+  dashboards: Dashboard[];
+  dashboardNavigation: DashboardNavigation;
   savedSelections?: SavedSelection[];
 }
 

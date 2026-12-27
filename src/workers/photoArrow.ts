@@ -1,13 +1,16 @@
 import {
   Binary,
+  BinaryBuilder,
   Bool,
   type Builder,
+  type Data,
   Field,
   Float64,
   Int16,
   Int32,
   Int64,
   List,
+  ListBuilder,
   RecordBatch,
   RecordBatchStreamWriter,
   Struct,
@@ -19,6 +22,52 @@ import { photoSchema, type NormalizedPhotoRow } from './photoSchema';
 // Arrow keeps strings and lists in per-column maps until flush. Bound
 // those maps while retaining one transferable IPC stream for DuckDB.
 const BATCH_SIZE = 4096;
+
+const LABEL_CACHE_LIMIT = 512;
+const labelOutputType = new List(Field.new({ name: 'item', type: new Utf8() }));
+const labelBytesType = new List(Field.new({ name: 'item', type: new Binary() }));
+
+class LabelValueBuilder extends BinaryBuilder {
+  constructor(private readonly encodeLabel: (label: string) => Uint8Array) {
+    super({ type: labelBytesType.valueType });
+  }
+
+  override setValue(index: number, value: string | Uint8Array) {
+    super.setValue(index, typeof value === 'string' ? this.encodeLabel(value) : value);
+  }
+}
+
+function hasBoundedLabelSet(lists: readonly string[][]) {
+  const distinct = new Set<string>();
+  for (const list of lists) {
+    for (const label of list) {
+      distinct.add(label);
+      if (distinct.size > LABEL_CACHE_LIMIT) return false;
+    }
+  }
+  return true;
+}
+
+function labels(encodeLabel: (label: string) => Uint8Array) {
+  const pending: string[][] = [];
+  return {
+    get length() { return pending.length; },
+    append(list: string[]) { pending.push(list); },
+    flush() {
+      // Queue original list references. For repeated labels, encode lazily
+      // as Arrow fills the byte builder. Use native UTF-8 on larger sets.
+      const reuse = hasBoundedLabelSet(pending);
+      const builder: Builder = reuse ? new ListBuilder({ type: labelBytesType }) : makeBuilder({ type: labelOutputType });
+      if (reuse) builder.addChild(new LabelValueBuilder(encodeLabel), 'item');
+      for (const list of pending) builder.append(list);
+      pending.length = 0;
+      const data = builder.flush();
+      if (!reuse) return data;
+      const utf8 = data.children[0].clone(labelOutputType.valueType);
+      return data.clone(labelOutputType, undefined, undefined, undefined, undefined, [utf8]);
+    },
+  };
+}
 
 const text = () => makeBuilder({ type: new Binary(), nullValues: [null] });
 const int = () => makeBuilder({ type: new Int32(), nullValues: [null] });
@@ -34,7 +83,7 @@ const builders = {
   locationSource: text,
   editState: text,
   flag: () => makeBuilder({ type: new Bool() }),
-  labels: () => makeBuilder({ type: new List(Field.new({ name: 'item', type: new Utf8() })) }),
+  labels,
   nullableToolCounts: () => makeBuilder({
     type: new List(Field.new({
       name: 'item',
@@ -73,15 +122,26 @@ const builders = {
   }),
 };
 
-export function createPhotoArrowAccumulator() {
-  const names = Object.keys(photoSchema) as (keyof NormalizedPhotoRow)[];
-  const columns: Builder[] = names.map(name => builders[photoSchema[name]]());
+export function createPhotoArrowAccumulator(hasLastExportTimestamp = true) {
+  const names = (Object.keys(photoSchema) as (keyof NormalizedPhotoRow)[])
+    .filter(name => hasLastExportTimestamp || name !== 'last_export_time');
   const writer = new RecordBatchStreamWriter();
 
   // Camera names, lens names and bucket labels recur across many photos.
   // Keep their UTF-8 bytes only until this batch is written.
   const textEncoder = new TextEncoder();
   const encoded = new Map<string, Uint8Array>();
+  const encodedLabels = new Map<string, Uint8Array>();
+  const columns: { append(value: unknown): void; flush(): Data; readonly length: number }[] =
+    names.map(name => builders[photoSchema[name]](encodeLabel));
+
+  function encodeLabel(label: string) {
+    const cached = encodedLabels.get(label);
+    if (cached) return cached;
+    const bytes = textEncoder.encode(label);
+    encodedLabels.set(label, bytes);
+    return bytes;
+  }
 
   function encodeText(value: string) {
     let result = encoded.get(value);
@@ -97,9 +157,11 @@ export function createPhotoArrowAccumulator() {
       const column = columns[i].flush();
       // Arrow Binary takes pre-encoded bytes. Utf8 has the same layout,
       // so expose those buffers as text without copying or decoding.
-      return [name, column.type instanceof Binary ? column.clone(new Utf8()) : column];
+      if (column.type instanceof Binary) return [name, column.clone(new Utf8())];
+      return [name, column];
     });
     encoded.clear();
+    encodedLabels.clear();
     writer.write(new RecordBatch(Object.fromEntries(data)));
   }
 

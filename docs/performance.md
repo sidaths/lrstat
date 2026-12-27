@@ -112,11 +112,14 @@ The median of five runs can vary by a few milliseconds between builds.
 ## When filter results are reusable
 
 The engine holds one result per menu query. Match the full SQL including
-the population and active predicates. A camera selection leaves two of ten
-queries unchanged because the camera menu omits its own selection and the
-year list depends only on the base population. Changing the copy exclusion
-invalidates all ten. Rejected queries must be retried. A late rejection must
-never evict a newer result.
+the population and active predicates. The analytics fixture runs 11 facet
+queries on the first selection. Adding a camera brand reuses the camera
+and year reads and runs nine queries. Repeating that selection runs none.
+Including virtual copies runs ten: the Media facet keeps the same rows so
+its draft can recalculate copy counts locally. Rejected queries must be
+retried. A late rejection must never evict a newer result.
+
+City options use the same SQL cache and load when Locations opens. Reopening Locations or changing only the city selection can reuse that query.
 
 On each data revision the UI can start a refresh immediately. When several
 changes arrive during a refresh on the same revision, only the last pending
@@ -128,6 +131,52 @@ disabled. The worker connection sees its own uncommitted tables. Wait for
 commit or rollback before running dashboard or filter queries on it, and
 let only the transaction's own queries bypass that wait. See
 [cleanup safety](cleanup-safety.md), `test:catalog` and `test:navigation`.
+
+## Concurrent chart reads
+
+Cards requesting exactly the same chart SQL share the pending data or median read within the current catalog revision. Each caller builds its own rows and chart options. A settled request leaves the pending map, including after a failure. Starting cleanup or retiring the catalog clears the map, and reads requested during cleanup wait for its outcome.
+
+The bundled sample's monthly line chart by camera runs both a data and an exact median query. Requesting six copies together reduced actual DuckDB reads from 12 to 2. In a local probe, use the Node analytics adapter to open `public/sample.lrstat` and take the `monthly` configuration and default filters from `src/benchmarks/analytics.ts`. Run six `engine.queryExplorer(monthly, filters)` calls together with `Promise.all`. Five warm runs on Node 26.12.0 took 34.9 ms and 6.1 ms respectively at the median, with one untimed warm-up. To count actual reads, enable and reset the performance monitor and repeat the batch separately from the timings.
+
+## Clean table projection
+
+The photo table materializes lens categories used by charts and filters. Lens model provenance and optical measurements are available through keyed lens review data. Camera crop-factor provenance remains in the camera metadata and in the equivalent focal length source.
+
+To compare the projection, open `public/sample.lrstat` with the Node analytics adapter. Use the 3,600 catalog rows as shipped and repeat them 25 times with distinct IDs for the 90,000-row case. Apply the same rules in alternating original and narrow runs, removing only the eight duplicated output fields from the narrow materialization. The hash of all remaining columns agreed in both cases.
+
+| Catalog rows | Cleanup time, original → narrow | DuckDB memory, original → narrow |
+| --- | ---: | ---: |
+| 3,600 | 28.7 → 26.9 ms | 57.1 → 54.9 MiB |
+| 90,000 | 236.5 → 224.9 ms | 237.8 → 224.4 MiB |
+
+These Node 26.12.0 medians use one warm-up and seven measured runs per projection. Cleanup time includes the whole rules application. Memory is the sum of `duckdb_memory().memory_usage_bytes` after the transaction.
+
+## Built-in dashboard refreshes
+
+Each card waits for the result for its current selection. Travel reads all
+ranked countries once for the choropleth, Top Country and the first 18
+bars. Clusters still needs the ranking and reads its own viewport. The
+shooting-days ranking and paged table have separate queries. Gear counts
+lens brand coverage in its existing summary. Develop checks the committed
+snapshot schema before opening the recorded history query. These changes
+each remove one read on the eligible dashboard refresh.
+
+Overview's source size coverage loads as its card approaches the viewport.
+Once requested, the read runs to completion and scrolling the card out
+of view does not start another query for the same selection.
+
+## Workspace preference updates
+
+When stored dashboards change, the preference refresh indexes the previous boards and the cards in each changed board by ID. A card keeps its configuration object through a rename or move so chart reads continue using the same inputs.
+
+To isolate preference synchronisation, make independent copies of synthetic workspaces from the legacy dashboard fixture, rename one card in the first board, and call `syncPreferences` on the same pair. Time the method in batches, alternate the implementation order, discard two batches and take the median of nine. The Node 26.12.0 medians below exclude workspace parsing, persistence and rendering.
+
+| Workspace | One card renamed, original → indexed |
+| --- | ---: |
+| 4 boards with 12 cards each | 0.038 → 0.038 ms |
+| 20 boards with 40 cards each | 0.52 → 0.53 ms |
+| 3 boards with 500 cards each | 1.39 → 1.23 ms |
+| 1 board with 2,000 cards | 6.85 → 2.37 ms |
 
 ## Welcome page
 
@@ -252,6 +301,27 @@ from under the pointer. Moving away resumes a hover pause. A manual pause
 lasts until Resume. Controls, headings, neighbouring slides and keyboard
 focus leave autoplay alone. Reduced motion disables both automatic movement
 and the animated transition between manually selected slides.
+
+## Keyword and collection import
+
+The worker reads each SQLite membership directly into its photo’s list, preserving SQLite order and repeated memberships. Unnamed links stay out of the lists. Arrow queues the original strings. At flush, a list column with at most 512 distinct labels in the current 4,096-photo batch reuses each label’s encoded bytes. A column above that threshold uses Arrow’s native UTF-8 builder for that batch.
+
+| Synthetic Chrome import | Original lookup and Arrow | Streaming lookup with native Arrow | Streaming lookup with bounded reuse |
+| --- | ---: | ---: | ---: |
+| 100 repeated memberships per list, lookup heap | 94.3 MiB | 24.4 MiB | 25.0 MiB |
+| 100 repeated memberships per list, whole worker heap | 140.1 MiB | 225.8 MiB | 115.4 MiB |
+| 100 repeated memberships per list, elapsed | 2,081 ms | 2,046 ms | 924 ms |
+| 2 repeated memberships per list, whole worker heap | — | 33.7 MiB | 28.6 MiB |
+| 2 repeated memberships per list, elapsed | — | 219 ms | 199 ms |
+| 10 unique memberships per list, lookup heap | 30.3 MiB | 28.9 MiB | 30.7 MiB |
+| 10 unique memberships per list, whole worker heap | 53.7 MiB | 59.6 MiB | 60.1 MiB |
+| 10 unique memberships per list, elapsed | 483 ms | 533 ms | 469 ms |
+
+Extend `scripts/fixtures/ingestion.sql` with 8,000 independent stills. Give each still both a keyword and a collection list. For the repeated workloads, use the same 100 or two synthetic IDs and labels per list in every still. For the unique workload, assign ten distinct IDs and labels per list to each still. Reuse each resulting 8,008-row file across implementations. Chrome 159 opened each file six times per implementation with a fresh dedicated worker and offline GPS disabled. Sample the worker’s CDP `Runtime.getHeapUsage` every 10 ms and take the peak `usedSize` over the lookup or whole import. Time from the opening progress event to the completed IPC message. The table reports medians of five runs after discarding the first. WASM allocations, external buffers and browser process memory fall outside this V8 heap measurement.
+
+All implementations produced identical Arrow IPC bytes within each workload. Streaming the SQLite links lowered lookup heap in the dense repeated workload. Bounded Arrow reuse lowered the full-worker peak and removed repeated encoding work during the scan. For unique labels, the earlier eager byte-array cache peaked at 69.8 MiB. The bounded implementation sampled close to the streaming-only run, and its 59.1–60.9 MiB range fell within the original’s 53.2–65.4 MiB range. These are sampled peaks and vary with garbage collection timing.
+
+An isolated Node 26.12.0 probe encoded one 4,096-row batch and excluded the prebuilt rows from the heap delta. With ten unique labels in each list per row, the original, eager and bounded paths peaked at 49.2, 65.2 and 48.7 MiB respectively. With fifty unique labels they peaked at 101.0, 177.9 and 119.5 MiB. These are medians of five runs after a warm-up, sampled after appending and around Arrow’s child flush. The probe collected garbage before encoding. Its larger unique case still showed a higher sampled peak than the original, with a much smaller rise than the eager cache.
 
 ## Country inference during Lightroom import
 

@@ -1,6 +1,7 @@
 import type { CleanupRules } from '../types/photo';
 import type { CameraValue } from './cameraPreview';
 import { canRenameCountry, type CountryValue } from './countryPreview';
+import { isPlaceholderLensLabel } from './lensEvidence';
 import { lensGroupId, pendingLenses } from './lensQueue';
 import type { LensReviewRow } from './lensReview';
 import atlasCountryNames from './atlasCountryNames.json';
@@ -54,10 +55,14 @@ export function buildCleanupNeeds(
   // Use exactly the queue's eligibility rules, without loading serials,
   // dates, candidate models or the optional reference catalog.
   const reports = lenses.map(lens => ({ ...lens, mount: mounts.get(lens.cameraRaw) ?? 'Unknown' }));
-  for (const row of pendingLenses(reports)) {
-    const id = lensGroupId(row);
-    needs.lens.add(id);
-    if (row.brandSource === 'unresolved' && row.model !== 'Unknown') needs.lensBrand.add(id);
+  for (const row of pendingLenses(reports)) needs.lens.add(lensGroupId(row));
+
+  // A recorded lens can support a global brand mapping even when its identity and specifications need no review.
+  for (const row of lenses) {
+    if (!row.decisionId && row.brandSource === 'unresolved' &&
+      !isPlaceholderLensLabel(row.lensRaw) && !isPlaceholderLensLabel(row.model)) {
+      needs.lensBrand.add(lensGroupId(row));
+    }
   }
   for (const { raw, name } of countries) {
     if (canRenameCountry({ raw, key: name }) && !mappedCountries.has(name)) needs.country.add(raw);

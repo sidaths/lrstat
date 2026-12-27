@@ -1,0 +1,21 @@
+.dashboard-select {
+  display: block;
+  position: relative;
+  min-inline-size: 0;
+}
+
+.form-group .dashboard-select select {
+  appearance: none;
+  text-overflow: ellipsis;
+  padding-inline-end: 32px;
+  min-block-size: 35px;
+}
+
+.dashboard-select svg {
+  position: absolute;
+  inset-inline-end: 10px;
+  inset-block-start: 50%;
+  translate: 0 -50%;
+  color: var(--text-secondary);
+  pointer-events: none;
+}

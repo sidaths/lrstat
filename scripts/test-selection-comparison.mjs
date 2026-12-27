@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { chromium } from 'playwright-core';
 import { createServer } from 'vite';
+import { holdWorkspaceLock } from './workspace-lock.mjs';
 
 let server, browser, origin;
 before(async () => {
@@ -140,8 +141,14 @@ test('saves and loads filters on a small phone and shares the list with Compare'
 
   await savedFilters.click();
   await load.selectOption({ label: '2023 photos' });
-  page.once('dialog', message => message.accept());
-  await saved.getByRole('button', { name: 'Remove saved filters', exact: true }).click();
+  await saved.getByText('Manage saved filters', { exact: true }).click();
+  const remove = saved.getByRole('button', { name: 'Remove saved filters', exact: true });
+  await remove.click();
+  await saved.getByText('Remove “2023 photos” from saved filters?', { exact: true }).waitFor();
+  await saved.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await observerB.getByRole('option', { name: '2023 photos' }).waitFor({ state: 'attached' });
+  await remove.click();
+  await saved.getByRole('button', { name: 'Remove', exact: true }).click();
   await saved.getByText('Removed 2023 photos.').waitFor();
   await observerB.getByRole('option', { name: '2023 photos' }).waitFor({ state: 'detached' });
   assert.equal(await observerA.locator('option:checked').textContent(), 'Empty year');
@@ -185,7 +192,7 @@ test('restoring all former chip filters activates only their six panels', async 
     assert.equal(await active.count(), labels.length);
     for (const name of labels) await active.getByRole('button', { name, exact: true }).waitFor();
     assert.equal(await bar.locator('.filter-chips, .chip').count(), 0);
-    assert.equal(await bar.locator('.filter-summary-values > span').count(), labels.length);
+    assert.equal(await bar.locator('.filter-summary-values .filter-summary-value').count(), labels.length);
   }
   await bar.getByRole('button', { name: 'Reset all filters' }).click();
   await page.waitForURL('**/#/overview?sample=1');
@@ -388,9 +395,9 @@ test('saved filters stay usable in the pinned bar through desktop and phone resi
   const heading = summary.locator('.filter-bar-heading');
   const headingLabel = heading.getByText('Filters', { exact: true });
   const activeCount = heading.getByText('3 active', { exact: true });
-  assert.equal(await openSaved.innerText(), 'Saved filters');
+  assert.equal(await openSaved.innerText(), 'Saved');
   assert.equal(await compare.innerText(), 'Compare');
-  assert.equal(await reset.innerText(), 'Reset all');
+  assert.equal(await reset.innerText(), 'Reset');
   assert.equal(await hide.innerText(), 'Hide filters');
 
   // Match a 320 px window with a 15 px classic scrollbar on overlay-scrollbar hosts too.
@@ -449,8 +456,9 @@ test('saved filters stay usable in the pinned bar through desktop and phone resi
 
   const show = bar.getByRole('button', { name: 'Show filters', exact: true });
   await openSaved.and(page.locator(':focus')).waitFor();
-  await docked.and(page.locator('[data-open="false"]')).waitFor();
+  await docked.waitFor();
   await show.waitFor();
+  assert.equal(await show.getAttribute('aria-expanded'), 'false');
   assert.equal(await show.innerText(), '');
   assert.equal(await reset.innerText(), '');
   await compare.waitFor();
@@ -461,11 +469,214 @@ test('saved filters stay usable in the pinned bar through desktop and phone resi
   await hide.waitFor();
   await page.setViewportSize({ width: 761, height: 700 });
   await summary.getByRole('button', { name: 'Saved filters', exact: true }).waitFor();
-  assert.equal(await reset.innerText(), 'Reset all');
+  assert.equal(await reset.innerText(), 'Reset');
   assert.equal(await compare.innerText(), '');
   assert.ok(await summary.evaluate(el => el.scrollWidth <= el.clientWidth));
   const params = new URLSearchParams(new URL(page.url()).hash.split('?')[1]);
   assert.equal(params.get('y'), '2023');
   assert.equal(params.get('gps'), 'yes');
   assert.equal(params.get('pick'), 'picked');
+});
+
+test('manages saved filters without changing their IDs or the active selection', async t => {
+  const context = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 320, height: 700 } });
+  t.after(() => context.close());
+  await context.route('**/*', route => new URL(route.request().url()).origin === origin
+    ? route.continue() : route.abort());
+  const page = await context.newPage();
+  page.setDefaultTimeout(10000);
+  await page.addInitScript(() => {
+    if (localStorage.getItem('lrstat.workspace.v1')) return;
+    localStorage.setItem('lrstat.workspace.v1', JSON.stringify({
+      savedSelections: [
+        { id: 'first', name: 'Previous year', filterKey: 'y=2023' },
+        { id: 'second', name: 'Canon', filterKey: 'cbrand=Canon' },
+      ],
+    }));
+  });
+  await page.goto(`${origin}/#/overview?sample=1&y=2024`);
+
+  const current = page.getByRole('dialog', { name: 'Saved filters', exact: true });
+  const button = name => current.getByRole('button', { name, exact: true });
+  const select = current.getByLabel('Load saved filters', { exact: true });
+  const notice = current.getByRole('status');
+  await page.getByRole('button', { name: 'Saved filters', exact: true }).click();
+  await select.selectOption('first');
+  const manage = current.getByText('Manage saved filters', { exact: true });
+  await manage.click();
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 700 });
+    const positions = await Promise.all(['Move saved filter up', 'Move saved filter down', 'Remove saved filters']
+      .map(label => button(label).boundingBox()));
+    assert.ok(positions.every(box => Math.abs(box.y - positions[0].y) < 2));
+    assert.ok(await current.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+  }
+  const newSelectionName = current.getByLabel('Name for current filters');
+  await newSelectionName.fill('Fresh selection');
+  await button('Rename').click();
+  const name = current.getByLabel('New name', { exact: true });
+  await name.fill('Discarded draft');
+  await newSelectionName.waitFor({ state: 'hidden' });
+  await manage.click();
+  await button('Apply filters').and(page.locator(':enabled')).waitFor();
+  await button('Save current filters').and(page.locator(':enabled')).waitFor();
+  assert.equal(await newSelectionName.inputValue(), 'Fresh selection');
+  await manage.click();
+  await button('Rename').click();
+  assert.equal(await name.inputValue(), 'Previous year');
+  await name.fill('Canon');
+  await button('Save name').click();
+  await current.getByRole('alert').getByText('A saved filter already uses this name.', { exact: true }).waitFor();
+  await name.fill('Year to compare');
+  await button('Save name').click();
+  await notice.getByText('Renamed to Year to compare.', { exact: true }).waitFor();
+  assert.equal(await select.inputValue(), 'first');
+  await button('Move saved filter down').click();
+  await notice.getByText('Moved Year to compare down.', { exact: true }).waitFor();
+  assert.deepEqual(await select.locator('option').allTextContents(), ['Canon', 'Year to compare']);
+
+  await button('Replace').click();
+  await current.getByText(/Replace the filters in “Year to compare” with .*2024/).waitFor();
+  const other = await context.newPage();
+  await other.goto(`${origin}/#/overview?sample=1`);
+  await holdWorkspaceLock(other, async () => {
+    await button('Replace filters').click();
+    await other.evaluate(() => {
+      const key = 'lrstat.workspace.v1';
+      const storage = JSON.parse(localStorage.getItem(key));
+      storage.savedSelections.find(item => item.id === 'first').filterKey = 'y=2022';
+      localStorage.setItem(key, JSON.stringify(storage));
+    });
+  });
+  await current.getByRole('alert').getByText(/another tab/).waitFor();
+  await button('Replace filters').and(page.locator(':disabled')).waitFor();
+  await button('Cancel').click();
+  await button('Replace').click();
+  await button('Replace filters').click();
+  await notice.getByText('Replaced filters for Year to compare.', { exact: true }).waitFor();
+  assert.match(new URL(page.url()).hash, /y=2024/);
+
+  const entries = await page.evaluate(() => JSON.parse(localStorage.getItem('lrstat.workspace.v1')).savedSelections);
+  assert.deepEqual(entries, [
+    { id: 'second', name: 'Canon', filterKey: 'cbrand=Canon' },
+    { id: 'first', name: 'Year to compare', filterKey: 'y=2024' },
+  ]);
+  await select.selectOption('second');
+  await button('Apply filters').click();
+  await page.waitForURL('**/#/overview?sample=1&cbrand=Canon');
+  await page.getByRole('button', { name: 'Compare selections', exact: true }).click();
+  const compare = page.getByRole('dialog', { name: 'Compare selections', exact: true });
+  assert.deepEqual(await compare.getByLabel('Selection A', { exact: true }).locator('option').allTextContents(),
+    ['Canon', 'Year to compare']);
+});
+
+test('compares and reloads a saved union with a legacy single keyword', async t => {
+  const context = await browser.newContext({ locale: 'en-US', serviceWorkers: 'block' });
+  t.after(() => context.close());
+  await context.route('**/*', route => new URL(route.request().url()).origin === origin
+    ? route.continue() : route.abort());
+  const page = await context.newPage();
+  page.setDefaultTimeout(10000);
+  const saved = page.getByRole('dialog', { name: 'Saved filters', exact: true });
+  const compare = page.getByRole('dialog', { name: 'Compare selections', exact: true });
+  const openSaved = page.getByRole('button', { name: 'Saved filters', exact: true });
+  async function save(name) {
+    await openSaved.click();
+    await saved.getByLabel('Name for current filters').fill(name);
+    await saved.getByRole('button', { name: 'Save current filters', exact: true }).click();
+    await saved.getByText(`Saved ${name}.`).waitFor();
+    await page.keyboard.press('Escape');
+    await saved.waitFor({ state: 'hidden' });
+  }
+
+  await page.goto(`${origin}/#/overview?sample=1&kw=golden+hour`);
+  await save('Golden hour');
+  const union = '#/overview?sample=1&kw=Missing%2C+label%7Cdetails&kw=architecture&kw=golden+hour&shoot=2023.01+London&shoot=2024.02+Paris';
+  await page.goto(`${origin}/${union}`);
+  await save('Tag union');
+  await page.reload();
+  await page.getByRole('button', { name: 'Compare selections', exact: true }).click();
+  await compare.getByLabel('Selection A', { exact: true }).selectOption({ label: 'Golden hour' });
+  await compare.getByLabel('Selection B', { exact: true }).selectOption({ label: 'Tag union' });
+  const entries = compare.getByRole('row').filter({ has: page.getByRole('rowheader', { name: 'Matching entries' }) });
+  await entries.getByText('342', { exact: true }).first().waitFor();
+  assert.deepEqual(await entries.getByRole('cell').allTextContents(), ['342', '2', '-340']);
+  await compare.getByText(/Shoots: 2023.01 London, 2024.02 Paris.*Keywords: Missing, label\|details, architecture, golden hour/).waitFor();
+  await page.keyboard.press('Escape');
+  await compare.waitFor({ state: 'hidden' });
+
+  await openSaved.click();
+  const load = saved.getByLabel('Load saved filters', { exact: true });
+  const apply = saved.getByRole('button', { name: 'Apply filters', exact: true });
+  await load.selectOption({ label: 'Golden hour' });
+  await apply.click();
+  await page.waitForURL('**/#/overview?sample=1&kw=golden+hour');
+  await saved.waitFor({ state: 'hidden' });
+  await openSaved.click();
+  await load.selectOption({ label: 'Tag union' });
+  await apply.click();
+  await page.waitForURL('**/' + union);
+  await page.getByRole('button', { name: 'Ratings & Tags: 3 keywords: Missing, label|details', exact: true }).waitFor();
+});
+
+test('saved filter management recovers from a concurrent reorder and removal', async t => {
+  const context = await browser.newContext({ serviceWorkers: 'block' });
+  t.after(() => context.close());
+  await context.route('**/*', route => new URL(route.request().url()).origin === origin
+    ? route.continue() : route.abort());
+  const page = await context.newPage();
+  const other = await context.newPage();
+  await page.addInitScript(() => {
+    const key = 'lrstat.workspace.v1';
+    if (localStorage.getItem(key)) return;
+    localStorage.setItem(key, JSON.stringify({
+      savedSelections: ['A', 'B', 'C', 'D'].map((name, index) => ({ id: name, name, filterKey: `y=${2022 + index}` })),
+    }));
+  });
+
+  async function openSavedFilters(tab) {
+    tab.setDefaultTimeout(10000);
+    await tab.goto(`${origin}/#/overview?sample=1`);
+    await tab.getByRole('button', { name: 'Saved filters', exact: true }).click();
+    const dialog = tab.getByRole('dialog', { name: 'Saved filters', exact: true });
+    await dialog.getByText('Manage saved filters', { exact: true }).click();
+    return dialog;
+  }
+
+  const current = await openSavedFilters(page);
+  const concurrent = await openSavedFilters(other);
+  const button = (dialog, name) => dialog.getByRole('button', { name, exact: true });
+  const select = current.getByLabel('Load saved filters');
+  await select.selectOption('B');
+  await holdWorkspaceLock(other, async () => {
+    await button(current, 'Move saved filter up').click();
+    await other.evaluate(() => {
+      const key = 'lrstat.workspace.v1';
+      const storage = JSON.parse(localStorage.getItem(key));
+      storage.savedSelections.push(storage.savedSelections.shift());
+      localStorage.setItem(key, JSON.stringify(storage));
+    });
+  });
+  await current.getByRole('alert').getByText(/order changed in another tab/).waitFor();
+  assert.deepEqual(await select.locator('option').allTextContents(), ['B', 'C', 'D', 'A']);
+  assert.equal(await select.inputValue(), 'B');
+
+  async function remove(name) {
+    await concurrent.getByLabel('Load saved filters').selectOption(name);
+    await button(concurrent, 'Remove saved filters').click();
+    await button(concurrent, 'Remove').click();
+    await concurrent.getByRole('status').getByText(`Removed ${name}.`, { exact: true }).waitFor();
+  }
+
+  for (const name of ['A', 'C', 'D']) await remove(name);
+  await page.waitForFunction(() => document.querySelector('.saved-filter-load select')?.options.length === 1);
+  const newSelectionName = current.getByLabel('Name for current filters');
+  await newSelectionName.fill('A new selection');
+  await button(current, 'Rename').click();
+  await current.getByLabel('New name', { exact: true }).fill('Unsaved rename');
+  await remove('B');
+  await current.getByRole('alert').getByText('“B” was removed in another tab.', { exact: true }).waitFor();
+  assert.equal(await newSelectionName.inputValue(), 'A new selection');
+  await button(current, 'Save current filters').click();
+  await current.getByRole('status').getByText('Saved A new selection.', { exact: true }).waitFor();
 });

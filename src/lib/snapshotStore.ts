@@ -23,6 +23,35 @@ export interface SnapshotStore {
   clearSnapshot(): Promise<void>;
 }
 
+const SNAPSHOT_CACHE_CHANNEL = 'lrstat:snapshot-cache';
+
+export function subscribeSnapshotCacheChanges(onChange: (sourceFileName: string | null) => void): () => void {
+  if (typeof BroadcastChannel === 'undefined') return () => {};
+  try {
+    const channel = new BroadcastChannel(SNAPSHOT_CACHE_CHANNEL);
+    channel.onmessage = event => {
+      if (typeof event.data === 'string' || event.data === null) onChange(event.data);
+    };
+    return () => channel.close();
+  } catch {
+    return () => {};
+  }
+}
+
+function announceSnapshotCache(sourceFileName: string | null) {
+  if (typeof window === 'undefined' || typeof BroadcastChannel === 'undefined') return;
+  try {
+    const channel = new BroadcastChannel(SNAPSHOT_CACHE_CHANNEL);
+    try {
+      channel.postMessage(sourceFileName);
+    } finally {
+      channel.close();
+    }
+  } catch {
+    // Cache publication is already complete when another tab is notified.
+  }
+}
+
 const IDB_NAME = 'lrstat-db';
 const IDB_STORE = 'snapshots';
 const ACTIVE = 'active';
@@ -233,6 +262,7 @@ export class LocalOpfsStore implements SnapshotStore {
         guard?.signal.throwIfAborted();
         throw new Error('Could not save the snapshot. Check browser storage access and available space.', { cause });
       }
+      announceSnapshotCache(metadata.sourceFileName);
       await discardPrevious(root, old);
       void requestPersistentStorage();
     });
@@ -241,6 +271,7 @@ export class LocalOpfsStore implements SnapshotStore {
   async clearSnapshot(): Promise<void> {
     await withSnapshotLock(async () => {
       const old = await activeEntry(null);
+      if (old) announceSnapshotCache(null);
       const root = await getDirectory();
       if (!root) return;
       await discardPrevious(root, old);

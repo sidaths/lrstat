@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   CHART_TYPES,
   CROP_METRICS,
+  DEVELOP_METRIC_GROUPS,
+  dimensionGroups,
+  DIMENSION_GROUPS,
   DIMENSIONS,
   METRICS,
   SORT_ORDERS,
@@ -15,10 +18,12 @@ import {
   PRESETS_PER_PAGE,
   shufflePresets,
 } from '../explorerPresets';
-import { chartIssue, metricIssue } from '../explorerRules';
+import { chartIssue, editExplorer, metricIssue } from '../explorerRules';
+import { editExplorerChartType, explorerChartTypeGroups, explorerSubject, selectExplorerSubject } from '../explorerSubjects';
 import { selectChartView } from '../chartViews';
+import { CROP_SCATTER_CONFIG } from '../scatterConfig';
 import { createNavigation, explorerPanelKey, formatHash, parseUrlState } from '../urlState';
-import type { ChartKind } from '../../types/photo';
+import { ACTIVITY_TYPES, type ChartKind, type ExplorerChartConfig } from '../../types/photo';
 
 function seededRng(seed: number): () => number {
   let state = seed >>> 0;
@@ -30,9 +35,8 @@ function seededRng(seed: number): () => number {
 
 describe('explorerPresets', () => {
   it('defines unique, valid presets spanning all required chart families', () => {
-    expect(EXPLORER_PRESETS).toHaveLength(60);
+    expect(EXPLORER_PRESETS.length).toBeGreaterThan(60);
     expect(PRESETS_PER_PAGE).toBe(10);
-    expect(paginatePresets(EXPLORER_PRESETS, 0).totalPages).toBe(6);
 
     const labels = new Set<string>();
     const keys = new Set<string>();
@@ -101,18 +105,40 @@ describe('explorerPresets', () => {
     expect([...first].sort()).toEqual([...input].sort());
   });
 
-  it('caches a stable session-shuffled list of all presets', () => {
-    const first = getSessionExplorerPresets();
-    const second = getSessionExplorerPresets();
+  it.each(ACTIVITY_TYPES)('offers a stable %s preset list with its own calendar', subject => {
+    const presets = getSessionExplorerPresets(subject);
+    expect(presets).toBe(getSessionExplorerPresets(subject));
+    const matching = EXPLORER_PRESETS.filter(({ config }) =>
+      [config, ...(config.viewSwitch?.alternates ?? [])].some(view => explorerSubject(view) === subject));
+    expect(new Set(presets.map(preset => preset.label))).toEqual(new Set(matching.map(preset => preset.label)));
+    expect(presets.every(({ config }) => explorerSubject(config) === subject)).toBe(true);
+    expect(presets.slice(0, PRESETS_PER_PAGE).some(p => p.config.chartType === 'calendar')).toBe(true);
+  });
 
-    expect(first).toBe(second);
-    expect(first).toHaveLength(EXPLORER_PRESETS.length);
-    for (let i = 0; i < first.length; i += PRESETS_PER_PAGE) {
-      expect(first.slice(i, i + PRESETS_PER_PAGE).some(p => p.config.viewSwitch)).toBe(true);
-    }
-    expect(new Set(first.map((p) => p.label))).toEqual(
-      new Set(EXPLORER_PRESETS.map((p) => p.label))
-    );
+  it.each(['clarity', 'Texture', 'local dehaze'])('finds saved and dated presets for %s', query => {
+    expect(filterExplorerPresets(getSessionExplorerPresets('captures'), query).map(p => p.label))
+      .toEqual(['Saved Develop Tools']);
+    expect(filterExplorerPresets(getSessionExplorerPresets('develop'), query).map(p => p.label))
+      .toEqual(['Compare Develop Tools', 'Develop Tools by Edit Year']);
+    expect(filterExplorerPresets(getSessionExplorerPresets('exports'), query)).toEqual([]);
+  });
+
+  it('opens a chronological tool comparison without requiring specific tools in the catalog', () => {
+    const [preset] = filterExplorerPresets(getSessionExplorerPresets('develop'), 'compare texture clarity');
+    expect(preset.config).toMatchObject({
+      metric: 'develop_actions', chartType: 'line', xDim: 'year', sortOrder: 'dim_asc', breakdownDim: 'develop_tool',
+    });
+    expect(preset.config.developTool).toBeUndefined();
+  });
+
+  it('searches names from the current tool picker without carrying them across catalogs', () => {
+    const presets = getSessionExplorerPresets('develop');
+    const query = 'compare sky mask';
+    expect(filterExplorerPresets(presets, query, ['mask_sky']).map(p => p.label))
+      .toEqual(['Compare Develop Tools']);
+    expect(filterExplorerPresets(presets, query, ['crop'])).toEqual([]);
+    expect(filterExplorerPresets(getSessionExplorerPresets('captures'), 'local grain').map(p => p.label))
+      .toEqual(['Saved Develop Tools']);
   });
 
   it('paginates cleanly and clamps negative and overflowing page indices', () => {
@@ -178,6 +204,19 @@ describe('explorerPresets', () => {
     expect(findMatchingPresetIndex({ ...config, viewSwitch: { ...views, alternates } }, presets)).toBe(-1);
   });
 
+  it('retains preset titles across thresholds and placement without ignoring Unrated exclusion', () => {
+    const crop = EXPLORER_PRESETS.find(preset => preset.label === 'Crop Aggressiveness by Lens')!;
+    expect(findMatchingPresetIndex(CROP_SCATTER_CONFIG, [crop])).toBe(-1);
+    expect(findMatchingPresetIndex(CROP_SCATTER_CONFIG, [crop], { forTitle: true })).toBe(0);
+
+    const rating = { label: 'Ratings', config: { ...createNavigation().explorer,
+      chartType: 'bar', xDim: 'rating', breakdownDim: 'none', metric: 'count',
+    } } as const;
+    const visible = { ...rating.config, showExcludeUnrated: true } as const;
+    expect(findMatchingPresetIndex(visible, [rating], { forTitle: true })).toBe(0);
+    expect(findMatchingPresetIndex({ ...visible, excludeUnrated: true }, [rating], { forTitle: true })).toBe(-1);
+  });
+
   it('reopens every preset link with a valid panel and the same selected view', () => {
     for (const [index, preset] of EXPLORER_PRESETS.entries()) {
       const count = preset.config.viewSwitch?.labels.length ?? 1;
@@ -190,6 +229,87 @@ describe('explorerPresets', () => {
         expect(state.explorer.viewSwitch?.active ?? 0, preset.label).toBe(active);
         expect(findMatchingPresetIndex(state.explorer, EXPLORER_PRESETS), preset.label).toBe(index);
       }
+    }
+  });
+
+  it('switches all preset views between subjects without invalidating axes or view names', () => {
+    for (const preset of EXPLORER_PRESETS) {
+      const count = preset.config.viewSwitch?.labels.length ?? 1;
+      for (let active = 0; active < count; active++) {
+        const config = selectChartView(preset.config, active);
+        for (const subject of ACTIVITY_TYPES) {
+          const next = selectExplorerSubject(config, subject);
+          expect(chartIssue(next), `${preset.label} ${active} → ${subject}`).toBeNull();
+          expect(explorerSubject(next)).toBe(subject);
+          expect(next.viewSwitch).toEqual(config.viewSwitch);
+        }
+      }
+    }
+  });
+
+  it('keeps the active subject when changing between Calendar and a supported chart', () => {
+    const config = EXPLORER_PRESETS.find(preset => preset.label === 'Export Calendar')!.config;
+    const options = explorerChartTypeGroups(config).flatMap(group => group.options.map(option => option.value));
+    expect(options).not.toContain('scatter');
+    expect(options).not.toContain('world_map');
+    expect(options).not.toContain('gps_clusters');
+    for (const chartType of options) {
+      const next = editExplorerChartType(config, chartType);
+      expect(chartIssue(next), chartType).toBeNull();
+      expect(explorerSubject(next)).toBe('exports');
+      expect(explorerSubject(editExplorerChartType(next, 'calendar'))).toBe('exports');
+    }
+  });
+
+  it('keeps duration metrics under Develop with capture dimensions and no dated tool filters', () => {
+    const source: ExplorerChartConfig = {
+      ...EXPLORER_PRESETS.find(preset => preset.label === 'Develop Tools by Edit Year')!.config,
+      chartType: 'stacked_bar_100', xDim: 'capture_year', developTools: ['clarity', 'exposure'],
+      activityRange: { from: '2026-03-01', to: '2026-04-01' },
+    };
+    const metrics = DEVELOP_METRIC_GROUPS.flatMap(group => group.options.map(option => option.value));
+    expect(metrics).toEqual([
+      'develop_actions', 'total_edit_seconds', 'avg_edit_seconds', 'median_edit_seconds_120',
+      'median_edit_seconds_60', 'median_edit_seconds_300',
+    ]);
+    for (const metric of metrics.slice(1)) {
+      const chart = editExplorer(source, { metric });
+      expect(explorerSubject(chart)).toBe('develop');
+      expect(chartIssue(chart)).toBeNull();
+      expect(chart).toMatchObject({ metric, chartType: 'bar', xDim: 'year', breakdownDim: 'none' });
+      const hash = formatHash({ ...createNavigation(), tab: 'explorer', explorer: chart });
+      expect(hash).not.toMatch(/e\.(from|to|tools?)=/);
+      const { state, warning } = parseUrlState(hash);
+      expect(warning).toBe(false);
+      expect(explorerPanelKey(state.explorer)).toBe(explorerPanelKey(chart));
+      const dimensions = dimensionGroups(DIMENSION_GROUPS, metric, true).flatMap(group => group.options);
+      expect(dimensions.find(option => option.value === 'year')?.label).toBe('Year');
+      expect(dimensions.some(option => option.value === 'develop_tool')).toBe(false);
+      const calendar = editExplorerChartType(chart, 'calendar');
+      expect(calendar.calendarMetric).toBe('develop');
+      expect(editExplorerChartType(calendar, 'bar').metric).toBe('develop_actions');
+    }
+    const toolAxis = editExplorer(source, { chartType: 'bar', xDim: 'develop_tool' });
+    expect(editExplorer(toolAxis, { metric: 'total_edit_seconds' })).toMatchObject({ xDim: 'year', breakdownDim: 'none' });
+  });
+
+  it('opens the same flag preset on a matching named view in Captures and Develop', () => {
+    const label = 'Develop Intensity by Flag';
+    const captures = getSessionExplorerPresets('captures');
+    const develop = getSessionExplorerPresets('develop');
+    const preset = captures.find(preset => preset.label === label)!;
+    const developPreset = develop.find(preset => preset.label === label)!;
+    expect(develop.slice(0, PRESETS_PER_PAGE).some(preset => preset.label === 'Total Edit Time by Shoot')).toBe(true);
+    expect(preset.config.viewSwitch?.labels).toEqual([
+      'Tool Actions', 'Median · 1 min gap', 'Median · 2 min gap', 'Median · 5 min gap',
+    ]);
+    expect(preset.config.viewSwitch?.active).toBe(0);
+    expect(developPreset.config).toEqual(selectChartView(preset.config, 1));
+    for (const index of [0, 1, 2, 3]) {
+      const view = selectChartView(preset.config, index);
+      const presets = index === 0 ? captures : develop;
+      expect(explorerSubject(view)).toBe(index === 0 ? 'captures' : 'develop');
+      expect(presets[findMatchingPresetIndex(view, presets)]?.label).toBe(label);
     }
   });
 });

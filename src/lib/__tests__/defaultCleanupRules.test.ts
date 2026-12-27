@@ -1,7 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
   applyBrandLookup,
-  applyCropFactorOverride,
   applyFieldCleanup,
   applyRegexList,
   createDefaultCleanupRules,
@@ -155,7 +154,7 @@ describe('defaultCleanupRules', () => {
     expect(normalized.lens.postRegexes).toEqual([]);
   });
 
-  it('parses and applies crop factor overrides for exact and regex rules', () => {
+  it('parses and validates crop factor override values', () => {
     expect(parseCropFactorValue('1.5')).toBe(1.5);
     expect(parseCropFactorValue('2.73×')).toBe(2.73);
     expect(parseCropFactorValue('0.79x')).toBe(0.79);
@@ -165,25 +164,6 @@ describe('defaultCleanupRules', () => {
     expect(parseCropFactorValue('0.1006')).toBe(0.101);
     expect(parseCropFactorValue('35')).toBeNull();
     expect(parseCropFactorValue('abc')).toBeNull();
-
-    const cropRules = {
-      aliases: [
-        { id: 'cf-1', from: 'Custom Body', to: '1.3', enabled: true },
-        { id: 'cf-2', from: 'ILCE-7RM4', to: '1.2', enabled: false },
-        { id: 'cf-3', from: 'Bad Value', to: 'not-a-number', enabled: true },
-      ],
-      regexes: [
-        { id: 'cf-rx-1', pattern: '^iPhone\\s+15', replacement: '4.5', enabled: true },
-        { id: 'cf-rx-2', pattern: '^Disabled', replacement: '2.0', enabled: false },
-      ],
-    };
-
-    expect(applyCropFactorOverride('RAW-CAM', 'Custom Body', cropRules)).toBe(1.3);
-    expect(applyCropFactorOverride('Custom Body', 'Renamed Body', cropRules)).toBe(1.3);
-    expect(applyCropFactorOverride('ILCE-7RM4', 'Sony a7R Mark 4', cropRules)).toBeNull();
-    expect(applyCropFactorOverride('Bad Value', 'Bad Value', cropRules)).toBeNull();
-    expect(applyCropFactorOverride('iPhone 15 Pro Max', 'iPhone 15 Pro Max', cropRules)).toBe(4.5);
-    expect(applyCropFactorOverride('Disabled Cam', 'Disabled Cam', cropRules)).toBeNull();
   });
 
   it('lists the categories a global reset will change', () => {

@@ -63,7 +63,9 @@ afterAll(() => catalog?.close());
 
 it('groups recorded export rates by current flag and capture year with exact coverage', async () => {
   const config = preset('recorded export flag');
-  const rows = await catalog.engine.queryExplorer(config, filters);
+  expect(config.minGroupSize).toBe(50);
+  expect(await catalog.engine.queryExplorer(config, filters)).toEqual([]);
+  const rows = await catalog.engine.queryExplorer({ ...config, minGroupSize: 1 }, filters);
   expect(rows.map(row => [row.x_val, row.metric_val, row.eligible_count, row.row_count])).toEqual([
     ['Picked', 33.33, 1, 3], ['Unflagged', 0, 0, 1], ['Rejected', 0, 0, 1],
   ]);

@@ -30,8 +30,39 @@ first also left a gap if the workspace write failed.
 
 DuckDB and localStorage cannot share a durable transaction. After a tab
 closes, the next load rebuilds from the saved workspace and raw snapshot.
-Only the theme is synchronized live across tabs. Receiving a theme change
-must never save a stale copy of another tab's rules.
+Theme and dashboard preferences can update across tabs without rebuilding the open catalog. Receiving them must never save a stale copy of another tab's rules.
+
+## Repairing filters after a rename
+
+When an exact camera, lens or country rename affects your filters, choose **Check filter matches** to see the current count and the count after the rename for each affected selection. The check uses the open snapshot, including its saved lens decisions, and rolls back the proposed tables. The editor only runs this check on request.
+
+If every item with the old name moves to one unused name and a filter repair keeps exactly the same matching items, the editor also shows the repaired count. Choose **Update current filters** for this tab, **Update saved filters** for the listed selections, or both. Review unavailable names in the filter picker after a merge, split, partial change, or a rename that would duplicate a saved selection.
+
+Before saving a repair, Cleanup runs the same item comparison against the final tables. Camera and lens reference data can become available after the preview. If the repair would now change the selected items, the save rolls back and the editor asks you to check matches again.
+
+Cleanup and any approved saved filters are committed together. Undo and Redo reverse the approved filter changes, preserving unrelated selections and your later changes to other filter fields. If you have since chosen different names in the repaired field, the current filters keep your later choice. If a repaired saved selection was changed or removed, the reversal stops. Review Saved filters and use Rename to restore the earlier name with the filter choices available now.
+
+An active filter repair belongs to the history entry where you approved it. Reloading that entry keeps the repaired URL. Back and Forward open the selections encoded in their respective entries, including while a rename is saving. Other tabs keep their current Cleanup tables and matching versions of repaired saved filters until reload.
+
+If the browser refuses to update the current URL, the old selection stays in the URL and the workspace change still takes effect. Use a dashboard to reselect a value or apply a saved selection. Undo and Redo remain available and reverse the workspace changes and any active repair that took effect.
+
+## Replacing a workspace
+
+A local or Drive file opens a preview before replacing the workspace.
+The preview validates the settings, shows the incoming dashboards and
+filters, and uses the most recent saved workspace. If those saved bytes
+change while the preview is open, refresh it before replacing anything.
+Omitted sections still keep their current values.
+
+A successful replacement keeps one copy of the exact previous workspace
+in the browser. Download it from the completion dialog or from **More
+actions → Download previous workspace** and load it like any other
+workspace file. You can also download the current workspace from the
+preview before deciding. If there is no room for the backup, the
+replacement does not proceed. In a temporary recovery session, the
+preview can download the staged workspace and the existing recovery
+banner retains the original. The replacement is only saved to the
+browser when you use **Save recovered workspace**.
 
 ## Editing from more than one tab
 
@@ -259,6 +290,12 @@ Check for overlap before saving and again in workspace validation. A
 remaining group after a partial decision cannot use a one-click shortcut
 because its visible count excludes part of the proposed scope.
 
+Focal reports such as `XCD 20-35E@20` and `XCD 20-35E@35` share an expandable family when the initial lens rules strip the suffix and the recorded camera is the same. Search and column filters still inspect each raw report. The category badge counts all pending report rows. The Needs review tab excludes skipped rows and All groups includes separate saved scopes. The table can show fewer groups than report rows.
+
+**Review reports** previews the item count and body scope of every eligible visible report. Each selected report gets its own decision and the batch produces one Undo. A report with an active body or date override, conflicting same-body evidence or mismatched scope remains visible and requires individual review. A report pending specifications can confirm its current identification, and its missing measurements stay in the queue. **Shared specs** opens the specification editor when all visible members share the same model and maker key. Its preview counts that lens across the entire snapshot. Skipping a family defers its visible report rows for this session without saving a decision.
+
+**Save and next** finishes the current decision and opens the next reviewable report in the filtered queue after the save commits. Search and the Skip queue stay in place. Back, Cancel and Edit existing ask before discarding changes. Visiting another category keeps the decision draft for the current catalog revision. Reloading, changing the active catalog or committing another cleanup revision retires it. The active body and date preview must still match before the draft can be saved.
+
 [Reuse](../src/lib/lensReuse.ts) compares active scopes against the new
 snapshot and keeps incompatible rows visible. Compatibility means a
 positive match count with no conflicting decision. The photographer must
@@ -307,7 +344,9 @@ A personal lens edit uses the same history slot. Keep the previous
 immutable profiles, including their order and the absence of a profile
 before its first decision. Restoring that exact state also preserves
 decision IDs on Redo. Guard the snapshot ID as well as the revision.
-An unchanged form must not consume Undo.
+An unchanged form must not consume Undo. Switching categories keeps the
+latest action in its original category. The Cleanup toolbar links back
+to that category while showing the latest action.
 
 A new review edit replaces the action, including a pending Redo.
 A successful workspace import, global reset, other cleanup change
@@ -339,6 +378,12 @@ match. A successful retry after a failed reference load is a new revision.
 Replacing the raw table discards the lookup. Publish its replacement only
 after commit, so rollback restores the matching SQL and in-memory results.
 Even on a hit, validate rules and rebuild the cleaned rows and review counts.
+
+### First Undo on a large snapshot
+
+In four fresh local Chrome contexts on macOS arm64 using the Vite development server at `59669e9`, saving **Leave unresolved** on a 184,705-item snapshot reached an enabled Undo and a loaded review queue in 844–855 ms. First Undo took 857–890 ms, Redo took 855–869 ms, and a subsequent Undo took 865–879 ms. The browser blocked off-origin requests and disabled service workers. Timings include Playwright polling for the controls, so they bound the interaction rather than time rendering alone.
+
+Rebuilding `photos_clean` accounted for 344–413 ms of the 391–511 ms spent materializing cleanup. Lens context reads took 13–66 ms, each lens review query took 15–31 ms, and the SQL transaction boundaries took at most 2 ms each. The audit's 10.36 s first Undo did not recur on this snapshot and machine. The measured work was common to all four transitions, so the history path keeps the same transaction and publication checks.
 
 ## Checks
 

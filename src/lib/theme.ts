@@ -27,12 +27,6 @@ export function resolveTheme(
   return preference === 'system' ? systemTheme : preference;
 }
 
-export function nextThemePreference(current: ThemePreference): ThemePreference {
-  if (current === 'system') return 'dark';
-  if (current === 'dark') return 'light';
-  return 'system';
-}
-
 export function applyThemeToDocument(preference: ThemePreference): void {
   if (typeof document === 'undefined') return;
 
@@ -60,12 +54,14 @@ export function subscribeSystemTheme(onChange: (theme: ResolvedTheme) => void): 
   }
 
   const mql = window.matchMedia(DARK_MEDIA_QUERY);
-  const handler = (event: MediaQueryListEvent) => {
-    onChange(event.matches ? 'dark' : 'light');
+  const handler = ({ matches }: { matches: boolean }) => {
+    onChange(matches ? 'dark' : 'light');
   };
 
   if (typeof mql.addEventListener === 'function') {
     mql.addEventListener('change', handler);
+    // The scheme can change between the initial render and subscription.
+    handler(mql);
     return () => mql.removeEventListener('change', handler);
   }
 
@@ -75,6 +71,7 @@ export function subscribeSystemTheme(onChange: (theme: ResolvedTheme) => void): 
   };
   if (typeof legacyMql.addListener === 'function') {
     legacyMql.addListener(handler);
+    handler(mql);
     return () => legacyMql.removeListener?.(handler);
   }
 

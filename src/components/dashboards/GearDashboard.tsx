@@ -1,25 +1,21 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { ChartViewSwitch } from '../ChartViewSwitch';
 import { EChartCard } from '../EChart';
 import { countLabel } from './kpiText';
 import {
   duckdbEngine,
   EMPTY_GEAR_KPIS,
-  type ExplorerRow,
-  type GearKpis,
-  type HeatmapCell,
 } from '../../lib/duckdbEngine';
 import {
-  buildHeatmapEChartOption,
-  buildSeriesOption,
   heatmapAxisLabels,
 } from '../../lib/chartOptions';
 import type { ExplorerChartConfig } from '../../types/photo';
 import { dashboardViews } from '../../lib/chartViews';
+import { stackScales } from '../../lib/explorerRules';
 import type { GearState } from '../../lib/urlState';
 import {
   CAMERA_MOUNTS_CONFIG,
-  COMPENSATION_VIEWS,
+  compensationViews,
   FOCAL_LENGTH_VIEWS,
   formatGearMedianAperture,
   formatGearMedianFocal,
@@ -35,6 +31,8 @@ import {
 import { DashboardScaleSwitch } from './DashboardScaleSwitch';
 import type { DashboardProps } from './types';
 import { useDashboardChart } from './useDashboardChart';
+import { useDashboardQuery } from './useDashboardQuery';
+import { KpiDetail, KpiValue } from './DashboardKpi';
 
 const TRUNCATED_KPI_VALUE_STYLE = {
   fontSize: 18,
@@ -88,126 +86,25 @@ const HEATMAP_CONFIG: ExplorerChartConfig = {
   hideUnknown: true,
 };
 
-interface GearData {
-  kpis: GearKpis;
-  cameras: ExplorerRow[];
-  cameraBrands: ExplorerRow[];
-  sensorFormats: ExplorerRow[];
-  cameraMounts: ExplorerRow[];
-  lensBrands: ExplorerRow[];
-  lensTypes: ExplorerRow[];
-  lensSpeedClasses: ExplorerRow[];
-  lensCoverage: Awaited<ReturnType<typeof duckdbEngine.queryLensCoverage>>;
-  apertures: ExplorerRow[];
-  shutters: ExplorerRow[];
-  isos: ExplorerRow[];
-  heatmap: HeatmapCell[];
-}
-
-const EMPTY_DATA: GearData = {
-  kpis: EMPTY_GEAR_KPIS,
-  cameras: [],
-  cameraBrands: [],
-  sensorFormats: [],
-  cameraMounts: [],
-  lensBrands: [],
-  lensTypes: [],
-  lensSpeedClasses: [],
-  lensCoverage: { total: 0, unknown: 0, inferred: 0 },
-  apertures: [],
-  shutters: [],
-  isos: [],
-  heatmap: [],
-};
-
 interface GearDashboardProps extends DashboardProps {
   gear: GearState;
   onGearChange: (patch: Partial<GearState>) => void;
 }
 
+const loadGear = (filters: DashboardProps['filters']) => duckdbEngine.queryGearKpis(filters);
+
 export function GearDashboard({
-  gear: { cameraMode, lensMode },
+  gear: { cameraMode, lensMode, compensationCount },
   onGearChange,
   filters,
   theme,
   onCrossFilter,
-  onOpenInExplorer,
+  onOpenInExplorer, onAddToDashboard,
   viewSelections,
   onSelectView,
 }: GearDashboardProps) {
-  const [data, setData] = useState<GearData>(EMPTY_DATA);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-
-    Promise.all([
-      duckdbEngine.queryGearKpis(filters),
-      duckdbEngine.queryExplorer(TOP_CAMERAS_CONFIG, filters),
-      duckdbEngine.queryExplorer(TOP_CAMERA_BRANDS_CONFIG, filters),
-      duckdbEngine.queryExplorer(SENSOR_FORMATS_CONFIG, filters),
-      duckdbEngine.queryExplorer(CAMERA_MOUNTS_CONFIG, filters),
-      duckdbEngine.queryExplorer(TOP_LENS_BRANDS_CONFIG, filters),
-      duckdbEngine.queryExplorer(LENS_TYPES_CONFIG, filters),
-      duckdbEngine.queryExplorer(LENS_SPEED_CLASSES_CONFIG, filters),
-      duckdbEngine.queryLensCoverage(filters),
-      duckdbEngine.queryExplorer(APERTURE_CONFIG, filters),
-      duckdbEngine.queryExplorer(SHUTTER_CONFIG, filters),
-      duckdbEngine.queryExplorer(ISO_CONFIG, filters),
-      duckdbEngine.queryHeatmap(
-        'focal_length_35mm_bucket',
-        'aperture_bucket',
-        'count',
-        filters
-      ),
-    ])
-      .then(
-        ([
-          kpis,
-          cameras,
-          cameraBrands,
-          sensorFormats,
-          cameraMounts,
-          lensBrands,
-          lensTypes,
-          lensSpeedClasses,
-          lensCoverage,
-          apertures,
-          shutters,
-          isos,
-          heatmap,
-        ]) => {
-          if (cancelled) return;
-          setData({
-            kpis,
-            cameras,
-            cameraBrands,
-            sensorFormats,
-            cameraMounts,
-            lensBrands,
-            lensTypes,
-            lensSpeedClasses,
-            lensCoverage,
-            apertures,
-            shutters,
-            isos,
-            heatmap,
-          });
-          setLoading(false);
-        }
-      )
-      .catch(() => {
-        if (!cancelled) {
-          setData(EMPTY_DATA);
-          setLoading(false);
-        }
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [filters]);
+  const summary = useDashboardQuery(filters, loadGear);
+  const kpis = summary.data ?? EMPTY_GEAR_KPIS;
 
   const activeCamerasConfig = useMemo<ExplorerChartConfig>(
     () => ({ ...TOP_CAMERAS_CONFIG, chartType: cameraMode }),
@@ -227,79 +124,45 @@ export function GearDashboard({
 
   const compensationActive = viewSelections?.compensation ?? 0;
   const compensationConfig = useMemo(
-    () => dashboardViews(COMPENSATION_VIEWS, compensationActive), [compensationActive]
+    () => dashboardViews(compensationViews(compensationCount), compensationActive),
+    [compensationActive, compensationCount]
   );
+  const compensationScale = stackScales(compensationConfig)!;
   const compensation = useDashboardChart(compensationConfig, filters, theme);
   const measured = compensation.rows.reduce((sum, row) => sum + row.row_count, 0);
   const grouping = compensationConfig.xDim === 'year' ? 'capture year'
     : compensationConfig.xDim === 'exposure_program' ? 'exposure program' : 'metering mode';
+  const compensationSubtitle = compensationCount ? `Count by ${grouping}` : `Share within each ${grouping}`;
 
   const media = filters.media;
   const mediaLabel = media === 'all' ? 'Items' : media === 'videos' ? 'Videos' : 'Photos';
-  const camerasOption = useMemo(
-    () => buildSeriesOption({ ...activeCamerasConfig, media }, data.cameras, theme),
-    [activeCamerasConfig, data.cameras, theme, media]
+  const cameras = useDashboardChart(activeCamerasConfig, filters, theme);
+  const cameraBrands = useDashboardChart(TOP_CAMERA_BRANDS_CONFIG, filters, theme);
+  const lensBrands = useDashboardChart(TOP_LENS_BRANDS_CONFIG, filters, theme);
+  const lensTypes = useDashboardChart(LENS_TYPES_CONFIG, filters, theme);
+  const lensSpeedClasses = useDashboardChart(LENS_SPEED_CLASSES_CONFIG, filters, theme);
+  const sensorFormats = useDashboardChart(SENSOR_FORMATS_CONFIG, filters, theme);
+  const cameraMounts = useDashboardChart(CAMERA_MOUNTS_CONFIG, filters, theme);
+  const apertures = useDashboardChart(APERTURE_CONFIG, filters, theme);
+  const shutters = useDashboardChart(SHUTTER_CONFIG, filters, theme);
+  const isos = useDashboardChart(ISO_CONFIG, filters, theme);
+  const heatmap = useDashboardChart(HEATMAP_CONFIG, filters, theme);
+  const focalLengths = useMemo(
+    () => heatmapAxisLabels(HEATMAP_CONFIG.xDim, heatmap.heatCells.map(cell => cell.x_val)),
+    [heatmap.heatCells],
+  );
+  const apertureLabels = useMemo(
+    () => heatmapAxisLabels(HEATMAP_CONFIG.yDim, heatmap.heatCells.map(cell => cell.y_val)),
+    [heatmap.heatCells],
   );
 
-  const cameraBrandsOption = useMemo(
-    () => buildSeriesOption({ ...TOP_CAMERA_BRANDS_CONFIG, media }, data.cameraBrands, theme),
-    [data.cameraBrands, theme, media]
-  );
-
-  const lensBrandsOption = useMemo(
-    () => buildSeriesOption({ ...TOP_LENS_BRANDS_CONFIG, media }, data.lensBrands, theme),
-    [data.lensBrands, theme, media]
-  );
-
-  const lensTypesOption = useMemo(
-    () => buildSeriesOption({ ...LENS_TYPES_CONFIG, media }, data.lensTypes, theme),
-    [data.lensTypes, theme, media]
-  );
-
-  const lensSpeedClassesOption = useMemo(
-    () => buildSeriesOption({ ...LENS_SPEED_CLASSES_CONFIG, media }, data.lensSpeedClasses, theme),
-    [data.lensSpeedClasses, theme, media]
-  );
-
-  const sensorFormatsOption = useMemo(
-    () => buildSeriesOption({ ...SENSOR_FORMATS_CONFIG, media }, data.sensorFormats, theme),
-    [data.sensorFormats, theme, media]
-  );
-
-  const cameraMountsOption = useMemo(
-    () => buildSeriesOption({ ...CAMERA_MOUNTS_CONFIG, media }, data.cameraMounts, theme),
-    [data.cameraMounts, theme, media]
-  );
-
-  const apertureOption = useMemo(
-    () => buildSeriesOption({ ...APERTURE_CONFIG, media }, data.apertures, theme),
-    [data.apertures, theme, media]
-  );
-
-  const shutterOption = useMemo(
-    () => buildSeriesOption({ ...SHUTTER_CONFIG, media }, data.shutters, theme),
-    [data.shutters, theme, media]
-  );
-
-  const isoOption = useMemo(
-    () => buildSeriesOption({ ...ISO_CONFIG, media }, data.isos, theme),
-    [data.isos, theme, media]
-  );
-
-  const heatmap = useMemo(() => {
-    const focalLengths = heatmapAxisLabels(HEATMAP_CONFIG.xDim, data.heatmap.map(cell => cell.x_val));
-    const apertures = heatmapAxisLabels(HEATMAP_CONFIG.yDim, data.heatmap.map(cell => cell.y_val));
-    return {
-      option: buildHeatmapEChartOption(data.heatmap, theme, focalLengths, apertures),
-      focalLengths,
-      apertures,
-    };
-  }, [data.heatmap, theme]);
-
-  const { kpis } = data;
   const { topCamera, topLens } = kpis;
   const shareTitle = `Share of ${countLabel(kpis.totalShots, 'matching entry', 'matching entries')}`;
-  const { total, unknown, inferred } = data.lensCoverage;
+  const { totalShots, unknownLensBrands, inferredLensBrands } = kpis;
+  const brandSubtitle = totalShots > 0
+    ? `Stacked by camera brand · Brand available for ${(totalShots - unknownLensBrands).toLocaleString()} of ${totalShots.toLocaleString()} items`
+      + ` · ${inferredLensBrands.toLocaleString()} inferred · ${unknownLensBrands.toLocaleString()} unknown`
+    : 'Stacked by camera brand';
   const lensesSubtitle = activeLensesConfig.breakdownDim === 'focal_length_bucket'
     ? 'Top 15 lenses by actual focal range · Unknown when focal length is missing'
     : activeLensesConfig.breakdownDim === 'year'
@@ -311,72 +174,70 @@ export function GearDashboard({
       : '35mm-equivalent focal length range (click a bar to filter)';
   return (
     <>
-      <section className="kpi-grid" aria-label="Gear Summary KPIs">
+      <section className="kpi-grid" aria-label="Gear Summary KPIs" aria-busy={summary.loading}>
         <article className="kpi-card">
           <span className="kpi-label">Camera Models</span>
-          <span className="kpi-value">{kpis.camerasCount.toLocaleString()}</span>
-          <span className="kpi-sub">{countLabel(kpis.cameraBrandsCount, 'brand')}</span>
+          <KpiValue query={summary}>{kpis.camerasCount.toLocaleString()}</KpiValue>
+          <KpiDetail query={summary}>{countLabel(kpis.cameraBrandsCount, 'brand')}</KpiDetail>
         </article>
         <article className="kpi-card">
           <span className="kpi-label">Lenses</span>
-          <span className="kpi-value">{kpis.lensesCount.toLocaleString()}</span>
-          <span className="kpi-sub">{countLabel(kpis.lensBrandsCount, 'brand')}</span>
+          <KpiValue query={summary}>{kpis.lensesCount.toLocaleString()}</KpiValue>
+          <KpiDetail query={summary}>{countLabel(kpis.lensBrandsCount, 'brand')}</KpiDetail>
         </article>
         <article className="kpi-card">
           <span className="kpi-label">Top Camera</span>
-          <span
-            className="kpi-value"
+          <KpiValue query={summary}
             title={topCamera?.name}
             style={TRUNCATED_KPI_VALUE_STYLE}
           >
             {topCamera ? topCamera.name : '—'}
-          </span>
-          <span className="kpi-sub" title={topCamera ? shareTitle : undefined}>
+          </KpiValue>
+          <KpiDetail query={summary} title={topCamera ? shareTitle : undefined}>
             {topCamera
               ? `${topCamera.count.toLocaleString()} · ${formatSharePct(topCamera.count, kpis.totalShots)}`
               : kpis.totalShots ? 'No known camera' : 'No matches'}
-          </span>
+          </KpiDetail>
         </article>
         <article className="kpi-card">
           <span className="kpi-label">Top Lens</span>
-          <span
-            className="kpi-value"
+          <KpiValue query={summary}
             title={topLens?.name}
             style={TRUNCATED_KPI_VALUE_STYLE}
           >
             {topLens ? topLens.name : '—'}
-          </span>
-          <span className="kpi-sub" title={topLens ? shareTitle : undefined}>
+          </KpiValue>
+          <KpiDetail query={summary} title={topLens ? shareTitle : undefined}>
             {topLens
               ? `${topLens.count.toLocaleString()} · ${formatSharePct(topLens.count, kpis.totalShots)}`
               : kpis.totalShots ? 'No known lens' : 'No matches'}
-          </span>
+          </KpiDetail>
         </article>
         <article className="kpi-card">
           <span className="kpi-label">Sensor Formats</span>
-          <span className="kpi-value">{kpis.sensorFormatsCount.toLocaleString()}</span>
-          <span className="kpi-sub">{countLabel(kpis.cameraMountsCount, 'mount')}</span>
+          <KpiValue query={summary}>{kpis.sensorFormatsCount.toLocaleString()}</KpiValue>
+          <KpiDetail query={summary}>{countLabel(kpis.cameraMountsCount, 'mount')}</KpiDetail>
         </article>
         <article className="kpi-card">
           <span className="kpi-label">Median Focal (35mm)</span>
-          <span className="kpi-value">
+          <KpiValue query={summary}>
             {formatGearMedianFocal(kpis.medianFocalLength35mm)}
-          </span>
-          <span className="kpi-sub">{countLabel(kpis.focalCount, 'reading')}</span>
+          </KpiValue>
+          <KpiDetail query={summary}>{countLabel(kpis.focalCount, 'reading')}</KpiDetail>
         </article>
         <article className="kpi-card">
           <span className="kpi-label">Median Aperture</span>
-          <span className="kpi-value">
+          <KpiValue query={summary}>
             {formatGearMedianAperture(kpis.medianAperture)}
-          </span>
-          <span className="kpi-sub">{countLabel(kpis.apertureCount, 'reading')}</span>
+          </KpiValue>
+          <KpiDetail query={summary}>{countLabel(kpis.apertureCount, 'reading')}</KpiDetail>
         </article>
         <article className="kpi-card">
           <span className="kpi-label">Median ISO</span>
-          <span className="kpi-value">
+          <KpiValue query={summary}>
             {kpis.medianIso !== null ? kpis.medianIso.toLocaleString() : '—'}
-          </span>
-          <span className="kpi-sub">{countLabel(kpis.isoCount, 'reading')}</span>
+          </KpiValue>
+          <KpiDetail query={summary}>{countLabel(kpis.isoCount, 'reading')}</KpiDetail>
         </article>
       </section>
 
@@ -386,11 +247,9 @@ export function GearDashboard({
           subtitle="Top 15 cameras by lens · up to 50 named lenses, Unknown and Other"
           className="col-6"
           height={360}
-          option={camerasOption}
-          loading={loading}
-          emptyMessage={
-            !loading && data.cameras.length === 0 ? 'No matching camera model data' : undefined
-          }
+          option={cameras.option}
+          loading={cameras.loading}
+          emptyMessage={cameras.issue ?? (!cameras.loading && !cameras.rows.length ? 'No matching camera model data' : undefined)}
           headerRight={
             <DashboardScaleSwitch
               label="Top cameras scale" value={cameraMode} count="stacked_hbar" share="stacked_hbar_100"
@@ -399,6 +258,7 @@ export function GearDashboard({
           }
           onPointClick={(p) => onCrossFilter({ cameras: [p.name] })}
           onOpenInExplorer={() => onOpenInExplorer(activeCamerasConfig)}
+          onAddToDashboard={onAddToDashboard?.(activeCamerasConfig)}
         />
 
         <EChartCard
@@ -422,6 +282,7 @@ export function GearDashboard({
           </>}
           onPointClick={(p) => onCrossFilter({ lenses: [p.name] })}
           onOpenInExplorer={() => onOpenInExplorer(activeLensesConfig)}
+          onAddToDashboard={onAddToDashboard?.(activeLensesConfig)}
         />
 
         <EChartCard
@@ -429,28 +290,25 @@ export function GearDashboard({
           subtitle="Camera brands stacked by sensor format (click bar to filter)"
           className="col-6"
           height={300}
-          option={cameraBrandsOption}
-          loading={loading}
-          emptyMessage={
-            !loading && data.cameraBrands.length === 0 ? 'No matching camera brand data' : undefined
-          }
+          option={cameraBrands.option}
+          loading={cameraBrands.loading}
+          emptyMessage={cameraBrands.issue ?? (!cameraBrands.loading && !cameraBrands.rows.length ? 'No matching camera brand data' : undefined)}
           onPointClick={(p) => onCrossFilter({ cameraBrands: [p.name] })}
           onOpenInExplorer={() => onOpenInExplorer(TOP_CAMERA_BRANDS_CONFIG)}
+          onAddToDashboard={onAddToDashboard?.(TOP_CAMERA_BRANDS_CONFIG)}
         />
 
         <EChartCard
           title={`${mediaLabel} by Lens Brand`}
-          subtitle={`Stacked by camera brand · Brand available for ${(total - unknown).toLocaleString()} of ${total.toLocaleString()} items`
-            + ` · ${inferred.toLocaleString()} inferred · ${unknown.toLocaleString()} unknown`}
+          subtitle={brandSubtitle}
           className="col-6"
           height={300}
-          option={lensBrandsOption}
-          loading={loading}
-          emptyMessage={
-            !loading && data.lensBrands.length === 0 ? 'No matching lens brand data' : undefined
-          }
+          option={lensBrands.option}
+          loading={lensBrands.loading}
+          emptyMessage={lensBrands.issue ?? (!lensBrands.loading && !lensBrands.rows.length ? 'No matching lens brand data' : undefined)}
           onPointClick={(p) => onCrossFilter({ lensBrands: [p.name] })}
           onOpenInExplorer={() => onOpenInExplorer(TOP_LENS_BRANDS_CONFIG)}
+          onAddToDashboard={onAddToDashboard?.(TOP_LENS_BRANDS_CONFIG)}
         />
 
         <EChartCard
@@ -458,13 +316,12 @@ export function GearDashboard({
           subtitle="Lens types by max aperture speed class · Unknown when speed is unavailable"
           className="col-6"
           height={280}
-          option={lensTypesOption}
-          loading={loading}
-          emptyMessage={
-            !loading && data.lensTypes.length === 0 ? 'No matching lens type data' : undefined
-          }
+          option={lensTypes.option}
+          loading={lensTypes.loading}
+          emptyMessage={lensTypes.issue ?? (!lensTypes.loading && !lensTypes.rows.length ? 'No matching lens type data' : undefined)}
           onPointClick={(p) => onCrossFilter({ lensTypes: [p.name] })}
           onOpenInExplorer={() => onOpenInExplorer(LENS_TYPES_CONFIG)}
+          onAddToDashboard={onAddToDashboard?.(LENS_TYPES_CONFIG)}
         />
 
         <EChartCard
@@ -472,15 +329,12 @@ export function GearDashboard({
           subtitle="Rated wide-open aperture tiers by lens type · Unknown when type is unavailable"
           className="col-6"
           height={280}
-          option={lensSpeedClassesOption}
-          loading={loading}
-          emptyMessage={
-            !loading && data.lensSpeedClasses.length === 0
-              ? 'No matching lens speed class data'
-              : undefined
-          }
+          option={lensSpeedClasses.option}
+          loading={lensSpeedClasses.loading}
+          emptyMessage={lensSpeedClasses.issue ?? (!lensSpeedClasses.loading && !lensSpeedClasses.rows.length ? 'No matching lens speed class data' : undefined)}
           onPointClick={(p) => onCrossFilter({ lensSpeedClasses: [p.name] })}
           onOpenInExplorer={() => onOpenInExplorer(LENS_SPEED_CLASSES_CONFIG)}
+          onAddToDashboard={onAddToDashboard?.(LENS_SPEED_CLASSES_CONFIG)}
         />
 
         <EChartCard
@@ -488,15 +342,12 @@ export function GearDashboard({
           subtitle="Sensor size classes stacked by camera brand (click bar to filter)"
           className="col-6"
           height={300}
-          option={sensorFormatsOption}
-          loading={loading}
-          emptyMessage={
-            !loading && data.sensorFormats.length === 0
-              ? 'No matching sensor format data'
-              : undefined
-          }
+          option={sensorFormats.option}
+          loading={sensorFormats.loading}
+          emptyMessage={sensorFormats.issue ?? (!sensorFormats.loading && !sensorFormats.rows.length ? 'No matching sensor format data' : undefined)}
           onPointClick={(p) => onCrossFilter({ sensorFormats: [p.name] })}
           onOpenInExplorer={() => onOpenInExplorer(SENSOR_FORMATS_CONFIG)}
+          onAddToDashboard={onAddToDashboard?.(SENSOR_FORMATS_CONFIG)}
         />
 
         <EChartCard
@@ -504,13 +355,12 @@ export function GearDashboard({
           subtitle="Camera lens mounts stacked by camera brand (click bar to filter)"
           className="col-6"
           height={300}
-          option={cameraMountsOption}
-          loading={loading}
-          emptyMessage={
-            !loading && data.cameraMounts.length === 0 ? 'No matching lens mount data' : undefined
-          }
+          option={cameraMounts.option}
+          loading={cameraMounts.loading}
+          emptyMessage={cameraMounts.issue ?? (!cameraMounts.loading && !cameraMounts.rows.length ? 'No matching lens mount data' : undefined)}
           onPointClick={(p) => onCrossFilter({ cameraMounts: [p.name] })}
           onOpenInExplorer={() => onOpenInExplorer(CAMERA_MOUNTS_CONFIG)}
+          onAddToDashboard={onAddToDashboard?.(CAMERA_MOUNTS_CONFIG)}
         />
 
       <EChartCard
@@ -530,6 +380,7 @@ export function GearDashboard({
         }
         onPointClick={(p) => onCrossFilter({ focalLength35mmBuckets: [p.name] })}
         onOpenInExplorer={() => onOpenInExplorer(focalConfig)}
+        onAddToDashboard={onAddToDashboard?.(focalConfig)}
       />
 
       <EChartCard
@@ -537,15 +388,12 @@ export function GearDashboard({
         subtitle="Click an aperture range to filter"
         className="col-6"
         height={310}
-        option={apertureOption}
-        loading={loading}
-        emptyMessage={
-          !loading && data.apertures.length === 0
-            ? 'No matching aperture data'
-            : undefined
-        }
+        option={apertures.option}
+        loading={apertures.loading}
+        emptyMessage={apertures.issue ?? (!apertures.loading && !apertures.rows.length ? 'No matching aperture data' : undefined)}
         onPointClick={(p) => onCrossFilter({ apertureBuckets: [p.name] })}
         onOpenInExplorer={() => onOpenInExplorer(APERTURE_CONFIG)}
+        onAddToDashboard={onAddToDashboard?.(APERTURE_CONFIG)}
       />
 
       <EChartCard
@@ -553,15 +401,12 @@ export function GearDashboard({
         subtitle="Click a shutter speed range to filter"
         className="col-6"
         height={310}
-        option={shutterOption}
-        loading={loading}
-        emptyMessage={
-          !loading && data.shutters.length === 0
-            ? 'No matching shutter speed data'
-            : undefined
-        }
+        option={shutters.option}
+        loading={shutters.loading}
+        emptyMessage={shutters.issue ?? (!shutters.loading && !shutters.rows.length ? 'No matching shutter speed data' : undefined)}
         onPointClick={(p) => onCrossFilter({ shutterBuckets: [p.name] })}
         onOpenInExplorer={() => onOpenInExplorer(SHUTTER_CONFIG)}
+        onAddToDashboard={onAddToDashboard?.(SHUTTER_CONFIG)}
       />
 
       <EChartCard
@@ -569,32 +414,39 @@ export function GearDashboard({
         subtitle="Click an ISO range to filter"
         className="col-6"
         height={310}
-        option={isoOption}
-        loading={loading}
-        emptyMessage={
-          !loading && data.isos.length === 0 ? 'No matching ISO data' : undefined
-        }
+        option={isos.option}
+        loading={isos.loading}
+        emptyMessage={isos.issue ?? (!isos.loading && !isos.rows.length ? 'No matching ISO data' : undefined)}
         onPointClick={(p) => onCrossFilter({ isoBuckets: [p.name] })}
         onOpenInExplorer={() => onOpenInExplorer(ISO_CONFIG)}
+        onAddToDashboard={onAddToDashboard?.(ISO_CONFIG)}
       />
 
       <EChartCard
         title="Exposure Compensation at Capture"
-        subtitle={loading || compensation.loading || compensation.issue || !measured
-          ? `Share within each ${grouping}`
-          : `Share within each ${grouping} · ${measured.toLocaleString()} of ${countLabel(kpis.totalShots, 'entry', 'entries')} with both readings`}
+        subtitle={!summary.data || compensation.loading || compensation.issue || !measured
+          ? compensationSubtitle
+          : `${compensationSubtitle} · ${measured.toLocaleString()} of ${countLabel(kpis.totalShots, 'entry', 'entries')} with both readings`}
         className="col-12"
         height={330}
         option={compensation.option}
-        loading={loading || compensation.loading}
+        loading={compensation.loading}
         emptyMessage={compensation.issue ?? (!compensation.loading && !measured
-          ? `No matching compensation and ${grouping} data. Reimport the .lrcat file to refresh an older snapshot.`
+          ? summary.data?.totalShots === 0
+            ? `No ${mediaLabel.toLowerCase()} match the current filters`
+            : `No matching items with both exposure compensation and ${grouping} readings`
           : undefined)}
-        headerRight={
+        headerRight={<>
+          <DashboardScaleSwitch
+            label="Exposure compensation scale" value={compensationCount ? compensationScale.count : compensationScale.share}
+            {...compensationScale}
+            onChange={scale => onGearChange({ compensationCount: scale === compensationScale.count || undefined })}
+          />
           <ChartViewSwitch config={compensationConfig} ariaLabel="Exposure compensation view"
             onSelect={index => onSelectView?.('compensation', index)} />
-        }
+        </>}
         onOpenInExplorer={() => onOpenInExplorer(compensationConfig)}
+        onAddToDashboard={onAddToDashboard?.(compensationConfig)}
       />
 
       <EChartCard
@@ -603,22 +455,19 @@ export function GearDashboard({
         className="col-12"
         height={380}
         option={heatmap.option}
-        loading={loading}
-        emptyMessage={
-          !loading && data.heatmap.length === 0
-            ? 'No matching focal length / aperture pairs'
-            : undefined
-        }
+        loading={heatmap.loading}
+        emptyMessage={heatmap.issue ?? (!heatmap.loading && !heatmap.heatCells.length ? 'No matching focal length / aperture pairs' : undefined)}
         onPointClick={(p) => {
           if (Array.isArray(p.value) && p.value.length >= 2) {
-            const fl = heatmap.focalLengths[Number(p.value[0])];
-            const ap = heatmap.apertures[Number(p.value[1])];
+            const fl = focalLengths[Number(p.value[0])];
+            const ap = apertureLabels[Number(p.value[1])];
             if (fl && ap) {
               onCrossFilter({ focalLength35mmBuckets: [fl], apertureBuckets: [ap] });
             }
           }
         }}
         onOpenInExplorer={() => onOpenInExplorer(HEATMAP_CONFIG)}
+        onAddToDashboard={onAddToDashboard?.(HEATMAP_CONFIG)}
       />
       </div>
     </>

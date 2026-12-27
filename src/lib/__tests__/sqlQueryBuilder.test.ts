@@ -58,7 +58,8 @@ describe('sqlQueryBuilder', () => {
     f.pick = 'picked';
     f.gps = 'with_gps';
     f.includeOfflineGps = false;
-    f.keyword = 'Landscape';
+    f.keywords = ['Landscape', "Photographer's Pick"];
+    f.shootNames = ['First', "O'Connor"];
 
     const where = buildWhereClause(f);
     expect(where).toContain('date_valid = TRUE');
@@ -70,8 +71,9 @@ describe('sqlQueryBuilder', () => {
     expect(where).toContain('rating >= 3');
     expect(where).toContain('pick = 1');
     expect(where).toContain('has_gps = TRUE');
-    expect(where).toContain("NOT (location_source IN ('offline_gps', 'gps_polygon', 'gps_coastal'))");
-    expect(where).toContain("list_contains(keywords, 'Landscape')");
+    expect(where).toContain("(location_source IN ('offline_gps', 'gps_polygon', 'gps_coastal')) IS NOT TRUE");
+    expect(where).toContain("list_has_any(keywords, ['Landscape', 'Photographer''s Pick'])");
+    expect(where).toContain("shoot_name IN ('First', 'O''Connor')");
 
     const withoutGps = createDefaultFilters();
     withoutGps.gps = 'without_gps';
@@ -471,7 +473,6 @@ describe('sqlQueryBuilder', () => {
     const viewSql = buildCleanupViewSql(rules);
     expect(viewSql).toContain('LEFT JOIN camera_metadata cm_db');
     expect(viewSql).toContain('cm_db.crop_factor AS sensor_crop_factor');
-    expect(viewSql).toContain("COALESCE(cm_db.crop_factor_source, 'unmatched') AS sensor_crop_factor_source");
     expect(viewSql).toContain("COALESCE(cm_db.camera_mount, 'Unknown') AS camera_mount");
     expect(viewSql).toContain("COALESCE(cm_db.camera_type, 'Unknown') AS camera_type");
     expect(viewSql).toContain('AS aperture_35mm');
@@ -888,20 +889,15 @@ describe('sqlQueryBuilder', () => {
     ).toBeNull();
   });
 
-  it('projects lens optical specs, filters them (IN / list_contains / MatchNone), and queries all six dimensions', () => {
+  it('projects lens optical categories, filters them (IN / list_contains / MatchNone), and queries all six dimensions', () => {
     const viewSql = buildCleanupViewSql(createDefaultCleanupRules());
     for (const col of [
       "COALESCE(lm.lens_type, 'Unknown') AS lens_type",
-      'lm.lens_focal_min',
-      'lm.lens_focal_max',
       "COALESCE(lm.lens_focal_class, 'Unknown') AS lens_focal_class",
       "COALESCE(lm.lens_focal_classes, []::VARCHAR[]) AS lens_focal_classes",
-      'lm.lens_max_aperture_wide',
-      'lm.lens_max_aperture_tele',
       "COALESCE(lm.lens_speed_class, 'Unknown') AS lens_speed_class",
       "COALESCE(lm.lens_aperture_type, 'Unknown') AS lens_aperture_type",
       "COALESCE(lm.lens_traits, []::VARCHAR[]) AS lens_traits",
-      "COALESCE(lm.lens_spec_source, 'unmatched') AS lens_spec_source",
     ]) {
       expect(viewSql).toContain(col);
     }

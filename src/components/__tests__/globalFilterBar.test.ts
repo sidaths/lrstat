@@ -5,6 +5,7 @@ import { createEmptyFilterOptions } from '../../lib/duckdbEngine';
 import { createDefaultFilters } from '../../lib/sqlQueryBuilder';
 import type { GlobalFilters } from '../../types/photo';
 import { GlobalFilterBar } from '../GlobalFilterBar';
+import { selectionScope } from '../filterDescriptions';
 
 function render(filters: Partial<GlobalFilters>) {
   return renderToStaticMarkup(createElement(GlobalFilterBar, {
@@ -32,10 +33,10 @@ it('keeps inclusions in one Media selection without extra filter rows', () => {
 
 it('summarizes file formats, shoots, and tags in their pickers without extra filter rows', () => {
   const active = render({
-    fileFormats: ['RAW'], shootName: 'Root', ratings: [5], keyword: 'Travel', collection: 'Portfolio',
+    fileFormats: ['RAW'], shootNames: ['West', 'Root'], ratings: [5], keywords: ['Travel', 'Coast'], collection: 'Portfolio',
   });
-  expect(active).toContain('Media: RAW · Shoot: Root');
-  expect(active).toContain('Ratings &amp; Tags: 5 ★ · Keyword: Travel · Collection: Portfolio');
+  expect(active).toContain('Media: RAW · 2 shoots: Root');
+  expect(active).toContain('Ratings &amp; Tags: 5 ★ · 2 keywords: Coast · Collection: Portfolio');
   expect(active).toContain('2 active filters');
   expect(active).not.toContain('filter-chips');
 });
@@ -45,7 +46,7 @@ it('shows each global filter in one panel with one summary and a reset action', 
   const panels: Record<string, Partial<GlobalFilters>> = {
     Dates: {
       yearFrom: 2020, yearTo: 2025, years: [2021, 2023],
-      dateFrom: '2020-01-02', dateTo: '2025-12-30',
+      dateFrom: '2020-01-02', dateTo: '2025-12-30', datePreset: 'last_12_months',
     },
     'Camera Specs': {
       sensorFormats: ['Full Frame'], sensorFormatsMatchNone: true,
@@ -73,19 +74,21 @@ it('shows each global filter in one panel with one summary and a reset action', 
     },
     Locations: {
       countries: ['Japan'], countriesMatchNone: true, gps: 'with_gps', includeOfflineGps: false,
+      cities: ['Tokyo'], citiesMatchNone: true,
       locationBounds: { minLat: 1, maxLat: 2, minLon: 3, maxLon: 4 },
     },
     'Ratings & Tags': {
       minRating: 3, ratings: [5], ratingsMatchNone: true,
       pick: 'picked', picks: ['picked', 'rejected'], picksMatchNone: true,
-      colorLabels: ['Red'], colorLabelsMatchNone: true, keyword: 'Travel', collection: 'Print',
+      colorLabels: ['Red'], colorLabelsMatchNone: true, keywords: ['Travel'], collection: 'Print',
     },
     Edits: {
       editStatus: 'edited', editFeatures: ['masks'], editFeaturesMatchNone: true, onlyHdr: true, onlyBw: true,
+      developKpis: ['cropped'],
     },
     Media: {
       media: 'videos', excludeInvalidDates: false, excludeVirtualCopies: false, includeSuspectedClockResets: true,
-      fileFormats: ['MP4'], fileFormatsMatchNone: true, shootName: 'London',
+      fileFormats: ['MP4'], fileFormatsMatchNone: true, shootNames: ['London'],
     },
   };
   const fields = Object.values(panels).flatMap(values => Object.keys(values));
@@ -101,5 +104,20 @@ it('shows each global filter in one panel with one summary and a reset action', 
       expect(html, key).toContain('1 active filter</strong>');
       expect(html, key).not.toContain('filter-chips');
     }
+  }
+});
+
+it('describes saved selection scope with the same labels as the active filters', () => {
+  const filters = {
+    ...createDefaultFilters(), years: [2023], isoBuckets: ['≤100'], countries: ['Japan', 'France'],
+    ratings: [5], pick: 'picked' as const, cameraBrands: ['Sony'], excludedCameras: ['Cyber-shot'],
+    editFeatures: ['masks' as const], sensorFormats: ['Full Frame'], lensTypes: ['Zoom'],
+  };
+  const bar = render(filters);
+  const scope = selectionScope(filters);
+  for (const summary of ['2023', 'ISO ≤100', '2 countries', '5 ★ · Picked', 'Sony · 1 excluded',
+    'Masks', 'Full Frame', 'Zoom']) {
+    expect(bar).toContain(summary);
+    expect(scope).toContain(summary);
   }
 });

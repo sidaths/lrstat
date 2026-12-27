@@ -1,4 +1,5 @@
-import { useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type RefObject } from 'react';
+import { pointerOutsideDialog } from '../lib/useModalDialog';
+import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { PanelHeader } from './PanelCard';
 import { CleanupReview } from './CleanupReview';
 import { CleanupRuleEditor } from './CleanupRuleEditor';
@@ -22,12 +23,6 @@ const categoryTitles: Record<CleanupField, string> = {
 
 type RuleSection = keyof FieldCleanupRules | 'reset';
 
-function outside(event: PointerEvent<HTMLDialogElement>) {
-  const bounds = event.currentTarget.getBoundingClientRect();
-  return event.clientX < bounds.left || event.clientX > bounds.right ||
-    event.clientY < bounds.top || event.clientY > bounds.bottom;
-}
-
 function ResetCleanupRules({ fields, disabled, reset }: {
   fields: CleanupField[]; disabled: boolean; reset: () => void;
 }) {
@@ -38,8 +33,8 @@ function ResetCleanupRules({ fields, disabled, reset }: {
       aria-haspopup="dialog" onClick={() => dialog.current?.showModal()}>Reset all cleanup rules</button>
     <dialog ref={dialog} className="import-dialog" aria-labelledby="reset-rules-title"
       aria-describedby="reset-rules-scope" {...({ closedby: 'any' } as Record<string, string>)}
-      onPointerDown={e => { pressedOutside.current = !('closedBy' in HTMLDialogElement.prototype) && outside(e); }}
-      onPointerUp={e => { if (pressedOutside.current && outside(e)) e.currentTarget.close(); }}>
+      onPointerDown={e => { pressedOutside.current = !('closedBy' in HTMLDialogElement.prototype) && pointerOutsideDialog(e.currentTarget, e); }}
+      onPointerUp={e => { if (pressedOutside.current && pointerOutsideDialog(e.currentTarget, e)) e.currentTarget.close(); }}>
       <div className="dialog-body" style={{ textAlign: 'start' }}>
         <div className="dialog-header"><h1 id="reset-rules-title">Reset all cleanup rules?</h1></div>
         <p id="reset-rules-scope">
@@ -59,12 +54,14 @@ function ResetCleanupRules({ fields, disabled, reset }: {
 
 interface CleanupManagerViewProps {
   needs: CleanupNeeds;
+  selectionFilters: ReviewConfig['selectionFilters'];
   field: CleanupField;
   onChangeField: (field: CleanupField) => void;
   rules: CleanupRules;
   lensReview: LensReviewProps;
   cleanupVersion?: number;
-  onChangeRules: (next: CleanupRules, edit?: CleanupEdit) => Promise<void>;
+  onChangeRules: (next: CleanupRules, edit?: CleanupEdit, repair?: Parameters<ReviewConfig['save']>[1]) => Promise<void>;
+  checkFilterMatches: ReviewConfig['checkFilterMatches'];
   cleanupReceipt?: CleanupReceipt;
   reverseCleanupEdit: () => Promise<void>;
 }
@@ -78,12 +75,14 @@ export function CleanupManagerView(props: CleanupManagerViewProps) {
 
 function CleanupFieldEditor({
   needs,
+  selectionFilters,
   field,
   onChangeField,
   rules,
   lensReview,
   cleanupVersion = 0,
   onChangeRules,
+  checkFilterMatches,
   cleanupReceipt,
   reverseCleanupEdit,
   categoryToFocus,
@@ -130,9 +129,11 @@ function CleanupFieldEditor({
       busy={applying} apply={(build, fail) => applyRules(section, build, fail)} />;
   }
 
+  const historyCategory = cleanupReceipt?.edit.field ?? (lensReview.lensReceipt ? 'lens' : undefined);
+  const historyAction = (cleanupReceipt ?? lensReview.lensReceipt)?.action === 'redo' ? 'Redo' : 'Undo';
   const review: ReviewConfig = {
-    rules, revision: cleanupVersion, applying, decisions,
-    save: next => onChangeRules(next, { field, kind: 'rename' }),
+    rules, revision: cleanupVersion, applying, decisions, selectionFilters,
+    save: (next, repair) => onChangeRules(next, { field, kind: 'rename' }, repair), checkFilterMatches,
     receipt: cleanupReceipt?.edit.field === field ? cleanupReceipt : undefined,
     reverseEdit: async () => { await reverseCleanupEdit(); setResetError(''); },
     editors: {
@@ -158,7 +159,9 @@ function CleanupFieldEditor({
               type="button"
               disabled={applying}
               aria-pressed={field === f}
-              aria-description={needs[f].size ? `${needs[f].size} for review. ${reviewReasons[f]}` : undefined}
+              aria-description={needs[f].size ? (f === 'lens'
+                ? `${needs.lens.size} report rows for review, including skipped rows. ${reviewReasons.lens}`
+                : `${needs[f].size} for review. ${reviewReasons[f]}`) : undefined}
               title={needs[f].size ? reviewReasons[f] : undefined}
               onClick={({ currentTarget }) => {
                 if (f !== field && currentTarget === currentTarget.ownerDocument.activeElement) {
@@ -172,6 +175,16 @@ function CleanupFieldEditor({
             </button>
           ))}
         </div>
+        {historyCategory && historyCategory !== field && (
+          <div className="camera-receipt" role="status">
+            <span>{historyAction} for the latest change is available in {categoryTitles[historyCategory]}.</span>
+            <button type="button" className="btn btn-sm" disabled={applying}
+              onClick={() => {
+                categoryToFocus.current = historyCategory;
+                onChangeField(historyCategory);
+              }}>Open {categoryTitles[historyCategory]}</button>
+          </div>
+        )}
         {resetError && <div className="error-banner" role="alert">{resetError}</div>}
       </section>
 

@@ -1,5 +1,5 @@
 import { toggleYearFilter } from '../../lib/dateFilters';
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useId, useMemo } from 'react';
 import { ChartViewSwitch } from '../ChartViewSwitch';
 import { EChartCard } from '../EChart';
 import { PanelCard, usePanelFullscreen } from '../PanelCard';
@@ -12,17 +12,20 @@ import { dashboardViews } from '../../lib/chartViews';
 import { SAVED_DEVELOP_TOOLS_CONFIG } from '../../lib/explorerPresets';
 import { MEDIA_NOUNS } from '../../lib/metricPresentation';
 import { buildDevelopTimelineOption, type TimelineMode } from '../../lib/developTimeline';
-import { hasScatterPoint, scatterCoverageNote } from '../../lib/scatter';
+import { DEVELOP_KPIS } from '../../lib/developKpis';
+import { hasScatterPoint, scatterBubbleNote, scatterCoverageNote } from '../../lib/scatter';
 import { CROP_SCATTER_VIEWS } from '../../lib/scatterConfig';
 import {
   duckdbEngine,
   type DevelopStats,
-  type DevelopTimelineRow,
   type ExplorerRow,
   type SavedDevelopCoverage,
 } from '../../lib/duckdbEngine';
-import type { ExplorerChartConfig } from '../../types/photo';
+import type { DevelopKpiKey, ExplorerChartConfig } from '../../types/photo';
 import type { DashboardProps } from './types';
+import { KpiDetail, KpiValue } from './DashboardKpi';
+import { DASHBOARD_CHART_ERROR, useDashboardChart } from './useDashboardChart';
+import { useDashboardQuery, type DashboardQueryStatus } from './useDashboardQuery';
 
 const EMPTY_STATS: DevelopStats = {
   total: 0,
@@ -38,6 +41,7 @@ const EMPTY_STATS: DevelopStats = {
   hdrMerge: 0,
   pano: 0,
   hdrPano: 0,
+  merged: 0,
   pointColor: 0,
   retouchAny: 0,
   heal: 0,
@@ -98,7 +102,6 @@ const WHITE_BALANCE_CONFIG: ExplorerChartConfig = {
 };
 
 function formatPct(part: number, total: number): string {
-  if (total <= 0) return '—';
   return `${((part / total) * 100).toFixed(1)}%`;
 }
 
@@ -118,23 +121,24 @@ interface DevelopDashboardProps extends DashboardProps {
   onChangeTimelineMode: (mode: TimelineMode) => void;
 }
 
-interface CropComparisonCardProps extends Pick<DashboardProps, 'filters' | 'theme' | 'onOpenInExplorer'> {
+interface CropComparisonCardProps extends Pick<DashboardProps, 'filters' | 'theme' | 'onOpenInExplorer' | 'onAddToDashboard'> {
   active: number;
   onSelect: (index: number) => void;
   onLensClick: (lens: string) => void;
 }
 
-function SavedDevelopToolsCard({ filters, theme, onOpenInExplorer, coverage, loading: statsLoading }:
-  Pick<DashboardProps, 'filters' | 'theme' | 'onOpenInExplorer'> & {
+function SavedDevelopToolsCard({ filters, theme, onOpenInExplorer, onAddToDashboard, coverage, summary }:
+  Pick<DashboardProps, 'filters' | 'theme' | 'onOpenInExplorer' | 'onAddToDashboard'> & {
     coverage: SavedDevelopCoverage | null;
-    loading: boolean;
+    summary: DashboardQueryStatus;
   }) {
   const config = SAVED_DEVELOP_TOOLS_CONFIG;
-  const { option, loading, issue, rows } = useExplorerPreview(config, filters, theme);
+  const { option, loading, issue, rows } = useExplorerPreview(config, filters, theme, DASHBOARD_CHART_ERROR);
   const title = 'Saved Develop Tools';
   const hasCoverage = coverage && coverage.complete + coverage.partial > 0;
   const message = filters.media === 'videos' ? 'Saved Develop tools cover still photos.'
-    : statsLoading ? 'Loading saved Develop tools…'
+    : summary.loading ? 'Loading saved Develop tools…'
+    : summary.failed ? 'Unable to load saved Develop tool coverage.'
     : !coverage ? 'Reimport the Lightroom catalog to add saved Develop tools to this snapshot.'
     : coverage.stills === 0 ? 'No still photos match the current filters.'
     : 'No saved Develop settings could be read for the matching photos.';
@@ -155,23 +159,27 @@ function SavedDevelopToolsCard({ filters, theme, onOpenInExplorer, coverage, loa
       subtitle={`Most common active adjustments at scan time. Each photo counts once per tool. ${read}${partial}.`}
       option={option}
       height={360}
-      loading={loading || statsLoading}
+      loading={loading}
       emptyMessage={issue ?? (!loading && !rows.length ? 'No active saved tools for the matching photos.' : undefined)}
       onOpenInExplorer={() => onOpenInExplorer(config)}
+      onAddToDashboard={onAddToDashboard?.(config)}
     />
   );
 }
 
 function CropComparisonCard({
-  filters, theme, active, onSelect, onLensClick, onOpenInExplorer,
+  filters, theme, active, onSelect, onLensClick, onOpenInExplorer, onAddToDashboard,
 }: CropComparisonCardProps) {
   const fullscreen = usePanelFullscreen();
   const config = useMemo(() => dashboardViews(CROP_SCATTER_VIEWS, active), [active]);
-  const { rows, option, loading, issue, table } = useExplorerPreview(config, filters, theme);
+  const { rows, option, loading, issue, table } = useExplorerPreview(config, filters, theme, DASHBOARD_CHART_ERROR);
   const title = 'Crop Aggressiveness by Lens';
+  const hasPoints = rows.some(hasScatterPoint);
+  const bubbleNote = hasPoints ? scatterBubbleNote(config, filters.media) : '';
   const media = MEDIA_NOUNS[filters.media].toLowerCase();
   const description = [
-    `Top 15 lenses by cropped count, with at least 10 matching ${media}. Crop rate uses all matching ${media}.`,
+    `Top 15 lenses by cropped count with at least 10 matching ${media} per lens.`,
+    table ? `Crop rate uses all matching ${media}.` : bubbleNote,
     scatterCoverageNote(config, rows),
   ].filter(Boolean).join(' ');
   const emptyMessage = 'No lens crop data for the current filters.';
@@ -190,10 +198,11 @@ function CropComparisonCard({
           headerRight={switcher}
           option={option}
           onOpenInExplorer={open}
+          onAddToDashboard={onAddToDashboard?.(config)}
           onPointClick={onPointClick}
           loading={loading}
           height={390}
-          emptyMessage={issue ?? (!loading && !rows.some(hasScatterPoint)
+          emptyMessage={issue ?? (!loading && !hasPoints
             ? rows.length ? 'No lenses have a measured crop.' : emptyMessage : undefined)}
         />
       ) : (
@@ -203,6 +212,7 @@ function CropComparisonCard({
           subtitle={`${description} Click a lens to filter.`}
           headerRight={switcher}
           onOpenInExplorer={open}
+          onAddToDashboard={onAddToDashboard?.(config)}
         >
           <ScatterTable
             config={config}
@@ -221,59 +231,33 @@ function CropComparisonCard({
   );
 }
 
+const loadDevelop = (filters: DashboardProps['filters']) => duckdbEngine.queryDevelopStats(filters);
+const loadTimeline = (filters: DashboardProps['filters']) => duckdbEngine.queryDevelopTimeline(filters);
+const NO_TIMELINE: Awaited<ReturnType<typeof loadTimeline>> = [];
+
 export function DevelopDashboard({
   timelineMode,
   onChangeTimelineMode,
   filters,
   theme,
   onCrossFilter,
-  onOpenInExplorer,
+  onOpenInExplorer, onAddToDashboard,
   viewSelections,
   onSelectView,
 }: DevelopDashboardProps) {
   const retouchDescriptionId = useId();
   const mergeDescriptionId = useId();
+  const aiMasksId = useId();
   const mediaLabel = MEDIA_NOUNS[filters.media];
   const mediaPlural = mediaLabel.toLowerCase();
   const mediaSingular = mediaPlural.slice(0, -1);
   const oneItem = `${filters.media === 'all' ? 'An' : 'A'} ${mediaSingular}`;
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [stats, setStats] = useState<DevelopStats>(EMPTY_STATS);
-  const [timeline, setTimeline] = useState<DevelopTimelineRow[]>([]);
-  const [processRows, setProcessRows] = useState<ExplorerRow[]>([]);
-  const [wbRows, setWbRows] = useState<ExplorerRow[]>([]);
-
-  useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    setError(null);
-
-    Promise.all([
-      duckdbEngine.queryDevelopStats(filters),
-      duckdbEngine.queryDevelopTimeline(filters),
-      duckdbEngine.queryExplorer(PROCESS_VERSION_CONFIG, filters),
-      duckdbEngine.queryExplorer(WHITE_BALANCE_CONFIG, filters),
-    ])
-      .then(([developStats, timelineRows, pvRows, whiteBalRows]) => {
-        if (cancelled) return;
-        setStats(developStats);
-        setTimeline(timelineRows);
-        setProcessRows(pvRows);
-        setWbRows(whiteBalRows);
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        setError(err instanceof Error ? err.message : 'Failed to load develop statistics');
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [filters]);
+  const summary = useDashboardQuery(filters, loadDevelop);
+  const stats = summary.data ?? EMPTY_STATS;
+  const adoption = useDashboardQuery(filters, loadTimeline);
+  const timeline = adoption.data ?? NO_TIMELINE;
+  const process = useDashboardChart(PROCESS_VERSION_CONFIG, filters, theme);
+  const whiteBalance = useDashboardChart(WHITE_BALANCE_CONFIG, filters, theme);
 
   const timelineOption = useMemo(
     () => buildDevelopTimelineOption(timeline, timelineMode, theme),
@@ -321,16 +305,6 @@ export function DevelopDashboard({
     [mergeRows, theme, filters.media]
   );
 
-  const processOption = useMemo(
-    () => buildSeriesOption({ ...PROCESS_VERSION_CONFIG, media: filters.media }, processRows, theme),
-    [processRows, theme, filters.media]
-  );
-
-  const wbOption = useMemo(
-    () => buildSeriesOption({ ...WHITE_BALANCE_CONFIG, media: filters.media }, wbRows, theme),
-    [wbRows, theme, filters.media]
-  );
-
   const handleYearClick = ({ name }: { name: string }) => {
     const yr = Number(name);
     if (!Number.isFinite(yr) || yr <= 0) return;
@@ -342,19 +316,30 @@ export function DevelopDashboard({
     onCrossFilter({ lenses: alreadyOnly ? [] : [lens] });
   };
 
-  const mergedImagesCount = Math.max(0, stats.hdrMerge + stats.pano - stats.hdrPano);
+  function kpiButton(key: DevelopKpiKey, count: number, inline = false) {
+    const selected = filters.developKpis.includes(key);
+    const { label } = DEVELOP_KPIS[key];
+    return {
+      type: 'button' as const,
+      className: `${inline ? 'kpi-inline-btn' : 'kpi-card'} kpi-card-btn${selected ? ' is-active' : ''}`,
+      'aria-pressed': selected,
+      disabled: !selected && (summary.loading || summary.failed || count === 0),
+      title: selected ? `Clear ${label} filter` : `Filter to ${label}`,
+      onClick: () => onCrossFilter({
+        developKpis: selected ? filters.developKpis.filter(kpi => kpi !== key) : [...filters.developKpis, key],
+      }),
+    };
+  }
+
   const hasRetouchData = retouchRows.some((r) => (r.metric_val ?? 0) > 0);
   const hasMergeData = mergeRows.some((r) => (r.metric_val ?? 0) > 0);
 
   return (
     <>
-      {error && <div className="error-banner">{error}</div>}
-
-      <section className="kpi-grid" aria-label="Develop and Editing KPIs">
-        <article className="kpi-card">
+      <section className="kpi-grid" aria-label="Develop and Editing KPIs" aria-busy={summary.loading}>
+        <button {...kpiButton('adjusted', stats.adjusted)}>
           <span className="kpi-label">Adjusted</span>
-          <span
-            className="kpi-value"
+          <KpiValue query={summary}
             style={{
               display: 'flex',
               alignItems: 'baseline',
@@ -364,17 +349,21 @@ export function DevelopDashboard({
             }}
           >
             <span>{stats.adjusted.toLocaleString()}</span>
-            <span style={{ fontSize: 13, fontWeight: 500, color: 'var(--text-muted)' }}>
-              {formatPct(stats.adjusted, stats.total)}
-            </span>
-          </span>
-          <span className="kpi-sub">{stats.untouched.toLocaleString()} untouched</span>
-        </article>
+            {stats.total > 0 && (
+              <span style={{ fontSize: 13, fontWeight: 500, color: 'var(--text-muted)' }}>
+                {formatPct(stats.adjusted, stats.total)}
+              </span>
+            )}
+          </KpiValue>
+          <KpiDetail query={summary} title="The Not edited filter includes Untouched and Reset photos.">
+            {stats.untouched.toLocaleString()} untouched
+            {stats.reset > 0 && ` · ${stats.reset.toLocaleString()} reset`}
+          </KpiDetail>
+        </button>
 
-        <article className="kpi-card">
+        <button {...kpiButton('cropped', stats.cropped)}>
           <span className="kpi-label">Cropped</span>
-          <span
-            className="kpi-value"
+          <KpiValue query={summary}
             style={{
               display: 'flex',
               alignItems: 'baseline',
@@ -384,67 +373,76 @@ export function DevelopDashboard({
             }}
           >
             <span>{stats.cropped.toLocaleString()}</span>
-            <span style={{ fontSize: 13, fontWeight: 500, color: 'var(--text-muted)' }}>
-              {formatPct(stats.cropped, stats.total)}
-            </span>
-          </span>
-          <span className="kpi-sub">
+            {stats.total > 0 && (
+              <span style={{ fontSize: 13, fontWeight: 500, color: 'var(--text-muted)' }}>
+                {formatPct(stats.cropped, stats.total)}
+              </span>
+            )}
+          </KpiValue>
+          <KpiDetail query={summary}>
             {stats.avgCropPct !== null
               ? `Avg ${stats.avgCropPct.toFixed(1)}% removed`
               : 'No area data'}
-          </span>
-        </article>
+          </KpiDetail>
+        </button>
 
         <article className="kpi-card">
-          <span className="kpi-label">Masks</span>
-          <span className="kpi-value">{stats.masks.toLocaleString()}</span>
-          <span className="kpi-sub">{stats.aiMasks.toLocaleString()} with AI</span>
+          <button {...kpiButton('masks', stats.masks, true)}>
+            <span className="kpi-label">Masks</span>
+            <KpiValue query={summary}>{stats.masks.toLocaleString()}</KpiValue>
+          </button>
+          <button
+            {...kpiButton('ai_masks', stats.aiMasks, true)}
+            aria-labelledby={`${aiMasksId}-label ${aiMasksId}-count`}
+          >
+            <span id={`${aiMasksId}-label`} hidden>AI Masks</span>
+            <KpiDetail id={`${aiMasksId}-count`} query={summary}>{stats.aiMasks.toLocaleString()} with AI</KpiDetail>
+          </button>
         </article>
 
-        <article className="kpi-card">
+        <button {...kpiButton('generative_remove', stats.generativeRemove)}>
           <span className="kpi-label">Generative Remove</span>
-          <span className="kpi-value">{stats.generativeRemove.toLocaleString()}</span>
-          <span className="kpi-sub">{stats.retouchAny.toLocaleString()} retouched</span>
-        </article>
+          <KpiValue query={summary}>{stats.generativeRemove.toLocaleString()}</KpiValue>
+          <KpiDetail query={summary}>{stats.retouchAny.toLocaleString()} retouched</KpiDetail>
+        </button>
 
-        <article className="kpi-card">
+        <button {...kpiButton('merged', stats.merged)}>
           <span className="kpi-label">HDR Merge / Panos</span>
-          <span className="kpi-value">{mergedImagesCount.toLocaleString()}</span>
-          <span className="kpi-sub">{countLabel(stats.hdrPano, 'HDR pano')}</span>
-        </article>
+          <KpiValue query={summary}>{stats.merged.toLocaleString()}</KpiValue>
+          <KpiDetail query={summary}>{countLabel(stats.hdrPano, 'HDR pano')}</KpiDetail>
+        </button>
 
-        <article className="kpi-card">
+        <button {...kpiButton('ai_denoise', stats.aiDenoise)}>
           <span className="kpi-label">AI Denoise</span>
-          <span className="kpi-value">{stats.aiDenoise.toLocaleString()}</span>
-          <span className="kpi-sub kpi-sub-wide">
+          <KpiValue query={summary}>{stats.aiDenoise.toLocaleString()}</KpiValue>
+          <KpiDetail query={summary} className="kpi-sub-wide">
             {stats.superRes.toLocaleString()} SR · {stats.rawDetails.toLocaleString()} Raw Details
-          </span>
-        </article>
+          </KpiDetail>
+        </button>
 
-        <article className="kpi-card">
+        <button {...kpiButton('hdr_edit', stats.hdrEdit)}>
           <span className="kpi-label">HDR Edit Mode</span>
-          <span className="kpi-value">{stats.hdrEdit.toLocaleString()}</span>
-          <span className="kpi-sub kpi-sub-wide">
+          <KpiValue query={summary}>{stats.hdrEdit.toLocaleString()}</KpiValue>
+          <KpiDetail query={summary} className="kpi-sub-wide">
             {stats.bw.toLocaleString()} B&amp;W · {stats.pointColor.toLocaleString()} Point Color
-          </span>
-        </article>
+          </KpiDetail>
+        </button>
 
-        <article className="kpi-card">
+        <button {...kpiButton('external_edit', stats.externalEdit)}>
           <span className="kpi-label">External / PS Edits</span>
-          <span className="kpi-value">{stats.externalEdit.toLocaleString()}</span>
-          <span
-            className="kpi-sub"
+          <KpiValue query={summary}>{stats.externalEdit.toLocaleString()}</KpiValue>
+          <KpiDetail query={summary}
             title="Inferred from PSD format or an Edit marker in the filename. The editing app is unknown."
           >
             {filteredShare(stats.externalEdit, stats.total)}
-          </span>
-        </article>
+          </KpiDetail>
+        </button>
       </section>
 
       <div className="dashboard-grid">
         <SavedDevelopToolsCard
-          filters={filters} theme={theme} onOpenInExplorer={onOpenInExplorer}
-          coverage={stats.savedDevelopCoverage} loading={loading}
+          filters={filters} theme={theme} onOpenInExplorer={onOpenInExplorer} onAddToDashboard={onAddToDashboard}
+          coverage={stats.savedDevelopCoverage} summary={summary}
         />
 
         <EChartCard
@@ -453,10 +451,9 @@ export function DevelopDashboard({
           subtitle={`Annual count of ${mediaPlural} using each develop or AI feature, grouped by capture year. Click a year to filter.`}
           option={timelineOption}
           height={340}
-          loading={loading}
-          emptyMessage={
-            !loading && timeline.length === 0 ? 'No dated develop timeline data' : undefined
-          }
+          loading={adoption.loading}
+          emptyMessage={adoption.failed ? 'Unable to load Develop feature adoption'
+            : !adoption.loading && !timeline.length ? 'No dated develop timeline data' : undefined}
           headerRight={
             <div className="segmented" role="group" aria-label="Timeline chart type">
               <button
@@ -490,8 +487,9 @@ export function DevelopDashboard({
           }
           option={retouchOption}
           height={320}
-          loading={loading}
-          emptyMessage={!loading && !hasRetouchData ? 'No retouching tool usage' : undefined}
+          loading={summary.loading}
+          emptyMessage={summary.failed ? 'Unable to load retouching tool usage'
+            : !summary.loading && !hasRetouchData ? 'No retouching tool usage' : undefined}
           headerRight={
             <button
               type="button"
@@ -516,10 +514,9 @@ export function DevelopDashboard({
           }
           option={mergeOption}
           height={320}
-          loading={loading}
-          emptyMessage={
-            !loading && !hasMergeData ? 'No photo merge or AI enhance usage' : undefined
-          }
+          loading={summary.loading}
+          emptyMessage={summary.failed ? 'Unable to load photo merge and AI enhance usage'
+            : !summary.loading && !hasMergeData ? 'No photo merge or AI enhance usage' : undefined}
           headerRight={
             <button
               type="button"
@@ -537,25 +534,27 @@ export function DevelopDashboard({
           className="col-6"
           title="Process Version Over Time"
           subtitle="Lightroom / ACR process versions by capture year"
-          option={processOption}
+          option={process.option}
           height={330}
-          loading={loading}
-          emptyMessage={
-            !loading && processRows.length === 0 ? 'No process version data' : undefined
-          }
+          loading={process.loading}
+          emptyMessage={process.issue ?? (!process.loading && !process.rows.length ? 'No process version data' : undefined)}
           onPointClick={handleYearClick}
           onOpenInExplorer={() => onOpenInExplorer(PROCESS_VERSION_CONFIG)}
+          onAddToDashboard={onAddToDashboard?.(PROCESS_VERSION_CONFIG)}
         />
 
         <EChartCard
           className="col-6"
           title="White Balance & Lens Corrections"
-          subtitle={`${stats.profileCorrections.toLocaleString()} Profile Corr · ${stats.caRemoval.toLocaleString()} CA Removed`}
-          option={wbOption}
+          subtitle={summary.data
+            ? `${stats.profileCorrections.toLocaleString()} Profile Corr · ${stats.caRemoval.toLocaleString()} CA Removed`
+            : 'Recorded white balance settings'}
+          option={whiteBalance.option}
           height={330}
-          loading={loading}
-          emptyMessage={!loading && wbRows.length === 0 ? 'No white balance data' : undefined}
+          loading={whiteBalance.loading}
+          emptyMessage={whiteBalance.issue ?? (!whiteBalance.loading && !whiteBalance.rows.length ? 'No white balance data' : undefined)}
           onOpenInExplorer={() => onOpenInExplorer(WHITE_BALANCE_CONFIG)}
+          onAddToDashboard={onAddToDashboard?.(WHITE_BALANCE_CONFIG)}
         />
 
         <CropComparisonCard
@@ -564,7 +563,7 @@ export function DevelopDashboard({
           onLensClick={handleLensClick}
           filters={filters}
           theme={theme}
-          onOpenInExplorer={onOpenInExplorer}
+          onOpenInExplorer={onOpenInExplorer} onAddToDashboard={onAddToDashboard}
         />
       </div>
     </>

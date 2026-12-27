@@ -1,10 +1,14 @@
-import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { EXPLORER_PAGE_SIZE } from '../lib/sqlQueryBuilder';
+import type { ChartColumn } from '../lib/chartTable';
+import { naturalSeriesRank, UNRANKED_SERIES } from '../lib/chartOptions';
 import type { ExplorerRow } from '../lib/duckdbEngine';
 import { dimensionLabel } from '../lib/explorerOptions';
-import { countLabel, metricLabel, populationValue } from '../lib/metricPresentation';
-import { formatMetricCell, isActivityMetric, METRIC_DEFINITIONS } from '../lib/metrics';
-import type { ExplorerChartConfig, GlobalFilters } from '../types/photo';
+import { formatStorageMb } from '../lib/fileSize';
+import { countLabel, formatEditTimeValue, MEDIA_NOUNS, metricLabel, populationValue } from '../lib/metricPresentation';
+import { COUNT_LABELS, formatMetricCell, isActivityMetric, isEditTimeMetric, METRIC_DEFINITIONS } from '../lib/metrics';
+import type { DimensionKey, ExplorerChartConfig, GlobalFilters } from '../types/photo';
+import { ChartTable, type ChartTablePage } from './ChartTable';
+
+const fileSizeFilter = new Intl.NumberFormat('en-US', { maximumFractionDigits: 3, useGrouping: false });
 
 interface ExplorerTableProps {
   config: ExplorerChartConfig;
@@ -16,76 +20,85 @@ interface ExplorerTableProps {
   onSelectCategory?: (value: string) => void;
   filterCategory?: (value: string) => (() => void) | undefined;
   selectedCategory?: string;
-  pagination: { index: number; total: number; onChange: (index: number) => void };
+  pagination?: ChartTablePage;
+  loading?: boolean;
+  emptyMessage?: string;
+}
+
+export function dimensionColumn<T>(
+  id: string, label: string, dimension: DimensionKey | 'none', value: (row: T) => string,
+): ChartColumn<T> {
+  const rank = naturalSeriesRank(dimension);
+  return {
+    id, label, value,
+    order: row => {
+      const name = value(row);
+      if (!rank) return name === 'Unknown' && dimension !== 'none' ? null : name;
+      const position = rank(name);
+      return position === UNRANKED_SERIES ? null : position;
+    },
+  };
 }
 
 export function ExplorerTable({
-  config, rows, media, label, height, showSeries = true, onSelectCategory, filterCategory, selectedCategory, pagination,
+  config, rows, media, label, height, showSeries = true, onSelectCategory, filterCategory, selectedCategory,
+  pagination, loading, emptyMessage,
 }: ExplorerTableProps) {
-  const { index, total, onChange } = pagination;
-  const start = index * EXPLORER_PAGE_SIZE;
-  const page = config.chartType === 'table' ? rows : rows.slice(start, start + EXPLORER_PAGE_SIZE);
   const metric = METRIC_DEFINITIONS[config.metric];
   const isCount = metric?.kind === 'count' && !(isActivityMetric(config.metric) && config.chartType.endsWith('_100'));
+  const editTime = isEditTimeMetric(config.metric);
+  const formatValue = editTime ? formatEditTimeValue : metric?.unit === 'MB' ? formatStorageMb
+    : (value: number | null) => formatMetricCell(value, 'table');
   const seriesDimension = config.chartType === 'heatmap' ? config.yDim : config.breakdownDim;
-  const seriesLabel = seriesDimension === 'none' ? 'Series'
-    : dimensionLabel(seriesDimension, config.metric);
+  const includeSeries = showSeries && (!editTime || (seriesDimension !== 'none' && seriesDimension !== config.xDim));
+  const seriesLabel = seriesDimension === 'none' ? 'Series' : dimensionLabel(seriesDimension, config.metric);
+  const valueLabel = metricLabel(config, media);
+  const populationLabel = countLabel(config, media);
+  const noun = MEDIA_NOUNS[media];
+  const unavailableExportRate = (row: ExplorerRow) => config.metric === 'recorded_export_rate' && row.metric_val === null;
+  const columns: ChartColumn<ExplorerRow>[] = [
+    dimensionColumn('category', dimensionLabel(config.xDim, config.metric), config.xDim, row => row.x_val),
+    ...(includeSeries ? [dimensionColumn<ExplorerRow>('series', seriesLabel, seriesDimension, row => row.series_val)] : []),
+    {
+      id: 'metric', label: valueLabel, numeric: true,
+      shortLabel: valueLabel === COUNT_LABELS[media] ? noun : undefined,
+      unit: metric?.unit, value: row => row.metric_val,
+      filterValue: config.metric === 'total_file_size_mb'
+        ? row => row.metric_val === null ? null : Number(fileSizeFilter.format(row.metric_val)) : undefined,
+    },
+  ];
+  if (!isCount) columns.push({
+    id: 'population', label: populationLabel, numeric: true,
+    shortLabel: populationLabel === COUNT_LABELS[media] ? noun
+      : editTime ? 'With an estimate' : populationLabel === `${noun} measured` ? 'Measured' : undefined,
+    value: row => unavailableExportRate(row) ? null : row.eligible_count ?? row.row_count,
+  });
 
   return (
-    <>
-      <div className="table-wrap explorer-table" role="region" aria-label={label}
-        tabIndex={0} key={index} style={height ? { blockSize: height } : { maxBlockSize: 420 }}>
-        <table className="data-table">
-          <thead>
-            <tr>
-              <th>{dimensionLabel(config.xDim, config.metric)}</th>
-              {showSeries && <th>{seriesLabel}</th>}
-              <th className="num">{metricLabel(config, media)}</th>
-              {!isCount && <th className="num">{countLabel(config, media)}</th>}
-            </tr>
-          </thead>
-          <tbody>
-            {page.map((row, index) => {
-              const filter = filterCategory?.(row.x_val);
-              const select = onSelectCategory ? () => onSelectCategory(row.x_val) : undefined;
-              return (
-                <tr key={`${row.x_val}-${row.series_val}-${index}`}>
-                  <td>
-                    {filter || select ? (
-                      <button type="button" className="btn btn-ghost btn-sm"
-                        aria-label={filter ? `Filter by ${row.x_val}` : undefined}
-                        aria-pressed={select ? selectedCategory === row.x_val : undefined}
-                        onClick={filter ?? select}>
-                        {row.x_val}
-                      </button>
-                    ) : row.x_val}
-                  </td>
-                  {showSeries && <td>{row.series_val}</td>}
-                  <td className="num">{formatMetricCell(row.metric_val, 'table')}</td>
-                  {!isCount && <td className="num">{
-                    config.metric === 'recorded_export_rate' && row.metric_val === null ? '—' : populationValue(row)
-                  }</td>}
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-      {total > EXPLORER_PAGE_SIZE && (
-        <div className="explorer-pager" role="group" aria-label={`${label} pages`}>
-          <button className="btn btn-ghost btn-sm" type="button" aria-label="Previous page"
-            disabled={index === 0} onClick={() => onChange(index - 1)}>
-            <ChevronLeft size={16} aria-hidden="true" />
-          </button>
-          <span role="status">
-            {`${(start + 1).toLocaleString()}–${(start + page.length).toLocaleString()} of ${total.toLocaleString()}`}
-          </span>
-          <button className="btn btn-ghost btn-sm" type="button" aria-label="Next page"
-            disabled={start + page.length >= total} onClick={() => onChange(index + 1)}>
-            <ChevronRight size={16} aria-hidden="true" />
-          </button>
-        </div>
-      )}
-    </>
+    <ChartTable key={JSON.stringify([config.chartType, config.xDim, seriesDimension, config.metric, config.viewSwitch?.active, media])}
+      rows={rows} columns={columns} label={label} page={config.chartType === 'table' ? pagination : undefined} paginate
+      loading={loading} empty={emptyMessage} style={height ? { blockSize: height } : { maxBlockSize: 420 }}
+      renderRow={row => {
+        const filter = filterCategory?.(row.x_val);
+        const select = onSelectCategory ? () => onSelectCategory(row.x_val) : undefined;
+        return (
+          <tr key={JSON.stringify([row.x_val, row.series_val])}>
+            <td>
+              {filter || select ? (
+                <button type="button" className="btn btn-ghost btn-sm"
+                  aria-label={filter ? `Filter by ${row.x_val}` : undefined}
+                  aria-pressed={select ? selectedCategory === row.x_val : undefined}
+                  onClick={filter ?? select}>
+                  {row.x_val}
+                </button>
+              ) : row.x_val}
+            </td>
+            {includeSeries && <td>{row.series_val}</td>}
+            <td className="num">{formatValue(row.metric_val)}</td>
+            {!isCount && <td className="num">{unavailableExportRate(row) ? '—' : populationValue(row)}</td>}
+          </tr>
+        );
+      }}
+    />
   );
 }

@@ -1,16 +1,17 @@
 import { selectChartView } from '../../lib/chartViews';
-import { WORLD_PHOTO_COVERAGE } from '../../lib/mapConfig';
+import { WORLD_PHOTO_COVERAGE, WORLD_PHOTO_MAP } from '../../lib/mapConfig';
 import { useExplorerData } from '../useExplorerData';
 import { TOP_COUNTRIES_CONFIG } from './dashboardChartViews';
 import { TravelCountriesCard, TravelGpsCoverageCard, TravelLocationBreakdownCard } from './TravelChartCards';
 import { countLabel, filteredShare } from './kpiText';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   duckdbEngine,
   EMPTY_LOCATION_STATS,
-  type ExplorerRow,
 } from '../../lib/duckdbEngine';
-import { buildSeriesOption } from '../../lib/chartOptions';
+import { KpiDetail, KpiValue } from './DashboardKpi';
+import { useDashboardQuery } from './useDashboardQuery';
+import { DASHBOARD_CHART_ERROR, useDashboardChart } from './useDashboardChart';
 import type { ExplorerChartConfig } from '../../types/photo';
 import { DEFAULT_TRAVEL, type TravelState } from '../../lib/urlState';
 import { EChartCard } from '../EChart';
@@ -55,84 +56,47 @@ const TOP_SHOOTS_CONFIG: ExplorerChartConfig = {
   hideUnknown: true,
 };
 
+const loadLocations = (filters: DashboardProps['filters']) => duckdbEngine.queryLocationStats(filters);
+
 export function TravelDashboard({
   filters,
   theme,
   onCrossFilter,
-  onOpenInExplorer,
+  onOpenInExplorer, onAddToDashboard,
   viewSelections,
   onSelectView,
   travel,
   onTravelChange,
 }: TravelDashboardProps) {
   const [localTravel, setLocalTravel] = useState(DEFAULT_TRAVEL);
-  const { mode: mapMode, bounds: target, gpsYearMode, breakdownMode } = travel ?? localTravel;
+  const { mode: mapMode, bounds: target, colorScale, gpsYearMode, breakdownMode } = travel ?? localTravel;
   const changeTravel = onTravelChange ?? ((patch: Partial<TravelState>) => {
     setLocalTravel(prev => ({ ...prev, ...patch }));
   });
-  const cards = { filters, theme, onOpenInExplorer, onCrossFilter, viewSelections, onSelectView };
-  const mapConfig = useMemo(() => selectChartView(WORLD_PHOTO_COVERAGE, mapMode === 'gps' ? 1 : 0), [mapMode]);
-  const world = useExplorerData(mapConfig, filters);
-  const [countryRows, setCountryRows] = useState<ExplorerRow[]>([]);
-  const [cityRows, setCityRows] = useState<ExplorerRow[]>([]);
-  const [yearCountryRows, setYearCountryRows] = useState<ExplorerRow[]>([]);
-  const [shootRows, setShootRows] = useState<ExplorerRow[]>([]);
-  const [locStats, setLocStats] = useState(EMPTY_LOCATION_STATS);
-  const [chartsLoading, setChartsLoading] = useState(true);
-
-  useEffect(() => {
-    let cancelled = false;
-    setChartsLoading(true);
-
-    const loadCharts = async () => {
-      try {
-        const [countries, cities, byYear, shoots, stats] =
-          await Promise.all([
-            duckdbEngine.queryExplorer(TOP_COUNTRIES_CONFIG, filters),
-            duckdbEngine.queryExplorer(TOP_CITIES_CONFIG, filters),
-            duckdbEngine.queryExplorer(COUNTRIES_BY_YEAR_CONFIG, filters),
-            duckdbEngine.queryExplorer(TOP_SHOOTS_CONFIG, filters),
-            duckdbEngine.queryLocationStats(filters),
-          ]);
-        if (cancelled) return;
-        setCountryRows(countries);
-        setCityRows(cities);
-        setYearCountryRows(byYear);
-        setShootRows(shoots);
-        setLocStats(stats);
-      } finally {
-        if (!cancelled) setChartsLoading(false);
-      }
-    };
-
-    void loadCharts();
-    return () => {
-      cancelled = true;
-    };
-  }, [filters]);
-
-  const citiesOption = useMemo(
-    () => buildSeriesOption(TOP_CITIES_CONFIG, cityRows, theme),
-    [cityRows, theme]
-  );
-
-  const yearCountryOption = useMemo(
-    () => buildSeriesOption(COUNTRIES_BY_YEAR_CONFIG, yearCountryRows, theme),
-    [yearCountryRows, theme]
-  );
-
-  const shootsOption = useMemo(
-    () => buildSeriesOption(TOP_SHOOTS_CONFIG, shootRows, theme),
-    [shootRows, theme]
-  );
+  const cards = { filters, theme, onOpenInExplorer, onAddToDashboard, onCrossFilter, viewSelections, onSelectView };
+  const mapConfig = useMemo(() => selectChartView({ ...WORLD_PHOTO_COVERAGE, colorScale }, mapMode === 'gps' ? 1 : 0),
+    [mapMode, colorScale]);
+  // The map needs every country. Its sorted first 18 also feed the bars
+  // and the Top Country KPI, including when the map is in Clusters mode.
+  const world = useExplorerData(WORLD_PHOTO_MAP, filters, true, DASHBOARD_CHART_ERROR);
+  const countryRows = useMemo(() => world.rows.slice(0, TOP_COUNTRIES_CONFIG.topN), [world.rows]);
+  const cities = useDashboardChart(TOP_CITIES_CONFIG, filters, theme);
+  const byYear = useDashboardChart(COUNTRIES_BY_YEAR_CONFIG, filters, theme);
+  const shoots = useDashboardChart(TOP_SHOOTS_CONFIG, filters, theme);
+  const summary = useDashboardQuery(filters, loadLocations);
+  const locStats = summary.data ?? EMPTY_LOCATION_STATS;
 
   const pctOfTotal = (n: number) =>
     locStats.total > 0 ? `${((n / locStats.total) * 100).toFixed(1)}%` : '—';
   const topCountry = countryRows[0];
+  const countryStatus = {
+    loading: world.loading || (!topCountry && summary.loading),
+    failed: Boolean(world.issue) || (!topCountry && summary.failed),
+  };
 
   return (
     <>
-      <section className="kpi-grid" aria-label="GPS & Location Summary">
+      <section className="kpi-grid" aria-label="GPS & Location Summary" aria-busy={summary.loading || world.loading}>
         <button
           type="button"
           className={`kpi-card kpi-card-btn ${filters.gps === 'with_gps' ? 'is-active' : ''}`}
@@ -142,10 +106,10 @@ export function TravelDashboard({
           }
         >
           <span className="kpi-label">With GPS</span>
-          <span className="kpi-value">{locStats.withGps.toLocaleString()}</span>
-          <span className="kpi-sub">
+          <KpiValue query={summary}>{locStats.withGps.toLocaleString()}</KpiValue>
+          <KpiDetail query={summary}>
             {pctOfTotal(locStats.withGps)} · {filters.gps === 'with_gps' ? 'Clear' : 'Filter'}
-          </span>
+          </KpiDetail>
         </button>
 
         <button
@@ -157,56 +121,56 @@ export function TravelDashboard({
           }
         >
           <span className="kpi-label">Without GPS</span>
-          <span className="kpi-value">{locStats.withoutGps.toLocaleString()}</span>
-          <span className="kpi-sub">
+          <KpiValue query={summary}>{locStats.withoutGps.toLocaleString()}</KpiValue>
+          <KpiDetail query={summary}>
             {pctOfTotal(locStats.withoutGps)} · {filters.gps === 'without_gps' ? 'Clear' : 'Filter'}
-          </span>
+          </KpiDetail>
         </button>
 
         <article className="kpi-card">
           <span className="kpi-label">Catalog Locations</span>
-          <span className="kpi-value">{locStats.lightroomLocations.toLocaleString()}</span>
-          <span className="kpi-sub">
+          <KpiValue query={summary}>{locStats.lightroomLocations.toLocaleString()}</KpiValue>
+          <KpiDetail query={summary}>
             {locStats.total ? `${pctOfTotal(locStats.lightroomLocations)} in Lightroom` : 'No matches'}
-          </span>
+          </KpiDetail>
         </article>
 
         <article className="kpi-card">
           <span className="kpi-label">LRStat Filled</span>
-          <span className="kpi-value">{locStats.offlineGpsFilled.toLocaleString()}</span>
-          <span className="kpi-sub">
+          <KpiValue query={summary}>{locStats.offlineGpsFilled.toLocaleString()}</KpiValue>
+          <KpiDetail query={summary}>
             {locStats.total ? `${pctOfTotal(locStats.offlineGpsFilled)} from GPS` : 'No matches'}
-          </span>
+          </KpiDetail>
         </article>
 
         <article className="kpi-card">
           <span className="kpi-label">Countries</span>
-          <span className="kpi-value">{locStats.countriesCount.toLocaleString()}</span>
-          <span className="kpi-sub">{countLabel(locStats.citiesCount, 'city name')}</span>
+          <KpiValue query={summary}>{locStats.countriesCount.toLocaleString()}</KpiValue>
+          <KpiDetail query={summary}>{countLabel(locStats.citiesCount, 'city name')}</KpiDetail>
         </article>
 
         <article className="kpi-card">
           <span className="kpi-label">Top Country</span>
-          <span className="kpi-value">{topCountry?.row_count.toLocaleString() ?? '—'}</span>
-          <span className="kpi-sub">
+          <KpiValue query={countryStatus}>{topCountry?.row_count.toLocaleString() ?? '—'}</KpiValue>
+          <KpiDetail query={countryStatus}>
             {topCountry?.x_val ?? (locStats.total ? 'No known country' : 'No matches')}
-          </span>
+          </KpiDetail>
         </article>
 
         <article className="kpi-card">
           <span className="kpi-label">With City Tag</span>
-          <span className="kpi-value">{locStats.withCity.toLocaleString()}</span>
-          <span className="kpi-sub">{filteredShare(locStats.withCity, locStats.total)}</span>
+          <KpiValue query={summary}>{locStats.withCity.toLocaleString()}</KpiValue>
+          <KpiDetail query={summary}>{filteredShare(locStats.withCity, locStats.total)}</KpiDetail>
         </article>
 
         <article className="kpi-card">
           <span className="kpi-label">Days with GPS</span>
-          <span className="kpi-value">{locStats.gpsDays.toLocaleString()}</span>
-          <span className="kpi-sub" title="Capture days with at least one geotagged entry">
+          <KpiValue query={summary}>{locStats.gpsDays.toLocaleString()}</KpiValue>
+          <KpiDetail query={summary} title="Capture days with at least one geotagged entry">
             {locStats.total && !locStats.shootingDays
               ? 'No dated entries'
               : filteredShare(locStats.gpsDays, locStats.shootingDays)}
-          </span>
+          </KpiDetail>
         </article>
       </section>
 
@@ -215,6 +179,7 @@ export function TravelDashboard({
         filters={filters}
         theme={theme}
         mode={mapMode}
+        countryConfig={mapConfig}
         countryRows={world.rows}
         countryLoading={world.loading}
         countryIssue={world.issue}
@@ -222,44 +187,69 @@ export function TravelDashboard({
         camera={target}
         onCameraChange={bounds => changeTravel({ bounds })}
         onModeChange={mode => changeTravel({ mode })}
+        headerRight={mapMode === 'choropleth' && <label className="map-color-scale">Color scale
+          <select className="input" aria-label="Country map color scaling" value={colorScale ?? 'adaptive'}
+            onChange={event => {
+              const value = event.currentTarget.value;
+              changeTravel({ colorScale: value === 'linear' || value === 'log' ? value : undefined });
+            }}>
+            <option value="adaptive">Adaptive</option>
+            <option value="linear">Linear</option>
+            <option value="log">Log</option>
+          </select>
+        </label>}
         onOpenInExplorer={(_, bounds) => onOpenInExplorer(mapConfig, bounds)}
+        onAddToDashboard={onAddToDashboard?.(mapConfig)}
       />
 
       <TravelGpsCoverageCard {...cards} gpsYearMode={gpsYearMode}
         onChangeGpsYearMode={gpsYearMode => changeTravel({ gpsYearMode })} />
       <TravelLocationBreakdownCard {...cards} breakdownMode={breakdownMode}
         onChangeBreakdownMode={breakdownMode => changeTravel({ breakdownMode })} />
-      <TravelCountriesCard {...cards} photoRows={countryRows} photoLoading={chartsLoading} />
+      <TravelCountriesCard {...cards} photoRows={countryRows} photoLoading={world.loading} photoIssue={world.issue} />
 
       <EChartCard
         className="col-6"
         title="Top Cities"
-        loading={chartsLoading}
-        emptyMessage={!chartsLoading && cityRows.length === 0 ? 'No matching items with city names' : undefined}
-        option={citiesOption}
+        subtitle="Select a bar or label to filter by city"
+        loading={cities.loading}
+        emptyMessage={cities.issue ?? (!cities.loading && cities.rows.length === 0 ? 'No matching items with city names' : undefined)}
+        option={cities.option}
+        barFilter={{
+          canSelect: name => Boolean(name),
+          select: name => onCrossFilter({
+            cities: filters.cities.length === 1 && filters.cities[0] === name ? [] : [name],
+          }),
+        }}
         onOpenInExplorer={() => onOpenInExplorer(TOP_CITIES_CONFIG)}
+        onAddToDashboard={onAddToDashboard?.(TOP_CITIES_CONFIG)}
       />
 
       <EChartCard
         className="col-8"
         title="Countries Visited by Year"
-        loading={chartsLoading}
-        emptyMessage={!chartsLoading && yearCountryRows.length === 0 ? 'No matching items with capture years and country names' : undefined}
-        option={yearCountryOption}
+        loading={byYear.loading}
+        emptyMessage={byYear.issue ?? (!byYear.loading && byYear.rows.length === 0 ? 'No matching items with capture years and country names' : undefined)}
+        option={byYear.option}
         onOpenInExplorer={() => onOpenInExplorer(COUNTRIES_BY_YEAR_CONFIG)}
+        onAddToDashboard={onAddToDashboard?.(COUNTRIES_BY_YEAR_CONFIG)}
       />
 
       <EChartCard
         className="col-4"
         title="Top Shoots / Trips"
-        subtitle="Click a bar to filter by shoot"
-        loading={chartsLoading}
-        emptyMessage={!chartsLoading && shootRows.length === 0 ? 'No matching items with shoot names' : undefined}
-        option={shootsOption}
-        onPointClick={(p) => {
-          if (p.name) onCrossFilter({ shootName: p.name });
+        subtitle="Select a bar or label to filter by shoot"
+        loading={shoots.loading}
+        emptyMessage={shoots.issue ?? (!shoots.loading && shoots.rows.length === 0 ? 'No matching items with shoot names' : undefined)}
+        option={shoots.option}
+        barFilter={{
+          canSelect: name => Boolean(name),
+          select: name => onCrossFilter({
+            shootNames: filters.shootNames.length === 1 && filters.shootNames[0] === name ? [] : [name],
+          }),
         }}
         onOpenInExplorer={() => onOpenInExplorer(TOP_SHOOTS_CONFIG)}
+        onAddToDashboard={onAddToDashboard?.(TOP_SHOOTS_CONFIG)}
       />
       </div>
     </>

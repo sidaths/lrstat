@@ -1,23 +1,51 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import type { ExplorerChartConfig, SavedChart } from '../../types/photo';
+import type { Dashboard, ExplorerChartConfig, SavedChart, WorkspaceConfig } from '../../types/photo';
+import { dashboardPages } from '../dashboardRoutes';
 import { chartIssue, editExplorer } from '../explorerRules';
 import { DIMENSIONS } from '../explorerOptions';
 import { filterKey, formatHash, parseUrlState, readSelectionFilters } from '../urlState';
 import { createDefaultWorkspace, loadWorkspace, parseWorkspaceImport, restoreWorkspace } from '../workspaceStore';
+import { workspaceWithLegacyDashboard } from './fixtures/legacyWorkspace';
 
 afterEach(() => vi.unstubAllGlobals());
+
+it('starts with built-in dashboards only and restores an empty dashboard list', () => {
+  const fresh = createDefaultWorkspace();
+  const builtIns = ['overview', 'gear', 'travel', 'culling', 'develop'];
+  expect(fresh.dashboards).toEqual([]);
+  expect(fresh.dashboardNavigation).toEqual({ order: builtIns, hidden: [], home: 'overview' });
+  expect(dashboardPages(fresh.dashboards, fresh.dashboardNavigation).map(page => page.id)).toEqual(builtIns);
+  vi.stubGlobal('localStorage', { getItem: () => null });
+  expect(loadWorkspace()).toEqual(fresh);
+  expect(restoreWorkspace(fresh)).toEqual(fresh);
+  expect(parseWorkspaceImport(JSON.stringify(fresh), workspaceWithLegacyDashboard())).toEqual(fresh);
+});
+
+it('preserves a saved v5 Custom Board, including an empty board', () => {
+  const stored = workspaceWithLegacyDashboard();
+  expect(restoreWorkspace(stored)).toEqual(stored);
+  stored.dashboards[0].charts = [];
+  expect(restoreWorkspace(stored)).toEqual(stored);
+  expect(parseWorkspaceImport(JSON.stringify(stored), createDefaultWorkspace())).toEqual(stored);
+});
 
 it('round-trips saved selections with private labels, date sets and an antimeridian area', () => {
   const query = 'y=2019,2022-2024&cam.exclude=Camera%2C+Inc.&shoot=Home%2Bpark&bbox=-5,12,178,-176&none=lens';
   const filters = readSelectionFilters(query)!;
   expect(filters).toMatchObject({
-    years: [2019, 2022, 2023, 2024], excludedCameras: ['Camera, Inc.'], shootName: 'Home+park',
+    years: [2019, 2022, 2023, 2024], excludedCameras: ['Camera, Inc.'], shootNames: ['Home+park'],
     locationBounds: { minLat: -5, maxLat: 12, minLon: 178, maxLon: -176 }, lensesMatchNone: true,
   });
   const selection = { id: 'one', name: 'Trip', filterKey: filterKey(filters) };
-  const current = { ...createDefaultWorkspace(), savedSelections: [selection] };
-  expect(parseWorkspaceImport(JSON.stringify(current), createDefaultWorkspace()).savedSelections).toEqual([selection]);
-  expect(parseWorkspaceImport('{"theme":"dark"}', current).savedSelections).toEqual([selection]);
+  const combined = { id: 'two', name: 'Combined', filterKey: 'kw=Missing&kw=Night%2C+Sky&shoot=Home%2Bpark&shoot=Park%7C3' };
+  const current = { ...createDefaultWorkspace(), savedSelections: [selection, combined] };
+  expect(parseWorkspaceImport(JSON.stringify(current), createDefaultWorkspace()).savedSelections).toEqual([selection, combined]);
+  expect(parseWorkspaceImport('{"theme":"dark"}', current).savedSelections).toEqual([selection, combined]);
+  const legacy = { ...selection, filterKey: 'kw=Single,Tag&shoot=Single,Folder' };
+  const [restored] = parseWorkspaceImport(JSON.stringify({ savedSelections: [legacy] }), current).savedSelections!;
+  expect(readSelectionFilters(restored.filterKey)).toMatchObject({
+    keywords: ['Single,Tag'], shootNames: ['Single,Folder'],
+  });
   expect(parseWorkspaceImport('{"savedSelections":[]}', current).savedSelections).toEqual([]);
   expect(restoreWorkspace({}).savedSelections).toEqual([]);
   expect(restoreWorkspace({ savedSelections: [selection, selection] }).savedSelections).toEqual([selection]);
@@ -32,8 +60,8 @@ it('round-trips saved selections with private labels, date sets and an antimerid
 });
 
 it('opens earlier percentage stacks on the 100% scale in every view and link', () => {
-  const workspace = createDefaultWorkspace();
-  const [saved] = workspace.savedCharts;
+  const workspace = workspaceWithLegacyDashboard();
+  const [saved] = workspace.dashboards[0].charts;
   const share = { ...saved.config, chartType: 'stacked_hbar', metric: 'pct', xTopN: 3 } as const;
   saved.config = {
     ...share, viewSwitch: {
@@ -41,7 +69,7 @@ it('opens earlier percentage stacks on the 100% scale in every view and link', (
       alternates: [{ ...share, chartType: 'stacked_bar_100' }, { ...share, chartType: 'line' }],
     },
   };
-  const [restored] = parseWorkspaceImport(JSON.stringify(workspace), createDefaultWorkspace()).savedCharts;
+  const [restored] = parseWorkspaceImport(JSON.stringify(workspace), workspaceWithLegacyDashboard()).dashboards[0].charts;
   expect(restored.config).toMatchObject({ chartType: 'stacked_hbar_100', metric: 'count', xTopN: 3 });
   expect(restored.config.viewSwitch?.alternates).toMatchObject([
     { chartType: 'stacked_bar_100', metric: 'count' },
@@ -55,8 +83,8 @@ it('opens earlier percentage stacks on the 100% scale in every view and link', (
 });
 
 it('rejects malformed chart imports before they can replace a working board', () => {
-  const current = createDefaultWorkspace();
-  const [chart] = current.savedCharts;
+  const current = workspaceWithLegacyDashboard();
+  const [chart] = current.dashboards[0].charts;
   for (const savedCharts of [
     {}, [null], [chart, {}], [chart, chart],
     [{ ...chart, config: null }],
@@ -74,13 +102,13 @@ it('rejects malformed chart imports before they can replace a working board', ()
     expect(() => parseWorkspaceImport(JSON.stringify({ savedCharts }), current)).toThrow(/chart/i);
   }
   expect(() => parseWorkspaceImport('[]', current)).toThrow(/workspace/i);
-  expect(parseWorkspaceImport('{"theme":"dark"}', current).savedCharts).toEqual(current.savedCharts);
-  expect(parseWorkspaceImport('{"savedCharts":[]}', current).savedCharts).toEqual([]);
+  expect(parseWorkspaceImport('{"theme":"dark"}', current).dashboards[0].charts).toEqual(current.dashboards[0].charts);
+  expect(parseWorkspaceImport('{"savedCharts":[]}', current).dashboards[0].charts).toEqual([]);
 });
 
 it('restores and imports each saved chart with its own reference line setting', () => {
-  const current = createDefaultWorkspace();
-  const [frequency, measurement] = current.savedCharts;
+  const current = workspaceWithLegacyDashboard();
+  const [frequency, measurement] = current.dashboards[0].charts;
   frequency.config.chartType = 'line';
   frequency.config.median = 'off';
   measurement.config.chartType = 'area';
@@ -88,25 +116,25 @@ it('restores and imports each saved chart with its own reference line setting', 
   measurement.config.median = 'y';
   const json = JSON.stringify(current);
   vi.stubGlobal('localStorage', { getItem: () => json });
-  expect(loadWorkspace().savedCharts).toEqual(current.savedCharts);
-  expect(parseWorkspaceImport(json, createDefaultWorkspace()).savedCharts).toEqual(current.savedCharts);
+  expect(loadWorkspace().dashboards[0].charts).toEqual(current.dashboards[0].charts);
+  expect(parseWorkspaceImport(json, createDefaultWorkspace()).dashboards[0].charts).toEqual(current.dashboards[0].charts);
 });
 
 it('keeps explicit Year limits in saved charts as the breakdown changes', () => {
-  const current = createDefaultWorkspace();
-  const [saved] = current.savedCharts;
+  const current = workspaceWithLegacyDashboard();
+  const [saved] = current.dashboards[0].charts;
   const yearly = { ...saved.config, xTopN: 3 };
   const single = editExplorer(yearly, { chartType: 'bar', breakdownDim: 'none' });
   expect(single).toMatchObject({ xTopN: 3, topN: saved.config.topN });
-  const json = JSON.stringify({ ...current, savedCharts: [{ ...saved, config: single }] });
+  const json = JSON.stringify({ ...current, dashboards: [{ ...current.dashboards[0], charts: [{ ...saved, config: single }] }] });
   vi.stubGlobal('localStorage', { getItem: () => json });
-  const [restored] = loadWorkspace().savedCharts;
+  const [restored] = loadWorkspace().dashboards[0].charts;
   expect(restored.config).toEqual(single);
   expect(editExplorer(restored.config, { chartType: 'stacked_bar', breakdownDim: 'camera' })).toEqual(yearly);
 });
 
 it('starts Year and Camera Model independently when changing the primary dimension', () => {
-  const [saved] = createDefaultWorkspace().savedCharts;
+  const [saved] = workspaceWithLegacyDashboard().dashboards[0].charts;
   const camera = {
     ...saved.config, xDim: 'camera', breakdownDim: 'lens', xTopMode: 'percentile', xTopPercentile: 65,
   } as const;
@@ -124,8 +152,8 @@ it('starts Year and Camera Model independently when changing the primary dimensi
 });
 
 it('restores and imports four saved views in order with their own limits and active selection', () => {
-  const current = createDefaultWorkspace();
-  const [chart, legacy] = current.savedCharts;
+  const current = workspaceWithLegacyDashboard();
+  const [chart, legacy] = current.dashboards[0].charts;
   const viewSwitch: NonNullable<ExplorerChartConfig['viewSwitch']> = {
     active: 2,
     labels: ['By Lens', 'By Camera', 'Annual ISO', 'Focal Length'],
@@ -139,7 +167,7 @@ it('restores and imports four saved views in order with their own limits and act
   const switched: SavedChart = { ...chart, row: 2, config: {
     ...chart.config, chartType: 'area', metric: 'avg_iso', median: 'y', topN: 1, viewSwitch,
   } };
-  const json = JSON.stringify({ ...current, savedCharts: [switched, legacy] });
+  const json = JSON.stringify({ ...current, dashboards: [{ ...current.dashboards[0], charts: [switched, legacy] }] });
   const expected = [{ ...switched, config: {
     ...switched.config,
     topN: 2,
@@ -150,35 +178,35 @@ it('restores and imports four saved views in order with their own limits and act
     ] },
   } }, legacy];
   vi.stubGlobal('localStorage', { getItem: () => json });
-  expect(loadWorkspace().savedCharts).toEqual(expected);
-  expect(parseWorkspaceImport(json, current).savedCharts).toEqual(expected);
+  expect(loadWorkspace().dashboards[0].charts).toEqual(expected);
+  expect(parseWorkspaceImport(json, current).dashboards[0].charts).toEqual(expected);
 });
 
 it('retains the name of a saved view with no alternatives', () => {
-  const current = createDefaultWorkspace();
-  const [chart] = current.savedCharts;
+  const current = workspaceWithLegacyDashboard();
+  const [chart] = current.dashboards[0].charts;
   chart.config.viewSwitch = { active: 0, labels: ['Annual Mix'], alternates: [] };
   const json = JSON.stringify(current);
   vi.stubGlobal('localStorage', { getItem: () => json });
-  expect(loadWorkspace().savedCharts).toEqual(current.savedCharts);
-  expect(parseWorkspaceImport(json, current).savedCharts).toEqual(current.savedCharts);
+  expect(loadWorkspace().dashboards[0].charts).toEqual(current.dashboards[0].charts);
+  expect(parseWorkspaceImport(json, current).dashboards[0].charts).toEqual(current.dashboards[0].charts);
 });
 
 it('migrates the earlier two-view format with the same labels and selection', () => {
-  const current = createDefaultWorkspace();
-  const [chart, legacy] = current.savedCharts;
+  const current = workspaceWithLegacyDashboard();
+  const [chart, legacy] = current.dashboards[0].charts;
   const viewSwitch = { active: 1, labels: ['Focal Length', 'Shots by Year'] };
   const stored = { ...chart, config: { ...chart.config, viewSwitch: { ...viewSwitch, alternate: legacy.config } } };
-  const json = JSON.stringify({ ...current, savedCharts: [stored] });
+  const json = JSON.stringify({ ...current, dashboards: [{ ...current.dashboards[0], charts: [stored] }] });
   const expected = [{ ...chart, config: { ...chart.config, viewSwitch: { ...viewSwitch, alternates: [legacy.config] } } }];
   vi.stubGlobal('localStorage', { getItem: () => json });
-  expect(loadWorkspace().savedCharts).toEqual(expected);
-  expect(parseWorkspaceImport(json, current).savedCharts).toEqual(expected);
+  expect(loadWorkspace().dashboards[0].charts).toEqual(expected);
+  expect(parseWorkspaceImport(json, current).dashboards[0].charts).toEqual(expected);
 });
 
 it('rejects malformed view switches on import and recovers other cards on restore', () => {
-  const current = createDefaultWorkspace();
-  const [chart, legacy] = current.savedCharts;
+  const current = workspaceWithLegacyDashboard();
+  const [chart, legacy] = current.dashboards[0].charts;
   const viewSwitch = { active: 0, labels: ['Shots', 'Focal Length'], alternates: [legacy.config] };
   for (const swap of [
     null,
@@ -198,20 +226,20 @@ it('rejects malformed view switches on import and recovers other cards on restor
     { ...viewSwitch, alternate: legacy.config },
   ]) {
     const invalid = { ...chart, config: { ...chart.config, viewSwitch: swap } };
-    const json = JSON.stringify({ ...current, savedCharts: [invalid, legacy] });
+    const json = JSON.stringify({ ...current, dashboards: [{ ...current.dashboards[0], charts: [invalid, legacy] }] });
     expect(() => parseWorkspaceImport(json, current)).toThrow(/invalid .*chart at position 1/i);
     vi.stubGlobal('localStorage', { getItem: () => json });
-    expect(loadWorkspace()).toEqual({ ...current, savedCharts: [legacy] });
+    expect(loadWorkspace()).toEqual({ ...current, dashboards: [{ ...current.dashboards[0], charts: [legacy] }] });
   }
 });
 
 it('restores the default color scale for a damaged view while rejecting new invalid imports', () => {
-  const current = createDefaultWorkspace();
-  const [chart, other] = current.savedCharts;
+  const current = workspaceWithLegacyDashboard();
+  const [chart, other] = current.dashboards[0].charts;
   chart.config.viewSwitch = { active: 0, labels: ['Shots', 'Focal Length'], alternates: [{ ...other.config }] };
   for (const alternate of [false, true]) {
     const damaged = structuredClone(current);
-    const { config } = damaged.savedCharts[0];
+    const { config } = damaged.dashboards[0].charts[0];
     Object.assign(alternate ? config.viewSwitch!.alternates[0] : config, { colorScale: false });
     const json = JSON.stringify(damaged);
     expect(() => parseWorkspaceImport(json, current)).toThrow(/invalid .*chart at position 1/i);
@@ -220,24 +248,33 @@ it('restores the default color scale for a damaged view while rejecting new inva
   }
 });
 
+it('restores an imported dashboard country map with a log scale', () => {
+  const current = workspaceWithLegacyDashboard();
+  const [card] = current.dashboards[0].charts;
+  card.config = { ...card.config, chartType: 'world_map', xDim: 'country', breakdownDim: 'none', colorScale: 'log' };
+  const imported = parseWorkspaceImport(JSON.stringify(current), createDefaultWorkspace());
+  expect(imported.dashboards[0].charts[0].config?.colorScale).toBe('log');
+  expect(restoreWorkspace(imported).dashboards[0].charts[0].config?.colorScale).toBe('log');
+});
+
 it('isolates damaged stored cards without resetting other cards, rules or lens profiles', () => {
-  const old = createDefaultWorkspace();
+  const old = workspaceWithLegacyDashboard();
   old.theme = 'dark';
   old.cleanupRules.camera.aliases.push({ id: 'user', from: 'X', to: 'Mine', enabled: true });
   old.lensProfiles = [{ snapshotId: 'a'.repeat(64), name: 'Studio', decisions: [
     { id: 'one', cameraRaw: 'X', lensRaw: 'Y', model: 'Prime', enabled: true },
   ] }];
-  const stored = JSON.stringify({ ...old, savedCharts: [null, ...old.savedCharts] });
+  const stored = JSON.stringify({ ...old, dashboards: [{ ...old.dashboards[0], charts: [null, ...old.dashboards[0].charts] }] });
   vi.stubGlobal('localStorage', { getItem: () => stored });
   expect(loadWorkspace()).toEqual(old);
 });
 
 it('keeps retired metric names available to the editor for an explicit replacement', () => {
-  const current = createDefaultWorkspace();
-  const [chart] = current.savedCharts;
+  const current = workspaceWithLegacyDashboard();
+  const [chart] = current.dashboards[0].charts;
   const retired = { ...chart, config: { ...chart.config, metric: 'keeper_rate' } };
   const imported = parseWorkspaceImport(JSON.stringify({ savedCharts: [retired] }), current);
-  expect(imported.savedCharts[0].config.metric).toBe('keeper_rate');
+  expect(imported.dashboards[0].charts[0].config.metric).toBe('keeper_rate');
 });
 
 it.each([
@@ -245,15 +282,15 @@ it.each([
   ['e.by=lens_projection', 'breakdownDim'],
   ['e.type=heatmap&e.y=lens_projection', 'yDim'],
 ] as const)('keeps retired projection cards editable without plotting a replacement for %s', (query, field) => {
-  const old = createDefaultWorkspace();
-  const [chart] = old.savedCharts;
+  const old = workspaceWithLegacyDashboard();
+  const [chart] = old.dashboards[0].charts;
   chart.config = { ...chart.config, chartType: field === 'yDim' ? 'heatmap' : 'stacked_bar_100',
     [field]: 'lens_projection' };
   const json = JSON.stringify(old);
   vi.stubGlobal('localStorage', { getItem: () => json });
   for (const source of [loadWorkspace(), parseWorkspaceImport(json, createDefaultWorkspace())]) {
-    expect(source.savedCharts).toHaveLength(2);
-    expect(chartIssue(source.savedCharts[0].config)).toMatch(/Lens Projection/);
+    expect(source.dashboards[0].charts).toHaveLength(2);
+    expect(chartIssue(source.dashboards[0].charts[0].config)).toMatch(/Lens Projection/);
   }
   const url = '#/explorer?' + query;
   const { state } = parseUrlState(url);
@@ -264,8 +301,8 @@ it.each([
 });
 
 it('restores and imports saved charts with separate primary category limits', () => {
-  const current = createDefaultWorkspace();
-  const [first, second] = current.savedCharts;
+  const current = workspaceWithLegacyDashboard();
+  const [first, second] = current.dashboards[0].charts;
   first.config = {
     ...first.config,
     chartType: 'stacked_hbar',
@@ -286,8 +323,8 @@ it('restores and imports saved charts with separate primary category limits', ()
   };
   const json = JSON.stringify(current);
   vi.stubGlobal('localStorage', { getItem: () => json });
-  expect(loadWorkspace().savedCharts).toEqual(current.savedCharts);
-  expect(parseWorkspaceImport(json, createDefaultWorkspace()).savedCharts).toEqual(current.savedCharts);
+  expect(loadWorkspace().dashboards[0].charts).toEqual(current.dashboards[0].charts);
+  expect(parseWorkspaceImport(json, createDefaultWorkspace()).dashboards[0].charts).toEqual(current.dashboards[0].charts);
 });
 
 it.each([
@@ -298,15 +335,15 @@ it.each([
   [{ xTopMode: 'percentile', xTopPercentile: 110 }, { xTopPercentile: 99 }],
   [{ topMode: 'percentile', topPercentile: 22 }, { topPercentile: 50 }],
 ])('normalizes saved limits %j on import and restore', (overrides, expected) => {
-  const current = createDefaultWorkspace();
-  const [chart] = current.savedCharts;
+  const current = workspaceWithLegacyDashboard();
+  const [chart] = current.dashboards[0].charts;
   const saved = { ...chart, config: {
     ...chart.config, xDim: 'camera', breakdownDim: 'lens', ...overrides,
   } };
-  const json = JSON.stringify({ ...current, savedCharts: [saved] });
+  const json = JSON.stringify({ ...current, dashboards: [{ ...current.dashboards[0], charts: [saved] }] });
   vi.stubGlobal('localStorage', { getItem: () => json });
-  expect(loadWorkspace().savedCharts[0].config).toMatchObject(expected);
-  expect(parseWorkspaceImport(json, current).savedCharts[0].config).toMatchObject(expected);
+  expect(loadWorkspace().dashboards[0].charts[0].config).toMatchObject(expected);
+  expect(parseWorkspaceImport(json, current).dashboards[0].charts[0].config).toMatchObject(expected);
 });
 
 it('restores lens specifications independently and rejects malformed imports before applying them', () => {
@@ -320,4 +357,114 @@ it('restores lens specifications independently and rejects malformed imports bef
   expect(() => parseWorkspaceImport(damaged, current)).toThrow(/focal length/i);
   vi.stubGlobal('localStorage', { getItem: () => damaged });
   expect(loadWorkspace()).toEqual({ ...current, theme: 'dark' });
+});
+
+it.each([false, true])('migrates v4 settings and saved charts with empty charts = %s', empty => {
+  const workspace = workspaceWithLegacyDashboard();
+  const { dashboards: [custom], dashboardNavigation: _navigation, ...settings } = workspace;
+  const [first, second] = custom.charts;
+  first.row = 3;
+  first.width = 'third';
+  first.height = 'full';
+  first.config.viewSwitch = { active: 1, labels: ['Annual', 'Optics'], alternates: [second.config] };
+  delete (first as Partial<SavedChart>).createdAt;
+  const legacy = {
+    ...settings, version: 4, theme: 'dark',
+    savedCharts: empty ? [] : [first, second],
+    savedSelections: [{ id: 'year', name: 'Travel year', filterKey: 'y=2023' }],
+    lensSpecs: [{ maker: 'Optics', model: 'Glass Series', focal: [20, 35], maxAp: [3.2, 4] }],
+    lensProfiles: [{ snapshotId: 'a'.repeat(64), name: 'Studio', decisions: [
+      { id: 'one', cameraRaw: 'X', lensRaw: 'Y', model: 'Prime', enabled: true },
+    ] }],
+  };
+  legacy.cleanupRules.camera.aliases.push({ id: 'personal', from: 'Old', to: 'My camera', enabled: true });
+  const json = JSON.stringify(legacy);
+  vi.stubGlobal('localStorage', { getItem: () => json });
+  const upgraded = loadWorkspace();
+  const dashboards = empty ? [] : [{
+    ...custom, charts: [{ ...first, createdAt: '1970-01-01T00:00:00.000Z' }, second],
+  }];
+  const order = ['overview', 'gear', 'travel', 'culling', 'develop', ...(empty ? [] : ['custom'])];
+  expect(upgraded).toMatchObject({
+    version: 5, theme: 'dark', cleanupRules: legacy.cleanupRules, lensProfiles: legacy.lensProfiles, lensSpecs: legacy.lensSpecs,
+    savedSelections: legacy.savedSelections,
+    dashboards,
+    dashboardNavigation: { order, hidden: [], home: 'overview' },
+  });
+  expect(upgraded).not.toHaveProperty('savedCharts');
+  expect(parseWorkspaceImport(json, createDefaultWorkspace())).toEqual(upgraded);
+  expect(parseWorkspaceImport(JSON.stringify(upgraded), createDefaultWorkspace())).toEqual(upgraded);
+});
+
+it('keeps earlier lens bucket and card view migrations in the new workspace format', () => {
+  const { dashboards: [custom] } = workspaceWithLegacyDashboard();
+  const [first, second] = custom.charts;
+  const legacy = { ...second, title: 'Focal Length Distribution', config: {
+    ...second.config, xDim: 'focal_length_bucket',
+    viewSwitch: { active: 0, labels: ['Length', 'Camera'], alternate: first.config },
+  } };
+  const stored = { version: 2, savedCharts: [legacy] };
+  const upgraded = restoreWorkspace(stored);
+  expect(upgraded.dashboards[0].charts[0]).toMatchObject({
+    ...second, config: { ...second.config, viewSwitch: {
+      active: 0, labels: ['Length', 'Camera'], alternates: [first.config],
+    } },
+  });
+  expect(restoreWorkspace({ version: 4 })).toEqual(createDefaultWorkspace());
+});
+
+it('scopes legacy chart imports to the Custom Board and preserves other settings', () => {
+  const current = workspaceWithLegacyDashboard();
+  const [custom] = current.dashboards;
+  const other: Dashboard = { ...custom, id: 'board-trip', name: 'Custom Board', charts: [] };
+  custom.name = 'First board';
+  current.dashboards.push(other);
+  current.dashboardNavigation = { order: ['board-trip', ...current.dashboardNavigation.order], home: 'board-trip', hidden: ['gear'] };
+  const partial = parseWorkspaceImport('{"version":4,"savedCharts":[]}', current);
+  expect(partial.dashboards).toEqual([{ ...custom, charts: [] }, other]);
+  expect(partial.dashboardNavigation).toEqual(current.dashboardNavigation);
+  expect(parseWorkspaceImport('{"theme":"dark"}', current).dashboards).toBe(current.dashboards);
+  const deleted = { ...current, dashboards: [other], dashboardNavigation: {
+    ...current.dashboardNavigation, order: current.dashboardNavigation.order.filter(id => id !== custom.id),
+  } };
+  expect(parseWorkspaceImport('{"savedCharts":[]}', deleted).dashboards).toBe(deleted.dashboards);
+  const legacy = JSON.stringify({ version: 4, savedCharts: custom.charts });
+  expect(parseWorkspaceImport(legacy, deleted).dashboards)
+    .toMatchObject([other, { id: 'custom', name: 'Custom Board (2)', charts: custom.charts }]);
+  other.charts.push(custom.charts[0]);
+  expect(() => parseWorkspaceImport(legacy, deleted)).toThrow(/already belongs/);
+});
+
+it('validates v5 dashboard objects and navigation before applying any part of an import', () => {
+  const current = workspaceWithLegacyDashboard();
+  const [custom] = current.dashboards;
+  const card = custom.charts[0];
+  const other = { ...custom, id: 'board-other', name: 'Other', icon: 'camera', charts: [] };
+  const navigation = { ...current.dashboardNavigation, order: ['board-other', ...current.dashboardNavigation.order],
+    hidden: ['gear', 'custom'], home: 'board-other' };
+  const config: WorkspaceConfig = { ...current, dashboards: [custom, other], dashboardNavigation: navigation, theme: 'dark' };
+  expect(parseWorkspaceImport(JSON.stringify(config), current)).toEqual(config);
+  expect(parseWorkspaceImport('{"dashboards":[]}', config).dashboardNavigation)
+    .toMatchObject({ order: ['overview', 'gear', 'travel', 'culling', 'develop'], home: 'overview', hidden: ['gear'] });
+  for (const patch of [
+    { dashboards: null },
+    { dashboards: [custom, { ...other, id: 'gear' }] },
+    { dashboards: [custom, { ...other, id: 'board-../../settings' }] },
+    { dashboards: [custom, { ...other, name: custom.name.toLowerCase() }] },
+    { dashboards: [other, other] },
+    { dashboards: [custom, { ...other, charts: [card] }] },
+    { dashboards: [custom, { ...other, charts: [null] }] },
+    { dashboards: [custom, { ...other, charts: [{ ...card, width: 'wrong' }] }] },
+    { dashboardNavigation: { ...navigation, order: [...navigation.order, 'gear'] } },
+    { dashboardNavigation: { ...navigation, hidden: ['unknown'] } },
+    { dashboardNavigation: { ...navigation, home: 'gear' } },
+    { savedCharts: [] },
+    { version: 4 },
+    { version: 6 },
+    { version: '5' },
+    { version: null },
+  ]) {
+    expect(() => parseWorkspaceImport(JSON.stringify({ ...config, ...patch }), current)).toThrow();
+  }
+  expect(current.theme).toBe('system');
 });

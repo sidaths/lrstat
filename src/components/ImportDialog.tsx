@@ -1,3 +1,4 @@
+import { useModalDialog } from '../lib/useModalDialog';
 import { useEffect, useRef, useState } from 'react';
 import { Check, FileSpreadsheet, Loader2, ShieldCheck, Upload, X } from 'lucide-react';
 import type { IngestProgress } from '../types/photo';
@@ -13,6 +14,7 @@ interface ImportDialogProps {
   progress: IngestProgress | null;
   busy: boolean;
   error: string | null;
+  hasOpenCatalog: boolean;
 }
 
 const itemCountFormat = new Intl.NumberFormat();
@@ -25,9 +27,11 @@ export function ImportDialog({
   progress,
   busy,
   error,
+  hasOpenCatalog,
 }: ImportDialogProps) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const errorHeading = useRef<HTMLParagraphElement>(null);
   const [enableOfflineGps, setEnableOfflineGps] = useState(true);
   const [dragging, setDragging] = useState(false);
   const [expiredEstimate, setExpiredEstimate] = useState<IngestProgress | null>(null);
@@ -36,6 +40,10 @@ export function ImportDialog({
     size: number;
     kind: ImportKind;
   } | null>(null);
+
+  useEffect(() => {
+    if (error) errorHeading.current?.focus();
+  }, [error]);
 
   useEffect(() => {
     if (!open || (!busy && !progress && !error)) {
@@ -49,48 +57,7 @@ export function ImportDialog({
     return () => window.clearTimeout(timer);
   }, [open, busy, progress]);
 
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    if (open && !dialog.open) {
-      dialog.showModal();
-    } else if (!open && dialog.open) {
-      dialog.close();
-    }
-  }, [open]);
-
-  // Fallback light-dismiss for browsers without `closedBy` on HTMLDialogElement
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog || 'closedBy' in HTMLDialogElement.prototype) return;
-
-    const outside = (e: PointerEvent) => {
-      const r = dialog.getBoundingClientRect();
-      return (
-        e.clientX < r.left ||
-        e.clientX > r.right ||
-        e.clientY < r.top ||
-        e.clientY > r.bottom
-      );
-    };
-
-    let pressedOutside = false;
-    const onDown = (e: PointerEvent) => {
-      pressedOutside = outside(e);
-    };
-    const onUp = (e: PointerEvent) => {
-      if (!busy && pressedOutside && outside(e)) {
-        dialog.close();
-      }
-    };
-
-    dialog.addEventListener('pointerdown', onDown);
-    dialog.addEventListener('pointerup', onUp);
-    return () => {
-      dialog.removeEventListener('pointerdown', onDown);
-      dialog.removeEventListener('pointerup', onUp);
-    };
-  }, [busy]);
+  useModalDialog(dialogRef, open, !busy);
 
   const handleFile = async (file: File | undefined) => {
     if (!file || busy) return;
@@ -236,6 +203,21 @@ export function ImportDialog({
           </section>
         ) : (
           <>
+            {error && (
+              <div className="error-banner import-error">
+                <p ref={errorHeading} tabIndex={-1} role="alert">
+                  {selectedFile ? <>Couldn’t open <strong>{selectedFile.name}</strong>. </> : 'Couldn’t open the catalog. '}
+                  {kind === 'snapshot'
+                    ? 'Choose a different snapshot or export the snapshot again.'
+                    : 'Choose a Lightroom Classic catalog or a snapshot.'}
+                  {hasOpenCatalog && ' Your open catalog is unchanged.'}
+                </p>
+                <details>
+                  <summary>Technical details</summary>
+                  <pre>{error}</pre>
+                </details>
+              </div>
+            )}
             <div
               style={{
                 display: 'flex',
@@ -255,7 +237,8 @@ export function ImportDialog({
               <span>
                 Runs 100% locally in your browser: your <code>.lrcat</code> never leaves your machine
                 or gets modified. Snapshots are cached in your browser for revisits &amp; can be
-                downloaded as <code>.lrstat</code> files.
+                downloaded as <code>.lrstat</code> files. A successful import replaces the cached catalog
+                for the next visit. Other tabs keep their open catalog until you reload them.
               </span>
             </div>
 
@@ -325,7 +308,6 @@ export function ImportDialog({
           </>
         )}
 
-        {error && <div className="error-banner">{error}</div>}
       </div>
     </dialog>
   );

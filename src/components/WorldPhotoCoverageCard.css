@@ -6,6 +6,14 @@
   min-inline-size: 0;
 }
 
+.map-color-scale {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
 /* Explorer's chart toolbar grid is designed for stacks and rate switches. */
 .explorer-preview .world-map-card .card-header.has-toolbar .card-toolbar {
   display: block;

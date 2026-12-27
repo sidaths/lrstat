@@ -12,14 +12,14 @@ Explore years of camera gear, lens habits, travel locations, culling rates, and 
 - **Compact `.lrstat` Parquet Snapshots:** Exports catalog analytics into a ZSTD-compressed Apache Parquet `.lrstat` file (size varies with catalog content) with embedded `KV_METADATA` provenance (original `.lrcat` filename, processed timestamp, scan duration, catalog size, bytes read from disk, GPS/location coverage counts, and Lightroom DB version).
 - **Browser cache:** IndexedDB tracks the [active snapshot](docs/snapshot-storage.md). Its bytes live in the Origin Private File System (OPFS) when available or in IndexedDB. Reopen your saved `.lrstat` or source catalog once when switching from the previous cache layout.
 - **Offline GPS → Country Reverse-Geocoding:** Automatically infers missing country labels from EXIF GPS coordinates using bundled Natural Earth 10m country polygons (`world-atlas`, lazy-loaded in the ingestion worker) with a 12 nautical mile (22.224 km, UNCLOS territorial sea) coastal snap fallback—completely offline and free—while separately tracking locations included in Lightroom vs. filled by LRStat.
-- **35mm-Equivalent Normalization & Camera Metadata:** Normalizes focal lengths and depth-of-field aperture equivalents across medium format, full-frame, APS-C, Micro Four Thirds, 1", compact, and drone sensors using a compact offline v2 camera database (`camera-sensors.json`) that also supplies canonical camera names, brands, lens mounts, and camera types; defaults dashboards to 35mm-equivalent focal lengths while preserving actual optical values in Chart Explorer and Custom Board.
+- **35mm-Equivalent Normalization & Camera Metadata:** Normalizes focal lengths and depth-of-field aperture equivalents across medium format, full-frame, APS-C, Micro Four Thirds, 1", compact, and drone sensors using a compact offline v2 camera database (`camera-sensors.json`) that also supplies canonical camera names, brands, lens mounts, and camera types; defaults dashboards to 35mm-equivalent focal lengths while preserving actual optical values in Chart Explorer and custom dashboards.
 - **5 Curated Analytics Dashboards:**
   - **Overview:** Summary KPIs, shots per year by camera model, year × month heatmap, shooting cadence by hour (with vertical median `HH:MM` indicator), ratings, pick/reject flags, color labels, yearly EXIF parameter averages (including 35mm-equivalent focal length), and Catalog & Snapshot Info.
   - **Gear & Optics:** Camera model and lens usage, sensor format and lens mount breakdowns, shutter/aperture/35mm-equivalent focal-length/ISO distributions, exposure compensation by capture year, program or metering mode, and a focal-length × aperture heatmap.
   - **Travel & Map:** Interactive **Country Choropleth** and dynamically re-clustered **GPS Density Points** map (zoom/pan viewport clustering), clickable With/Without GPS KPIs, yearly GPS coverage, Lightroom vs. LRStat location breakdowns, top countries/cities, and top shoots/trips.
   - **Culling & Tags:** Independent pick and 3★ or higher rates by camera model and lens, file formats, virtual copies, keywords, and collections.
   - **Develop & AI:** Deep dive into Lightroom editing workflows—adjusted vs. reset vs. untouched, crops & retained frame %, masks & AI masks, B&W, HDR edit mode, HDR/Panorama photo merges, Retouching & Generative Remove, AI Denoise / Super Resolution / Raw Details, Point Color, Lens Blur, external edits, and process versions. [Recorded tool usage and estimated edit time](docs/analytics-semantics.md#develop-dashboard-history-views) compare capture years and show how inactivity cutoffs affect time estimates.
-- **Chart Explorer & Custom Board** lets you combine 35+ dimensions with counts, rates and photographic measurements. Compare cameras, lenses, keywords, collections, GPS sources and photographic settings. Save charts to your board or export PNG images and CSV data.
+- **Chart Explorer and custom dashboards** let you combine dimensions with counts, rates and photographic measurements. Compare cameras, lenses, keywords, collections, GPS sources and photographic settings. Save charts to named dashboards or export PNG images and CSV data.
   - On ordered line and area charts, Photo Count, % of Total and Cumulative Count show the median capture date, time or setting along X. You can turn the line off.
   - For ISO, focal length, aperture and crop factor, enable a horizontal median to compare the chart with the individual photo readings. The label stays visible for a single series. With several series, hover, tap a series or focus the chart and use ↑ and ↓ to inspect the references. [How LRStat calculates medians](docs/analytics-semantics.md#median-populations).
 - **Live Cleanup Rules:** Normalize noisy camera model names, lens models, and country strings dynamically using regex replacements and alias mappings—and inspect or override crop factors for each camera model—via a live DuckDB `photos_clean` table with no re-ingest required.
@@ -62,9 +62,14 @@ npm install
 npm run dev
 ```
 
-Open the local URL shown by Vite (default <http://localhost:5173/>), click **Import**, and select either:
-- Your Lightroom Classic `.lrcat` catalog file, **or**
-- A previously exported `.lrstat` snapshot file.
+Open the local URL shown by Vite (default <http://localhost:5173/>). On the
+welcome screen, choose **Import `.lrcat` or Open `.lrstat`** and select a
+Lightroom Classic catalog or an exported LRStat snapshot.
+
+LRStat can restore a cached catalog directly. To switch catalogs or snapshots
+while one is open, choose **More actions → Import catalog or snapshot…**.
+A successful import becomes the cached catalog for future visits. Other
+tabs keep using their open catalog until they reload.
 
 ### Save to Google Drive
 
@@ -77,25 +82,37 @@ workspace import, and how Sign out and Disconnect work.
 Bookmark the address bar to keep the current dashboard, filters and chart
 settings. Back and Forward revisit applied changes. To try an example, append
 `#/overview?sample=1&y=2023` to the app URL. That link opens the bundled
-sample and shows 532 photos without replacing your cached catalog.
+sample and shows 532 photos without replacing your cached catalog. Dashboards,
+saved filters and cleanup rules created while you use the sample are saved
+in this browser, unless you are working in a temporary recovery session.
 
 On the welcome screen, **Explore this example** opens the current chart
-with its sample filters applied. Both world maps open Travel & Map in the
+with its sample filters applied and focuses the result. Use Back to return
+to the same preview and pause setting. Use the arrow keys within the slide
+markers to select a preview. Both world maps open Travel & Map in the
 matching mode. In Clusters, zooming regroups the photos. The full camera
 history opens **Overview** and the editing timeline opens **Develop & AI**.
 The other eight charts open in Chart Explorer, including the two-camera
-comparison. **Try Sample Catalog** opens Overview from a fresh welcome page.
+comparison. **Try Sample Catalog** opens your Home dashboard from the welcome page.
 
-A regular link uses the catalog and workspace in the browser that opens it.
+A regular link carries settings and uses the catalog open in the recipient's tab.
 If the browser has no catalog, import one to continue from the bookmark.
-Custom Board layouts and cleanup rules stay in the local workspace.
+Custom dashboard links use the board's ID and survive renaming and reordering.
+If the board is missing, LRStat opens Home. After restoring a workspace
+containing the board, choose **Open restored dashboard** to use the link.
 
-Choose a shoot under **Media → Shoots / Folders**. To filter videos by
-extension, choose **Videos only** or **Photos + Videos** and select formats
-such as MP4 or MOV. **Ratings & Tags** lets you combine a keyword and a
-collection with ratings, flags and color labels. Search finds names beyond
-the first page. Selections from Travel and Culling appear in the same
-filters. [How LRStat counts these choices](docs/analytics-semantics.md#filter-options)
+Use **Export Workspace** and **Load Workspace** to transfer dashboards,
+saved filters and cleanup rules. Loading opens a preview of the current
+and incoming settings. Choose **Back up current workspace** for a copy or
+**Replace workspace** to apply the file. A successful replacement keeps
+one previous workspace. Get it from **More actions → Download previous
+workspace** and load it the same way.
+
+### Filter the catalog
+
+Choose one or more shoots under **Media → Shoots / Folders**. To filter videos by extension, choose **Videos only** or **Photos + Videos** and select formats such as MP4 or MOV. **Ratings & Tags** lets you select several keywords along with a collection, ratings, flags and color labels. An item can match any selected keyword and any selected shoot. Search finds names beyond the first page. Selections from Travel and Culling appear in the same filters. [How LRStat counts these choices](docs/analytics-semantics.md#filter-options)
+
+In a picker with several groups, scroll up past the first group to reveal **Collapse all** and **Expand all**. Each action shows how many groups it controls.
 
 In **Lens Specs**, select one or more **Primary Focal Class (35mm equiv.)**
 ranges to match the settings used for each shot. Gear chart clicks select
@@ -103,6 +120,8 @@ the same ranges. Undo model exclusions in **Camera Models** or **Lenses**.
 Under **Edits → Edit style**, select **HDR Edit** or **B&W**.
 Checking both requires both styles. **Media → Include invalid dates**
 includes missing capture dates and suspected video clock resets.
+
+**Edits → Edit Types** has separate **Masks** and **AI Masks** groups. Choose a specific mask type or the broader **Masks** or **AI Masks** option.
 
 In **Dates**, open the calendar and choose a start and end day. Choose
 the same day twice for a single day. Use the arrows to move between months,
@@ -117,52 +136,100 @@ Use the keyboard button to type a date such as `2024-02-15` or a range
 such as `2024-02-15..2024-03-03`. Leave either side of `..` empty for an
 open-ended range.
 
-Open **Saved filters** in the catalog filter bar to name and save the current
-filters. To reuse a set, choose it under **Load saved filters** and click
-**Apply filters**. On a phone, **Saved filters** is below the filter controls.
+Choose **Saved** in the catalog filter bar to open the **Saved filters** dialog and save the current filters by name. On a phone, use the bookmark icon. To reuse a set, choose it under **Load saved filters** and click **Apply filters**. Expand **Manage saved filters** to rename, replace with the current selection, reorder or remove the selected entry.
 
-To compare two sets on the open catalog, open **Compare** and choose them from
-the saved list. The comparison shows the matching population and separate pick
-and rating counts and rates. You can apply either selection from Compare.
-Workspace exports include saved filters, which can contain private labels or
-coordinates.
+To compare two sets on the open catalog, choose **Compare** or the side-by-side columns icon on a phone, then choose the sets from the saved list. The comparison shows the matching population and separate pick and rating counts and rates. You can apply either selection from Compare. Workspace exports include saved filters, which can contain private labels or coordinates.
 
-In **Chart Explorer**, start with **View 1** under **Chart Settings**. Use
-**+** beside the tabs to copy the selected view, up to four views per card.
+### Organise dashboards
+
+New workspaces start with built-in dashboards only. Select **Dashboards**
+at the end of the dashboard strip, then select **New dashboard**. On a
+narrow screen, **Dashboards** is the last item under **More dashboards**.
+You can also open **Dashboard Manager** from **More actions**.
+Start with a blank dashboard or choose a template under **Start from**. Use **Year in Review** with a capture-year filter, **Keeper Review** to compare what you flagged, edited and exported, or **Archive Footprint** to review catalog growth and typical file sizes. Each template creates editable cards.
+
+Drag a page with a mouse or pen, or drag its six-dot grip on touch. Drop
+inside the list to reorder, or press Escape or drop outside to cancel. You
+can also use **Move up** and **Move down**. Hide pages or select the house button on a visible
+dashboard to make it **Home** when you visit the app without a view link. Hidden dashboards
+remain available through the manager and their links. **Restore navigation
+defaults** shows all dashboards in their original order and makes Overview
+home. The **Dashboards** action always stays last.
+
+To save your first chart from Chart Explorer, click **Save**. Dashboard
+Manager asks for a dashboard name and lets you pick an icon. Creating
+the dashboard also saves the chart. Later saves let you choose a dashboard
+or create another one. Choose **Open dashboard** to visit the destination
+after saving. Cards follow the open catalog and its global filters by default.
+
+Open **Card filters** before saving to fix selected groups from the global filters. For example, fix Cameras to Canon on one card and Sony on another, then use the global date filter to change the period on both. Each card lists its fixed selections. To change or clear them, open the card in Explorer, adjust **Card filters**, and choose **Update card**. Fixed values stay in the workspace after a catalog or Cleanup change. If a value has disappeared, set the new value in the global filters and choose **Use** beside the affected filter on the card. Workspace exports include fixed selections. A board view link relies on the recipient’s workspace. From Explorer, include filters when copying a view link to share the preview’s effective selection.
+Supported built-in charts offer an **Add to dashboard** bookmark button. Upgraded workspaces keep their existing boards and cards.
+
+On a custom dashboard, select **Edit layout** to resize cards or reorder
+them with the drag handle or arrow buttons. You can rename or duplicate a
+card, or choose **Move or copy** to send it to another dashboard. After
+removing a card, choose **Undo removal** to restore it. If you remove
+several cards, each has its own restore button. Removals are available
+after switching dashboards within the same session. Reloading or
+replacing the workspace clears the list. Select **Done editing** when
+you finish.
+
+### Build charts in Chart Explorer
+
+In **Chart Explorer**, choose **Captures**, **Develop** or **Exports** under
+**Explore by**. Then choose a preset or configure **View 1** under **Chart
+Settings**. Use **+** beside the tabs to copy the selected view, up to four
+views per card.
 With two or more tabs, use **View name** to replace a numbered placeholder.
 Each tab keeps its own settings. **Remove view** deletes the selected tab
 when there are at least two.
 
 **Quick Presets** replaces the whole chart, including all its views.
 If you have unsaved edits, choose **Keep editing** and save the chart to
-Custom Board first, or choose **Load preset** to discard them. Your global
-filters stay in place. Each page includes a multi-view example. Try
+a dashboard first, or choose **Load preset** to discard them. Your global
+filters stay in place. From a saved card, choose **Apply to card** or
+**Start new chart**. **Update card** commits changes to the original.
+Switching subjects remembers the settings for each subject in that view.
+Choose **View chart** from Quick Presets to jump to the result.
+Presets match the subject you selected. Try
 **Focal Length and Picks** to compare how often you used each focal length
 with how often you flagged those photos as picks.
 
-Choose **Event type** in Chart Settings to decide what the chart counts.
-**Captures** uses the photo's capture time and offers the usual item metrics.
-**Develop** and **Exports** use the UTC time of each recorded action. The
-global Dates filter always selects the photos by capture date.
+**Captures** uses the camera clock for capture axes. It offers item counts,
+photographic measurements, saved settings and lifetime edit time estimates.
+**Develop** uses the UTC time of each recorded tool action. **Exports**
+uses the UTC time of each recorded photo export. The global date filter
+selects the associated photos by capture date in all three subjects.
+Use **Edit dates** or **Export dates** to limit activity in just that view.
+For example, select 2020 in the main filter bar and 2021 under **Edit dates**
+to see which adjustments you made in 2021 to photos taken in 2020.
 
 - **Exports by Year** counts repeat exports in the year each one happened.
-- **Develop Tools by Edit Year** compares recorded actions across tools.
-  Choose **Tool** to follow one slider, including years when you edited
-  with other tools. Global and local adjustments have separate entries.
-- To see when older photos were edited, choose **2D Heatmap**, **Develop**,
+- **Compare Develop Tools** plots a line for each tool by edit year.
+  Open **Tools**, select the adjustments you want and choose **Apply**.
+  For example, compare Texture and Clarity or compare Exposure with Local
+  Exposure. **Selected** reviews your choices. **All tools** clears them.
+  The selection belongs to this view and stays with a saved chart.
+- **Develop Tools by Edit Year** shows the same activity as stacked bars.
+  The default ranking groups less frequent tools into Other. Choosing
+  specific tools displays each one even if it falls outside the top ten.
+- On **Line** or **Area**, put edit or export years or year-months in
+  date order to see each series' median date in UTC. Every recorded
+  action or export counts, including repeat exports. Hover or tap a
+  series, or focus the chart and press ↑ or ↓ to read its date.
+- To see how many photos have Clarity active at scan time, find **Saved
+  Develop Tools** under **Captures** and open **All Tools**. Search presets
+  for “clarity” under **Develop** to find the dated tool charts, then choose
+  the adjustment under **Tools** if the catalog has recorded actions for it.
+- To see when older photos were edited, choose **Develop**, **2D Heatmap**,
   **Edit Year (UTC)** on X and **Capture Year** on Y. Camera, lens and
   location also describe the [photo behind each action](docs/analytics-semantics.md#explorer-event-types).
 
-Search **Quick Presets** for **Activity Calendar** or select **Calendar**
-under **Chart Settings**. Choose Captures, Develop Actions or Exports.
-Select a day to see individual hours, or use the links
-above the calendar to step back to months, years and decades. Switching
-activity in the chart header keeps the displayed period. Use the download
-and camera buttons to save the period's counts as CSV or the chart as a
-PNG. Use the funnel to the left of **Captures** to filter the catalog to
-the displayed period. Select it again to clear that date filter.
-Global date filters select photos by capture date even when viewing
-edits and exports.
+Search **Quick Presets** for **Activity Calendar** or select **Calendar** under **Chart Settings**. Switch between **Captures**, **Edits**, and **Exports**. **Open at** defaults to **Auto**, which fits the matching dates for the active measure into the narrowest calendar period. Choose **Decades** to see the matching decades or choose **Decade**, **Year**, **Month**, or **Day** to open at the latest matching date. **Latest** jumps straight to the latest matching month.
+
+Select a day to see individual hours or use the period links to browse months, years, and decades. Links and saved charts from Explorer open to the period you were browsing. When the calendar's filters change, it returns to **Auto** or the resolution you chose under **Open at**. **Download calendar totals as CSV** exports counts for the displayed period, with the granularity and clock in each row. UTC hour timestamps include a `Z` suffix. Use the camera button to save the displayed chart as PNG.
+
+In Captures, use the **Filter to** funnel beside the period links to apply that period to the catalog and keep it open. Select the active funnel to clear the filter. If you replace an existing date filter, use **Undo capture date change** beside the funnel to restore it. The calendar refits when you clear or undo. Global date filters select items by capture date even when viewing edits and exports. Activity date ranges use UTC.
 
 Calendar grids use the same color scale as a 2D heatmap. **Adaptive**
 makes quieter days easier to distinguish when a few days dominate. Choose
@@ -196,10 +263,7 @@ by Flag**, **Exposure Compensation in Third Stops**, **Orientation Mix by
 Capture Year** and **Median File Size by Extension**. The Develop preset
 also compares estimated edit times using three maximum gaps between actions.
 
-The compass on a dashboard opens the whole panel in Explorer with the
-current view selected. Try **Shooting days** on Overview to distinguish
-an active month from a single high-volume shoot, or compare how a lens
-was used across cameras, actual focal ranges and years on Gear.
+The compass on a dashboard opens the whole panel in Explorer with the current view selected. On Overview, use **Days** to count distinct capture dates by month or **Calendar** to inspect individual dates. On Gear, compare how a lens was used across cameras, actual focal ranges and years.
 
 Choose **World Photo Coverage** for two map views. **Countries** includes
 named countries even when photos have no coordinates. **Clusters** counts
@@ -209,6 +273,17 @@ Use **Filter view** to apply the area to the catalog. Pan and choose
 The zoom reset leaves the filter in place. Saving a card remembers the
 selected view. Each map has its own zoom and position while the board
 is open. Country data is available as a table and CSV in Explorer.
+On touch devices, swipe through the embedded map to scroll the page. Use
+two fingers to move a MapLibre map, or open the map in full screen to pan
+with one finger. The map controls also provide zoom and reset.
+
+Explorer and saved cards plot up to 40 doughnut slices. Heatmaps plot up to
+120 columns and 48 rows, with up to 3,000 row and column intersections. When
+a plot exceeds those limits, choose a smaller category list or narrower
+filters. Explorer's table and CSV keep the full query result. Chart PNGs can
+include legend entries from every page, with hidden series still hidden in
+the plot. For a PNG that exceeds the image size limit, reduce the category or
+series count in Explorer.
 
 Choose **Scatter Plot** to compare two metrics for each group. Try
 **Crop Aggressiveness by Lens** in Develop or Quick Presets. Lenses at
@@ -244,17 +319,19 @@ length as the breakdown, **Top 8** keeps the eight most common ranges.
 if any ranges remain. You can also choose **Descending** or **Most
 frequent first**. Each view remembers its own choice.
 
-Under the preview, **Save to Custom Board** saves all the tabs together.
-They share the card title, size and global filters. Switch views directly
-on the saved card or open it in Explorer to edit the settings.
+Under the preview, **Save to Dashboard** saves all the named views
+together. They share the card title, size and global filters. Switch views
+directly on the saved card. To edit its settings, use **Open in Chart Explorer**
+on the card. Choose **Update card** to change the original, or **Save as new**
+to keep a separate card at the chosen destination.
 
 **More actions → Copy view link** includes every view's settings and omits
 filters, map areas and custom view names by default. Tick the checkbox
 in the preview to include those details.
 The address bar always contains the full selection. Its fragment stays out
 of hosting requests, but anyone with the link or access to browser history
-can read labels and precise coordinates. In Travel, Explorer and Custom
-Board, Clusters can request street tiles for the visible area from OpenFreeMap.
+can read labels and precise coordinates. In Travel, Explorer and custom
+dashboards, Clusters can request street tiles for the visible area from OpenFreeMap.
 
 ### Find values to review
 
@@ -343,10 +420,12 @@ panel opens **All groups**.
   recorded focal lengths and apertures intact.
 - **Edit scope** limits the decision by body and inclusive dates. Check
   the item count before saving. **Already correct** keeps the reported
-  model immediately. **Decide now** accepts a unique same-body model.
-  Both shortcuts cover the full report on that camera in this snapshot.
-- **Skip for now** hides a group until you restore skipped groups or leave
-  Lenses. **Leave unresolved** saves the reported label with unknown brand.
+  model immediately across the full report on that camera in this snapshot.
+  **Apply match** previews a unique same-body model with its affected items.
+  Choose **Save decision** to apply it.
+- **Skip for now** defers a group for this session. **Review skipped** opens
+  the deferred queue. **Leave unresolved** saves the reported label with
+  unknown brand.
   Use **Decisions** to edit, disable or delete a saved choice.
 - To change a spelling across catalogs, use **All groups → Rename**.
   Select the name source to see how a snapshot decision can override
@@ -420,7 +499,7 @@ performance report and enabling the repository rules after the first run.
     ├── types/                # Filters, workspace, chart configs, snapshot metadata
     ├── workers/              # FileSliceVfs, SQLite projection, normalized photo schema, Arrow encoder
     ├── lib/                  # Catalog session, DuckDB, metric definitions, cleanup, geography and charts
-    ├── components/           # Header, GlobalFilterBar, dialogs, Chart Explorer, Custom Board, Cleanup Manager
+    ├── components/           # Header, GlobalFilterBar, dialogs, Chart Explorer, custom dashboards, Cleanup Manager
     │   └── dashboards/       # Overview, Gear, Travel, Culling, Develop & AI views
     └── styles/               # Semantic design tokens (light/dark/system) and layout CSS
 ```

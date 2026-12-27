@@ -1,6 +1,7 @@
 import type { LensDecision } from '../types/photo';
 import {
   CONVERTER_PATTERN,
+  fitsLensMount,
   isMissingLens,
   lensPrefixesCompatible,
   parseLensOptics,
@@ -50,10 +51,6 @@ const keyFor = (brand: string, model: string) => {
   const name = lower.startsWith(maker + ' ') ? lower.slice(maker.length) : lower;
   return maker + ':' + name.replace(/f\//g, 'f').replace(/\s/g, '');
 };
-
-function fits(mount: string, options: string[]) {
-  return options.includes(mount) || (mount === 'Canon EF-S' && options.includes('Canon EF'));
-}
 
 function displayName(lens: LensReference) {
   // Use a more specific translation when the identifier is just optics.
@@ -197,7 +194,7 @@ export function lensOptions(
         brand, model, mounts, seen, marketed: byName.get(key)?.marketed,
         cameraMountOnly: !!seen && !byName.has(key),
         basis: raw === label ? 'label' : target.aperture ? 'optics' : 'focal',
-        otherMount: isInterchangeable(row.mount) && !fits(row.mount, mounts),
+        otherMount: isInterchangeable(row.mount) && !fitsLensMount(row.mount, mounts),
         // Allow about one sixth of a stop for nominal vs recorded apertures.
         slower: !target.aperture && !!row.widest && spec.fastest !== null &&
           spec.fastest > row.widest * 1.06,

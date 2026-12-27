@@ -1,25 +1,39 @@
 import { useMemo } from 'react';
-import { formatChartDataSummary } from '../lib/chartOptions';
-import { ACTIVITIES, eventType, isActivityMetric } from '../lib/metrics';
-import { isMapChart } from '../lib/explorerRules';
+import { activityDateSummary } from '../lib/dateFilters';
+import { formatChartDataSummary, heatmapDisplayAxes } from '../lib/chartOptions';
+import { hasAlphabeticOrder } from '../lib/explorerOptions';
+import { EDIT_TIME_UNAVAILABLE, editTimeNote } from '../lib/metricPresentation';
+import { ACTIVITIES, eventType, isActivityMetric, isEditTimeMetric } from '../lib/metrics';
+import {
+  canLimitExplorerCategories, isMapChart, minimumRateGroupSize, supportsUnratedExclusion,
+  usesSeparateExplorerCategoryLimit,
+} from '../lib/explorerRules';
 import { buildScatterOption, hasScatterPoint, scatterSummary } from '../lib/scatter';
 import type { ExplorerChartConfig, GlobalFilters, ResolvedTheme } from '../types/photo';
 import { buildExplorerCardOptions } from './EChart';
 import { useExplorerData } from './useExplorerData';
+import { developToolLabel } from '../lib/developToolLabels';
+import { selectedDevelopTools } from '../lib/developToolSelection';
 
 function usesDimension(config: ExplorerChartConfig, dimension: ExplorerChartConfig['xDim']) {
   const second = config.chartType === 'heatmap' ? config.yDim : config.breakdownDim;
   return config.xDim === dimension || second === dimension;
 }
 
-function measurementNote(config: ExplorerChartConfig): string | undefined {
+function measurementNote(config: ExplorerChartConfig, filters: GlobalFilters): string | undefined {
   const tools = usesDimension(config, 'saved_develop_tool');
   const masks = usesDimension(config, 'saved_mask_type');
   if (isActivityMetric(config.metric)) {
-    const summary = ACTIVITIES[eventType(config.metric)].summary;
+    const { summary, axis } = ACTIVITIES[eventType(config.metric)];
     const membership = tools && masks ? 'tool and mask type pair' : tools ? 'tool' : masks ? 'mask type' : undefined;
     const detail = membership ? ` · Each event counts once per ${membership} saved at scan time` : '';
-    return `${summary} · Date filters use capture dates${detail}`;
+    const range = config.activityRange;
+    const dates = range ? activityDateSummary(axis, range, filters) : 'Date filters use capture dates';
+    const selected = config.metric === 'develop_actions' ? selectedDevelopTools(config) : [];
+    const pooled = selected.length > 1 && !usesDimension(config, 'develop_tool');
+    const names = pooled ? selected.slice(0, 3).map(developToolLabel).join(', ') : '';
+    const additional = pooled && selected.length > 3 ? ` +${selected.length - 3} more` : '';
+    return `${summary} · ${dates}${detail}${pooled ? ` · ${names}${additional}` : ''}`;
   }
   if (tools && masks) return 'Tool and mask pairs share a photo · A local tool may belong to a different mask';
   if (tools || masks) {
@@ -30,9 +44,6 @@ function measurementNote(config: ExplorerChartConfig): string | undefined {
   }
   if (usesDimension(config, 'develop_tool_actions')) {
     return 'Recognized tool actions outside likely batches';
-  }
-  if (config.metric.startsWith('median_edit_seconds_')) {
-    return 'Estimated from eligible gaps in recorded Develop history';
   }
   if (config.metric === 'recorded_export_rate') return 'Presence of a recorded last export date';
   if (config.metric === 'median_file_size_mb') return 'One recorded measurement per source file';
@@ -49,8 +60,8 @@ function measurementMessage(config: ExplorerChartConfig, empty: boolean, noValue
     return 'Export metadata is unavailable in this snapshot. Reimport the Lightroom catalog to refresh it.';
   }
   if (config.metric === 'median_file_size_mb' && noValues && !empty) return 'No recorded source file sizes for this selection.';
-  if (config.metric.startsWith('median_edit_seconds_') && noValues) {
-    return 'No photos have enough recorded Develop history for this estimate.';
+  if (isEditTimeMetric(config.metric) && noValues && !empty) {
+    return EDIT_TIME_UNAVAILABLE;
   }
   if (empty && (config.breakdownDim === 'develop_tool_actions' || config.xDim === 'develop_tool_actions')) {
     return 'No Develop tool history for this selection. Reimport older snapshots to add available history.';
@@ -59,31 +70,78 @@ function measurementMessage(config: ExplorerChartConfig, empty: boolean, noValue
   if (empty && config.xDim === 'nonzero_compensation_thirds') return 'No recorded readings outside the zero bin.';
 }
 
+function suggestPlotLimit(config: ExplorerChartConfig, columns: number, rows: number) {
+  if (config.chartType === 'pie' && canLimitExplorerCategories(config)) {
+    const patch: Partial<ExplorerChartConfig> = {
+      ...(usesSeparateExplorerCategoryLimit(config)
+        ? { xTopN: 10, xTopMode: undefined } : { topN: 10, topMode: 'count' }),
+      sortOrder: 'metric_desc', pieRemainder: true,
+    };
+    return { label: 'Show Top 10 + Other', patch };
+  }
+  if (config.chartType === 'heatmap') {
+    const patch: Partial<ExplorerChartConfig> = {};
+    const limits: string[] = [];
+    if (columns > 24) {
+      patch.heatmapXLimit = 24;
+      patch.heatmapXOrder = config.heatmapXOrder ?? (hasAlphabeticOrder(config.xDim) ? 'frequency_desc' : undefined);
+      limits.push('24 columns');
+    }
+    if (rows > 16) {
+      patch.heatmapYLimit = 16;
+      patch.heatmapYOrder = config.heatmapYOrder ?? (hasAlphabeticOrder(config.yDim) ? 'frequency_desc' : undefined);
+      limits.push('16 rows');
+    }
+    return { label: `Show up to ${limits.join(' and ')}`, patch };
+  }
+}
+
 // Preview and saved cards must agree about which groups are plotted.
 // Keep map rendering in the map card so changing modes preserves its camera.
-export function useExplorerPreview(config: ExplorerChartConfig, filters: GlobalFilters, theme: ResolvedTheme) {
+export function useExplorerPreview(config: ExplorerChartConfig, filters: GlobalFilters, theme: ResolvedTheme, failureMessage?: string) {
   const calendar = config.chartType === 'calendar';
-  const data = useExplorerData(config, filters, !calendar);
-  const { displayConfig, rows, heatCells, issue, limitNote, pagination, loading } = data;
+  const data = useExplorerData(config, filters, !calendar, failureMessage);
+  const { displayConfig, rows, heatCells, heatmap, issue, topLimitReached, pagination, loading } = data;
   const { media } = filters;
   const scatter = config.chartType === 'scatter';
   const table = config.chartType === 'table' || (scatter && config.scatterView === 'table');
   const map = isMapChart(config.chartType);
-  const option = useMemo(() => {
-    if (issue || table || map || calendar) return {};
-    if (scatter) return buildScatterOption(displayConfig, rows, theme, media);
-    return buildExplorerCardOptions({ ...displayConfig, media }, rows, heatCells, theme).option;
-  }, [displayConfig, rows, heatCells, theme, media, issue, table, map, scatter, calendar]);
+  const axes = useMemo(() => heatmap && heatmapDisplayAxes(displayConfig, heatmap), [displayConfig, heatmap]);
+  const { option, emptyMessage: plotMessage, plotLimit } = useMemo(() => {
+    if (issue || table || map || calendar) return { option: {} };
+    if (scatter) return { option: buildScatterOption(displayConfig, rows, theme, media) };
+    return buildExplorerCardOptions({ ...displayConfig, media, scrollLongBars: true }, rows, heatCells, theme, axes);
+  }, [displayConfig, rows, heatCells, theme, media, issue, table, map, scatter, calendar, axes]);
 
-  const empty = config.chartType === 'heatmap' ? !heatCells.length : !rows.length;
+  const emptyIntersection = heatmap && heatmap.xs.length > 0 && heatmap.ys.length > 0 && !heatCells.length;
+  const empty = config.chartType === 'heatmap' ? !heatCells.length && !emptyIntersection : !rows.length;
   const measurements = config.chartType === 'heatmap' ? heatCells : rows;
-  const emptyMessage = issue ?? (loading ? undefined
+  const durationNote = editTimeNote(config);
+  const minimum = minimumRateGroupSize(config)?.toLocaleString();
+  const ratedOnly = config.excludeUnrated && supportsUnratedExclusion(config);
+  const noMatchingGroups = ratedOnly ? 'No rated entries match the current filters'
+    : minimum ? `No matching groups with at least ${minimum} observations` : 'No matching data';
+  const emptyMessage = issue ?? plotMessage ?? (loading ? undefined
     : measurementMessage(config, empty, measurements.every(row => row.metric_val === null))
-      ?? (empty ? 'No matching data'
+      ?? (empty ? noMatchingGroups
         : scatter && !table && !rows.some(hasScatterPoint) ? 'No groups have both measurements' : undefined));
-  const note = measurementNote(config);
-  const summary = scatter ? scatterSummary(config, rows, media)
-    : table ? `${pagination.total.toLocaleString()} rows`
-    : map || calendar ? '' : formatChartDataSummary(config, rows, heatCells) + limitNote + (note ? ` · ${note}` : '');
-  return { ...data, scatter, table, map, calendar, option, summary, emptyMessage, measurementNote: note };
+  const note = [
+    measurementNote(config, filters),
+    durationNote,
+    minimum ? `At least ${minimum} observations per group` : undefined,
+    ratedOnly ? 'Unrated excluded' : undefined,
+    heatmap && config.metric === 'pct' ? 'Shares use the counts in cells retained by both axes' : undefined,
+    emptyIntersection ? 'The selected X and Y categories have no matching cells' : undefined,
+    'dataZoom' in option && option.dataZoom ? 'Browse the bars with the row controls, scrollbar or arrow keys' : undefined,
+  ].filter(Boolean).join(' · ');
+  const limitedEditTime = !!durationNote && topLimitReached && config.breakdownDim === 'none';
+  const topEditTime = limitedEditTime && config.sortOrder === 'metric_desc';
+  const limitNote = limitedEditTime && !topEditTime ? '' : data.limitNote;
+  const summary = scatter ? [scatterSummary(config, rows, media), durationNote].filter(Boolean).join(' · ')
+    : table ? `${pagination.total.toLocaleString()} rows` + (note && (minimum || ratedOnly || isActivityMetric(config.metric)
+      || durationNote) ? ` · ${note}` : '')
+    : map || calendar ? '' : formatChartDataSummary(config, rows, heatCells, axes, topEditTime)
+      + (topEditTime ? '' : limitNote) + (note ? ` · ${note}` : '');
+  const suggestion = plotLimit && suggestPlotLimit(config, plotLimit.columns, plotLimit.rows);
+  return { ...data, limitNote, scatter, table, map, calendar, option, summary, emptyMessage, suggestion, measurementNote: note };
 }

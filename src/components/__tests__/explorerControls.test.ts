@@ -18,7 +18,8 @@ function render(changes: Partial<ExplorerChartConfig>) {
   return renderToStaticMarkup(createElement(ExplorerView, {
     ...shared, config: configureExplorer({ ...base, ...changes }),
     edited: false, onLoadPreset: () => {},
-    onChangeConfig: () => {}, onSaveChart: async () => true,
+    onChangeConfig: () => {}, onSaveChart: async () => undefined, onOpenDashboard: () => {}, onCreateDashboard: () => {},
+    onUpdateCard: async () => true, dashboards: [],
   }));
 }
 
@@ -32,6 +33,7 @@ describe('Explorer compatibility', () => {
 
   it('hides color scaling on the hourly bar chart', () => {
     expect(render({ chartType: 'calendar', calendarPeriod: '2024-01-01' })).not.toContain('Color scaling mode');
+    expect(render({ chartType: 'calendar', calendarOpen: 'day' })).not.toContain('Color scaling mode');
   });
 
   it('remembers a series percentile when temporarily switching to Top N', () => {
@@ -46,6 +48,33 @@ describe('Explorer compatibility', () => {
   it('waits for the selected rate before offering a CSV export', () => {
     const html = render({ chartType: 'table', metric: 'pick_rate' });
     expect(html).toMatch(/<button[^>]*disabled[^>]*aria-label="Download underlying data as CSV"/);
+  });
+
+  it('keeps a large doughnut out of the renderer without reducing its data', () => {
+    const config = { chartType: 'pie', xDim: 'city', metric: 'count' } as const;
+    const rows = Array.from({ length: 1256 }, (_, i) => ({
+      x_val: `City ${i + 1}`, series_val: 'Total', metric_val: i + 1, row_count: i + 1,
+    }));
+    expect(buildExplorerCardOptions(config, rows, [], 'light')).toMatchObject({
+      option: {}, emptyMessage: expect.stringMatching(/1,256 slices.*40 or fewer.*CSV/),
+    });
+    expect(rows).toHaveLength(1256);
+    expect(buildExplorerCardOptions(config, rows.slice(0, 40), [], 'light').option.series).toHaveLength(1);
+  });
+
+  it('checks both heatmap axes and their full matrix even when most cells are empty', () => {
+    const config = { chartType: 'heatmap', xDim: 'city', yDim: 'lens', metric: 'count' } as const;
+    const cells = (columns: number, rows: number) => Array.from({ length: columns }, (_, i) => ({
+      x_val: `City ${i + 1}`, y_val: `Lens ${i % rows + 1}`, metric_val: i + 1,
+    }));
+    for (const [columns, rows] of [[1254, 12], [50, 49], [120, 48]]) {
+      const data = cells(columns, rows);
+      expect(buildExplorerCardOptions(config, [], data, 'dark')).toMatchObject({
+        option: {}, emptyMessage: expect.stringContaining(`${columns.toLocaleString()} columns × ${rows} rows`),
+      });
+      expect(data).toHaveLength(columns);
+    }
+    expect(buildExplorerCardOptions(config, [], cells(120, 25), 'dark').option.series).toHaveLength(1);
   });
 
   it.each([
@@ -93,8 +122,9 @@ describe('Explorer compatibility', () => {
     // JSON workspaces can still contain the removed option.
     const config = { ...base, chartType, metric: 'keeper_rate' as MetricKey };
     const html = renderToStaticMarkup(createElement(CustomDashboardView, {
-      ...shared, onUpdateCharts: () => {}, onEditInExplorer: () => {},
-      charts: [{ id: 'old', title: 'My old chart', config, width: 'full', createdAt: '2026-01-01' }],
+      ...shared, onUpdateCharts: async () => true, onEditInExplorer: () => {},
+      onRemoveCard: async () => true, removedCards: [], onRestoreCard: async () => true, onTransferCard: async () => true, dashboards: [],
+      dashboard: { id: 'custom', name: 'Custom Board', icon: 'layout-grid', charts: [{ id: 'old', title: 'My old chart', config, width: 'full', createdAt: '2026-01-01' }] },
     }));
     for (const view of [html, render(config)]) {
       expect(view).toContain('Keeper Rate combined flags and stars');
@@ -131,9 +161,11 @@ describe('Explorer compatibility', () => {
     expect(map).not.toContain('id="exp-breakdown"');
     expect(map).toContain('Country');
     expect(map).toContain('Download underlying data');
+    expect(map).toContain('>Log</button>');
     const heatmap = render({ chartType: 'heatmap' });
     expect(heatmap).not.toContain('id="exp-sort"');
     expect(heatmap).not.toContain('id="exp-topn"');
+    expect(heatmap).not.toContain('>Log</button>');
   });
 
   it('uses the same country measurements for WebGL cards and the Canvas fallback', () => {
@@ -154,6 +186,23 @@ describe('Explorer compatibility', () => {
     expect(option.series).toMatchObject([{ type: 'map', data: countryMap.entries }]);
   });
 
+  it('preserves zero and missing data and reports exact raw values on the log map', () => {
+    const data = buildCountryMapData({ chartType: 'world_map', metric: 'count', colorScale: 'log' }, [
+      { x_val: 'Spain', series_val: 'Total', metric_val: 99, row_count: 99 },
+      { x_val: 'France', series_val: 'Total', metric_val: 9, row_count: 9 },
+      { x_val: 'Egypt', series_val: 'Total', metric_val: 0, row_count: 4 },
+      { x_val: 'Japan', series_val: 'Total', metric_val: null, row_count: 1 },
+    ], 'light');
+    expect(data.entries).toMatchObject([
+      { name: 'Spain', rawValue: 99, value: 1 }, { name: 'France', rawValue: 9, value: 0.5 },
+      { name: 'Egypt', rawValue: 0, value: 0 },
+    ]);
+    expect(data.formatScale(0.5)).toBe('9');
+    const option = buildCountryMapOption(data, 'light');
+    expect(option.series).toMatchObject([{ type: 'map', data: data.entries }]);
+    expect(option.visualMap).toMatchObject({ text: ['Log · 99', '0'] });
+  });
+
   it('keeps cumulative counts on ordered dimensions', () => {
     const invalid = render({ chartType: 'line', xDim: 'lens', metric: 'cumulative' });
     expect(invalid).toContain('ordered dimension');
@@ -164,8 +213,9 @@ describe('Explorer compatibility', () => {
 
   it('explains an invalid saved chart without silently changing its metric', () => {
     const html = renderToStaticMarkup(createElement(CustomDashboardView, {
-      ...shared, onUpdateCharts: () => {}, onEditInExplorer: () => {},
-      charts: [{ id: 'test', title: 'Old chart', config: base, width: 'full', createdAt: '2026-01-01' }],
+      ...shared, onUpdateCharts: async () => true, onEditInExplorer: () => {},
+      onRemoveCard: async () => true, removedCards: [], onRestoreCard: async () => true, onTransferCard: async () => true, dashboards: [],
+      dashboard: { id: 'custom', name: 'Custom Board', icon: 'layout-grid', charts: [{ id: 'test', title: 'Old chart', config: base, width: 'full', createdAt: '2026-01-01' }] },
     }));
     expect(html).toContain('additive');
     expect(html).toContain('Open Old chart in Chart Explorer');

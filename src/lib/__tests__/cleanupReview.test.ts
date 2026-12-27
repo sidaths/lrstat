@@ -8,6 +8,7 @@ import { openAnalyticsCatalog } from './analyticsHarness';
 import { createAnalyticsCatalog } from './fixtures/analyticsCatalog';
 
 let engine: DuckDbEngine;
+let rawValueAudit: Awaited<ReturnType<typeof openAnalyticsCatalog>>['rawValueAudit'];
 const canon = 'Canon EOS R5';
 const nikon = 'NIKON Z 6';
 const shared = 'Studio camera';
@@ -23,6 +24,7 @@ beforeAll(async () => {
   }));
   const catalog = await openAnalyticsCatalog(encoder.finish());
   engine = catalog.engine;
+  rawValueAudit = catalog.rawValueAudit;
   return catalog.close;
 });
 
@@ -112,7 +114,7 @@ it('requires approval for all existing country spellings outside the selected ke
   expect(preview).toMatchObject({ matched: 2, changed: 2, willMerge: true });
   expect(preview.changes.map(c => c.before.raw).sort()).toEqual(['JP/Japan', 'Japan']);
   expect(preview.merged.map(r => r.raw).sort()).toEqual(['England', 'United Kingdom']);
-  expect((await engine.queryRawValueAudit('country')).filter(r => r.cleaned_value === 'Japan')).toHaveLength(2);
+  expect(rawValueAudit('country').filter(r => r.cleaned_value === 'Japan')).toHaveLength(2);
   const fresh = await previewReview(engine, 'country', rules, rows, [], 'Japan', 'Nippon');
   expect(fresh).toMatchObject({ changed: 2, willMerge: false, merged: [] });
 });

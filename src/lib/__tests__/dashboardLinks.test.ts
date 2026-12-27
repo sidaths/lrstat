@@ -5,14 +5,15 @@ import { chartIssue, editExplorer } from '../explorerRules';
 import { WORLD_PHOTO_COVERAGE } from '../mapConfig';
 import { CROP_SCATTER_VIEWS } from '../scatterConfig';
 import { createNavigation, explorerPanelKey, formatHash, formatViewLinkHash, parseUrlState } from '../urlState';
-import { createDefaultWorkspace, parseWorkspaceImport } from '../workspaceStore';
+import { parseWorkspaceImport } from '../workspaceStore';
+import { workspaceWithLegacyDashboard } from './fixtures/legacyWorkspace';
 
 it.each([
   ['overview', 'v.years=sensor&v.activity=days'],
   ['gear', 'v.lenses=focal&v.focal=pick'],
   ['travel', 'v.countries=all&v.gps=source'],
   ['culling', 'v.tags=flag&v.collections=flag'],
-  ['develop', 'v.crop=plot'],
+  ['develop', 'v.crop=table'],
 ])('restores only the selected dashboard views on %s', (tab, query) => {
   const hash = `#/${tab}?${query}`;
   const { state, warning } = parseUrlState(hash);
@@ -20,6 +21,13 @@ it.each([
   expect(formatHash(state)).toBe(hash);
   expect(formatHash({ ...state, tab: 'custom' })).toBe('#/custom');
   expect(parseUrlState(hash + '-bad').warning).toBe(true);
+});
+
+it('recognizes a previous crop plot link and omits it as the default', () => {
+  const { state, warning } = parseUrlState('#/develop?v.crop=plot');
+  expect(warning).toBe(false);
+  expect(state.viewSelections.crop ?? 0).toBe(0);
+  expect(formatHash(state)).toBe('#/develop');
 });
 
 it('rejects invalid panels and selects a safe default if a dashboard view disappears', () => {
@@ -52,10 +60,10 @@ it('round-trips scatter and map views in one workspace without retaining stale c
   const mixed = dashboardViews([
     ...CROP_SCATTER_VIEWS, { label: 'Map', config: WORLD_PHOTO_COVERAGE.viewSwitch!.alternates[0] },
   ], 2);
-  const current = createDefaultWorkspace();
+  const current = workspaceWithLegacyDashboard();
   const load = (config: unknown) => parseWorkspaceImport(JSON.stringify({
-    savedCharts: [{ ...current.savedCharts[0], config }],
-  }), current).savedCharts[0].config;
+    savedCharts: [{ ...current.dashboards[0].charts[0], config }],
+  }), current).dashboards[0].charts[0].config;
   expect(load(mixed)).toEqual(mixed);
   const scatter = selectChartView(mixed, 1);
   expect(explorerPanelKey(load(scatter))).toBe(explorerPanelKey(mixed));
@@ -72,6 +80,37 @@ it('round-trips scatter and map views in one workspace without retaining stale c
   expect(bar.scatterRank).toBeUndefined();
   expect(bar.minGroupSize).toBeUndefined();
   expect(selectChartView(bar, 0).metric).toBe('crop_rate');
+});
+
+it('preserves unstated thresholds in legacy workspaces across views', () => {
+  const current = workspaceWithLegacyDashboard();
+  const rate = { ...DEFAULT_EXPLORER_CONFIG, chartType: 'bar', metric: 'pick_rate', breakdownDim: 'none' } as const;
+  const scatter = { ...rate, chartType: 'scatter', yMetric: 'count' } as const;
+  const config = parseWorkspaceImport(JSON.stringify({
+    savedCharts: [{ ...current.dashboards[0].charts[0], config: {
+      ...rate, viewSwitch: { active: 0, labels: ['Rate', 'Scatter'], alternates: [scatter] },
+    } }],
+  }), current).dashboards[0].charts[0].config;
+  expect(config.minGroupSize).toBe(1);
+  expect(selectChartView(config, 1).minGroupSize).toBe(1);
+  expect(dashboardViews([{ label: 'Rate', config: rate }, { label: 'Scatter', config: scatter }]).minGroupSize).toBe(50);
+});
+
+it('restores chart controls only on their eligible workspace views', () => {
+  const current = workspaceWithLegacyDashboard();
+  const rating = { ...DEFAULT_EXPLORER_CONFIG, chartType: 'table', xDim: 'rating', breakdownDim: 'none',
+    excludeUnrated: true, showExcludeUnrated: true,
+  } as const;
+  const configs = dashboardViews([
+    { label: 'Ratings', config: rating },
+    { label: 'Rate', config: { ...rating, xDim: 'camera', metric: 'pick_rate', minGroupSize: 1, showThreshold: true } },
+  ]);
+  const load = (config: unknown) => parseWorkspaceImport(JSON.stringify({
+    savedCharts: [{ ...current.dashboards[0].charts[0], config }],
+  }), current).dashboards[0].charts[0].config;
+  expect(load(configs)).toEqual(configs);
+  expect(selectChartView(configs, 1).showExcludeUnrated).toBeUndefined();
+  expect(() => load({ ...configs, showExcludeUnrated: 'true' })).toThrow(/chart/i);
 });
 
 it('starts a usable scatter and rejects invalid metrics, group sizes and percentiles', () => {

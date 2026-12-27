@@ -47,7 +47,22 @@ export async function openAnalyticsCatalog(
     const countMatching = (filters: GlobalFilters, predicate: string) => Number(conn.query(
       `SELECT COUNT(*) FILTER (WHERE ${predicate}) AS n FROM photos_clean ${buildWhereClause(filters)}`
     ).get(0)?.n);
-    return { engine, columns, countMatching, close: () => conn.close() };
+    // Compare draft previews with independently grouped materialized rows.
+    const rawValueAudit = (field: 'country' | 'lens' | 'lensBrand') => {
+      const [raw, clean] = field === 'country' ? ['country_raw', 'country']
+        : field === 'lens' ? ['lens_raw', 'lens_model'] : ['lens_model', 'lens_brand'];
+      const camera = field === 'country' ? '' : 'camera_raw,';
+      return Array.from(conn.query(`
+        SELECT ${camera} ${raw} AS raw_value, ${clean} AS cleaned_value, COUNT(*) AS photo_count
+        FROM photos_clean GROUP BY ALL ORDER BY photo_count DESC
+      `), row => ({
+        ...(camera ? { camera_raw: row.camera_raw as string } : {}),
+        raw_value: String(row.raw_value ?? 'Unknown'),
+        cleaned_value: String(row.cleaned_value ?? 'Unknown'),
+        photo_count: Number(row.photo_count),
+      }));
+    };
+    return { engine, columns, countMatching, rawValueAudit, close: () => conn.close() };
   } catch (err) {
     conn.close();
     throw err;

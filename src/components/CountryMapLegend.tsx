@@ -23,8 +23,11 @@ export function CountryMapLegend({ range, onChange, onHover, data, theme }: Coun
   const ramp = useRef<HTMLDivElement>(null);
   const [preview, setPreview] = useState<Range | null>(null);
   const showPreview = (next: Range | null) => {
-    setPreview(next);
-    onHover?.(next);
+    const start = next ? Math.max(low, next[0]) : low;
+    const end = next ? Math.min(high, next[1]) : high;
+    const visible: Range | null = next && start <= end ? [start, end] : null;
+    setPreview(visible);
+    onHover?.(visible);
   };
   const clearPreview = () => showPreview(null);
   useEffect(() => {
@@ -110,6 +113,7 @@ export function CountryMapLegend({ range, onChange, onHover, data, theme }: Coun
         />
       ))}
       <span>{labels[0]}</span>
+      {data.logScale && <span>Log scale</span>}
       <span>{labels[1]}</span>
     </div>
   );
@@ -145,9 +149,14 @@ export function drawCountryLegend(
   ctx.fillRect(16 + low * track, 11, (high - low) * track, 8);
   ctx.fillStyle = text;
   ctx.font = '500 11px Inter, sans-serif';
+  const labelWidth = data.logScale ? track / 3 : track / 2;
   ctx.textAlign = 'left';
-  ctx.fillText(data.formatScale(low), 9, 35, track / 2);
+  ctx.fillText(data.formatScale(low), 9, 35, labelWidth);
+  if (data.logScale) {
+    ctx.textAlign = 'center';
+    ctx.fillText('Log scale', width / 2, 35, labelWidth);
+  }
   ctx.textAlign = 'right';
-  ctx.fillText(data.formatScale(high), width - 9, 35, track / 2);
+  ctx.fillText(data.formatScale(high), width - 9, 35, labelWidth);
   ctx.restore();
 }

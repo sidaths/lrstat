@@ -1,9 +1,14 @@
 import { coveredByBrand, uncoveredModels, type ModelBrands } from './gearBrands';
-import { dateBoundsError, formatIsoYear, isDateFilterYear, parseIsoDate, yearSetFilter } from './dateFilters';
+import {
+  DATE_PRESETS, DATE_PRESET_LABELS, dateBoundsError, formatIsoYear, isDateFilterYear, parseIsoDate, yearSetFilter,
+} from './dateFilters';
+import type { DatePreset } from '../types/photo';
 
 export interface FilterOptionItem {
   value: string;
   label: string;
+  accessibleLabel?: string;
+  group?: string;
   count?: number;
   keywords?: string[];
   brands?: string[];
@@ -25,7 +30,10 @@ export interface CheckboxSectionConfig {
   kind: 'checkbox';
   label: string;
   options: FilterOptionItem[];
+  /** Organize the options visually within one shared checkbox selection. */
+  groups?: readonly { id: string; label: string; initiallyExpanded?: boolean }[];
   clearsRadioSectionIds?: string[];
+  optionPageSize?: number;
   /** Require an explicit choice when the search also matches another section. */
   singleSectionSearch?: boolean;
   gear?: 'brand' | 'model';
@@ -41,6 +49,7 @@ export interface DateRangeSectionConfig {
   minDate?: string | null;
   maxDate?: string | null;
   availableYears: number[];
+  relativePresets?: boolean;
 }
 
 export interface ToggleSectionConfig {
@@ -76,6 +85,7 @@ export interface DateRangeSectionValue {
   to: string | null;
   pending?: boolean;
   years?: number[];
+  datePreset?: DatePreset;
 }
 
 export interface ToggleSectionValue {
@@ -130,6 +140,50 @@ export function checkboxRows(
     if (zeroCount >= 2) return { rows: expanded ? rows : visible, zeroCount };
   }
   return { rows, zeroCount: 0 };
+}
+
+const MAX_EXPANDED_OPTIONS = 20;
+
+export function isFilterGroupInitiallyExpanded(optionCount: number): boolean {
+  return optionCount <= MAX_EXPANDED_OPTIONS;
+}
+
+export function filterSectionInitiallyExpanded(
+  section: FilterSectionConfig, value: FilterDropdownValue, canCollapseZeros: boolean,
+): boolean {
+  if (section.kind === 'checkbox') {
+    if (section.groups?.length) return true;
+    const { rows } = checkboxRows(section, section.options, value, { canCollapse: canCollapseZeros, expanded: false });
+    return isFilterGroupInitiallyExpanded(rows.length);
+  }
+  if (section.kind === 'radio') {
+    // A catalog list can include an unrestricted choice alongside its values.
+    return isFilterGroupInitiallyExpanded(section.options.filter(option => option.value !== '').length);
+  }
+  return true;
+}
+
+export function filterSelectionSummary(labels: readonly string[]): string {
+  if (labels.length === 1) return labels[0];
+  return labels.length ? `${labels.length.toLocaleString()} selected` : 'None selected';
+}
+
+export function filterSectionSelectionSummary(section: FilterSectionConfig, value: SectionValue | undefined) {
+  if (section.kind === 'radio') {
+    const selected = value?.kind === 'radio' ? value.value : section.defaultValue;
+    return section.options.find(option => option.value === selected)?.label ?? selected;
+  }
+  if (section.kind === 'toggle') {
+    const checked = value?.kind === 'toggle' ? value.checked : section.defaultChecked;
+    return checked ? section.optionLabel : 'Off';
+  }
+  if (section.kind !== 'checkbox' || value?.kind !== 'checkbox') return;
+  const selected = value.mode === 'custom'
+    ? filterSelectionSummary(value.selected.length === 1
+      ? [section.options.find(option => option.value === value.selected[0])?.label ?? value.selected[0]]
+      : value.selected) : '';
+  const excluded = value.excluded?.length ? `${value.excluded.length.toLocaleString()} excluded` : '';
+  return [selected, excluded].filter(Boolean).join(' · ');
 }
 
 // Keep unavailable values in the editable list even if a cleanup rule,
@@ -221,34 +275,25 @@ export function createDefaultDropdownValue(
   return result;
 }
 
+export function isFilterSectionActive(section: FilterSectionConfig, value: SectionValue | undefined): boolean {
+  switch (section.kind) {
+    case 'radio':
+      return value?.kind === 'radio' && value.value !== section.defaultValue;
+    case 'checkbox':
+      return value?.kind === 'checkbox' && (value.mode === 'custom' || (value.excluded?.length ?? 0) > 0);
+    case 'date-range':
+      return value?.kind === 'date-range' &&
+        (!!value.datePreset || value.from !== null || value.to !== null || (value.years?.length ?? 0) > 0);
+    case 'toggle':
+      return value?.kind === 'toggle' && value.checked !== section.defaultChecked;
+  }
+}
+
 export function isDropdownValueActive(
   sections: readonly FilterSectionConfig[],
   value: FilterDropdownValue
 ): boolean {
-  for (const sec of sections) {
-    const v = value[sec.id];
-    if (!v) continue;
-    switch (sec.kind) {
-      case 'radio':
-        if (v.kind === 'radio' && v.value !== sec.defaultValue) return true;
-        break;
-      case 'checkbox':
-        if (v.kind === 'checkbox' && (v.mode === 'custom' || v.excluded?.length)) return true;
-        break;
-      case 'date-range':
-        if (
-          v.kind === 'date-range' &&
-          (v.from !== null || v.to !== null || (v.years?.length ?? 0) > 0)
-        ) {
-          return true;
-        }
-        break;
-      case 'toggle':
-        if (v.kind === 'toggle' && v.checked !== sec.defaultChecked) return true;
-        break;
-    }
-  }
-  return false;
+  return sections.some(section => isFilterSectionActive(section, value[section.id]));
 }
 
 export function matchesSearch(item: FilterOptionItem, query: string): boolean {
@@ -438,6 +483,12 @@ export function selectedPresetYears(range: SectionValue | undefined): Set<number
   return selected;
 }
 
+export function matchingRelativePresets(section: DateRangeSectionConfig, search: string): DatePreset[] {
+  return section.relativePresets
+    ? DATE_PRESETS.filter(value => matchesSearch({ value, label: DATE_PRESET_LABELS[value] }, search))
+    : [];
+}
+
 function datePresetRange(from: number, to: number): DateRangeSectionValue {
   return { kind: 'date-range', from: `${formatIsoYear(from)}-01-01`, to: `${formatIsoYear(to)}-12-31` };
 }
@@ -607,6 +658,15 @@ export function resolveSearchEnter(
   if (dateSection) {
     const preset = searchDatePreset(dateSection.availableYears, searchQuery);
     if (preset) return { applied: true, nextValue: { ...currentDraft, [dateSection.id]: preset } };
+    const relative = matchingRelativePresets(dateSection, searchQuery);
+    if (relative.length === 1) {
+      return {
+        applied: true,
+        nextValue: {
+          ...currentDraft, [dateSection.id]: { kind: 'date-range', from: null, to: null, datePreset: relative[0] },
+        },
+      };
+    }
   }
 
   return { applied: false, nextValue: currentDraft };

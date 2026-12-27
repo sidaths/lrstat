@@ -99,14 +99,18 @@ export function normalizeLensProfiles(raw: unknown, mode: 'import' | 'restore' =
         || !hasText(profile.name)) {
         throw new Error('Invalid lens profile name or snapshot fingerprint.');
       }
-      const { snapshotId, name, decisions } = profile;
+      const { snapshotId, name, scanAt, itemCount, decisions } = profile;
       if (seen.has(snapshotId)) {
         profiles.delete(snapshotId);
         throw new Error('Duplicate lens profiles for one snapshot.');
       }
       seen.add(snapshotId);
       validateLensDecisions(decisions);
-      profiles.set(snapshotId, { snapshotId, name, decisions });
+      const normalized: LensProfile = { snapshotId, name, decisions };
+      // Optional display information must not invalidate a saved decision.
+      if (hasText(scanAt) && Number.isFinite(Date.parse(scanAt))) normalized.scanAt = scanAt;
+      if (Number.isSafeInteger(itemCount) && itemCount >= 0) normalized.itemCount = itemCount;
+      profiles.set(snapshotId, normalized);
     } catch (error) {
       // Reject an import as a whole. A damaged local profile should not
       // reset unrelated snapshots, aliases, charts or theme preferences.

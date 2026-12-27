@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { createEmptyFilterOptions } from '../../lib/duckdbEngine';
 import { createDefaultFilters } from '../../lib/sqlQueryBuilder';
-import { createDefaultDropdownValue, resolveSearchEnter } from '../../lib/filterDropdownState';
+import { checkboxValue, createDefaultDropdownValue, resolveSearchEnter } from '../../lib/filterDropdownState';
 import { mediaPicker } from '../mediaPicker';
 
 it('clears only the irrelevant clock choice on applying Photos only and resets both on Clear', () => {
@@ -51,7 +51,7 @@ it('keeps a selected format editable if its only record is a virtual copy', () =
 });
 
 it('keeps a missing shoot editable and clears a shoot independently of formats', () => {
-  const filters = { ...createDefaultFilters(), shootName: 'Missing', fileFormats: ['RAW'] };
+  const filters = { ...createDefaultFilters(), shootNames: ['Missing', 'Another Missing'], fileFormats: ['RAW'] };
   const picker = mediaPicker(filters, {
     ...createEmptyFilterOptions(),
     mediaFacetRows: [{
@@ -61,17 +61,18 @@ it('keeps a missing shoot editable and clears a shoot independently of formats',
   const { sections, matching } = picker.deriveDraft(picker.value);
   expect(sections.at(-1)).toMatchObject({
     id: 'shoots',
+    unrestricted: { label: 'All shoots / folders' },
     options: expect.arrayContaining([
-      { value: '', label: 'All shoots / folders' },
       { value: 'all', label: 'all', count: 1 },
       { value: 'Missing', label: 'Missing (unavailable)', count: 0 },
+      { value: 'Another Missing', label: 'Another Missing (unavailable)', count: 0 },
     ]),
   });
   expect(matching).toBe(0);
   const shoots = createDefaultDropdownValue(sections).shoots;
-  expect(picker.apply({ ...picker.value, shoots })).toEqual({ ...filters, shootName: null });
-  const draft = { ...picker.value, shoots: { kind: 'radio' as const, value: 'all' } };
-  expect(picker.apply(draft)).toEqual({ ...filters, shootName: 'all' });
+  expect(picker.apply({ ...picker.value, shoots })).toEqual({ ...filters, shootNames: [] });
+  const draft = { ...picker.value, shoots: checkboxValue(['Missing', 'all'], false) };
+  expect(picker.apply(draft)).toEqual({ ...filters, shootNames: ['Missing', 'all'] });
   expect(picker.deriveDraft(draft).matching).toBe(1);
 });
 
@@ -85,5 +86,29 @@ it('keeps ambiguous format and folder search results open for an explicit choice
   const { sections } = picker.deriveDraft(picker.value);
   expect(resolveSearchEnter(sections, picker.value, 'RAW')).toEqual({
     applied: false, nextValue: picker.value,
+  });
+});
+
+it('explains the gap in video counts and why invalid dates include clock resets', () => {
+  const row = { format: 'MP4', shootName: 'Root', isVideo: true, isVirtualCopy: false };
+  const picker = mediaPicker({ ...createDefaultFilters(), media: 'videos' }, {
+    ...createEmptyFilterOptions(),
+    mediaFacetRows: [
+      { ...row, dateValid: true, clockReset: false, count: 8 },
+      { ...row, dateValid: true, clockReset: true, count: 3 },
+      { ...row, dateValid: false, clockReset: false, count: 1 },
+      { ...row, dateValid: true, clockReset: true, isVirtualCopy: true, count: 1 },
+    ],
+  }, true);
+  expect(picker.deriveDraft(picker.value)).toMatchObject({
+    matching: 8, warning: 'Video counts exclude 3 possible clock resets and 1 invalid date.',
+  });
+  const clocks = { ...picker.value, clockResets: { kind: 'toggle' as const, checked: true } };
+  expect(picker.deriveDraft(clocks)).toMatchObject({
+    matching: 11, warning: 'Video counts exclude 1 invalid date.',
+  });
+  const invalid = { ...picker.value, invalidDates: { kind: 'toggle' as const, checked: true } };
+  expect(picker.deriveDraft(invalid)).toMatchObject({
+    matching: 12, warning: expect.stringContaining('Year charts can reach back to 1904 or 1970'),
   });
 });

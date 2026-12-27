@@ -1,32 +1,72 @@
-import { toggleYearFilter } from '../../lib/dateFilters';
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { formatDateRange, toggleYearFilter } from '../../lib/dateFilters';
+import { lazy, startTransition, Suspense, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
-import type { ExplorerChartConfig } from '../../types/photo';
+import type { ActivityDateRange, ExplorerChartConfig } from '../../types/photo';
 import {
   duckdbEngine,
-  type ExplorerRow,
-  type ParameterAverageRow,
-  type SourceSizeCoverage,
-  type SummaryKpis,
   EMPTY_SUMMARY_KPIS,
+  type ParameterAverageRow,
 } from '../../lib/duckdbEngine';
-import { buildSeriesOption, heatmapAxisLabels } from '../../lib/chartOptions';
+import type { ChartColumn } from '../../lib/chartTable';
+import { heatmapAxisLabels } from '../../lib/chartOptions';
 import { dashboardViews } from '../../lib/chartViews';
 import { MEDIA_NOUNS } from '../../lib/metricPresentation';
 import {
   formatBytes,
+  formatEditDuration,
   formatPercentSigFigs,
 } from '../../lib/snapshotMeta';
+import { ChartTable } from '../ChartTable';
 import { ChartViewSwitch } from '../ChartViewSwitch';
 import { EChartCard } from '../EChart';
-import { PanelCard } from '../PanelCard';
+import { PanelCard, usePanelFullscreen } from '../PanelCard';
 import { perfMonitor } from '../../lib/perfMonitor';
 import { COLOR_LABEL_FILTER_HINT, toggleColorLabelFilter } from './colorLabelFilter';
 import { activityViews, yearViews } from './dashboardChartViews';
 import { DashboardScaleSwitch } from './DashboardScaleSwitch';
 import { countLabel } from './kpiText';
+import { RatingsDistributionCard, useRatingsDistribution, type RatingsDistributionSettings } from './RatingsDistributionCard';
 import type { DashboardProps } from './types';
 import { useDashboardChart } from './useDashboardChart';
+import { useDashboardQuery, type DashboardQueryStatus } from './useDashboardQuery';
+import { KpiDetail, KpiValue } from './DashboardKpi';
+
+const ActivityCalendarCard = lazy(() =>
+  import('../ActivityCalendarCard').then(module => ({ default: module.ActivityCalendarCard }))
+);
+const ACTIVITY_CHART_HEIGHT = 340;
+
+function ParameterAveragesTable({ rows, mediaLabel }: { rows: readonly ParameterAverageRow[]; mediaLabel: string }) {
+  const columns: ChartColumn<ParameterAverageRow>[] = [
+    { id: 'year', label: 'Year', numeric: true, value: row => Number(row.year) },
+    { id: 'items', label: mediaLabel, numeric: true, value: row => row.photos },
+    { id: 'aperture', label: 'Avg Aperture', numeric: true, value: row => row.avg_aperture },
+    { id: 'iso', label: 'Avg ISO', numeric: true, value: row => row.avg_iso },
+    { id: 'focal-length', label: 'Avg Focal Length (35mm)', numeric: true, value: row => row.avg_focal_length_35mm },
+    {
+      id: 'sources', label: '35mm sources (EXIF / Database / Override)', shortLabel: 'EXIF / Database / Override', numeric: true,
+      value: row => row.focal35Native + row.focal35Database + row.focal35Override,
+      filterHint: 'Compare the total across EXIF, Database and Override.',
+    },
+  ];
+  return (
+    <ChartTable key={mediaLabel} rows={rows} columns={columns} label="Parameter Averages by Year"
+      renderRow={row => (
+        <tr key={row.year}>
+          <td>{row.year}</td>
+          <td className="num">{row.photos.toLocaleString()}</td>
+          <td className="num">{row.avg_aperture !== null ? `f/${row.avg_aperture.toFixed(1)}` : '—'}</td>
+          <td className="num">{row.avg_iso !== null ? row.avg_iso.toLocaleString() : '—'}</td>
+          <td className="num">{row.avg_focal_length_35mm !== null ? `${row.avg_focal_length_35mm.toFixed(1)} mm` : '—'}</td>
+          <td className="num">
+            {row.focal35Native.toLocaleString()} / {row.focal35Database.toLocaleString()} /{' '}
+            {row.focal35Override.toLocaleString()}
+          </td>
+        </tr>
+      )}
+    />
+  );
+}
 
 const HOUR_CONFIG: ExplorerChartConfig = {
   chartType: 'area',
@@ -37,17 +77,6 @@ const HOUR_CONFIG: ExplorerChartConfig = {
   topN: 24,
   sortOrder: 'dim_asc',
   hideUnknown: true,
-};
-
-const RATING_CONFIG: ExplorerChartConfig = {
-  chartType: 'bar',
-  xDim: 'rating',
-  yDim: 'month',
-  breakdownDim: 'none',
-  metric: 'count',
-  topN: 10,
-  sortOrder: 'dim_asc',
-  hideUnknown: false,
 };
 
 const PICK_CONFIG: ExplorerChartConfig = {
@@ -74,114 +103,52 @@ const COLOR_LABEL_CONFIG: ExplorerChartConfig = {
 
 type YearCameraMode = 'stacked_bar' | 'stacked_bar_100';
 
-interface OverviewDashboardProps extends DashboardProps {
+interface OverviewDashboardProps extends DashboardProps, RatingsDistributionSettings {
   yearCameraMode: YearCameraMode;
   onChangeYearCameraMode: (mode: YearCameraMode) => void;
   onOpenCatalogInfo: () => void;
   tabHref: (tab: 'gear' | 'travel' | 'develop' | 'culling') => string;
 }
 
+const loadSummary = (filters: DashboardProps['filters']) => duckdbEngine.querySummaryKpis(filters);
+const loadEditTime = (filters: DashboardProps['filters']) => duckdbEngine.querySelectionEditTime(filters);
+const loadParameters = (filters: DashboardProps['filters']) => duckdbEngine.queryParameterAverages(filters);
+const loadSourceSizes = (filters: DashboardProps['filters']) => duckdbEngine.querySourceSizeCoverage(filters);
+const EDIT_TIME_HINT = 'Estimated from gaps up to 2 minutes between Develop actions for selected photos. Dates show recorded Develop actions in UTC.';
+
+function KpiDateDetail({ query, from, to, missing }: ActivityDateRange & { query: DashboardQueryStatus; missing: string }) {
+  const full = from && to ? formatDateRange(from, to, 'bounds') : missing;
+  const compact = from && to && from.slice(0, 4) !== to.slice(0, 4) ? formatDateRange(from, to, 'months') : null;
+  return (
+    <KpiDetail query={query} className="kpi-date-range" title={compact ? full : undefined}>
+      {compact ? <>
+        <span className="kpi-date-exact">{full}</span>
+        <span className="kpi-date-compact" aria-hidden="true">{compact}</span>
+      </> : full}
+    </KpiDetail>
+  );
+}
+
 export function OverviewDashboard({
   yearCameraMode,
   onChangeYearCameraMode,
+  excludeUnrated,
+  onChangeExcludeUnrated,
   filters,
   theme,
   metadata,
   onOpenCatalogInfo,
   tabHref,
   onCrossFilter,
-  onOpenInExplorer,
+  onOpenInExplorer, onAddToDashboard,
   viewSelections,
   onSelectView,
 }: OverviewDashboardProps) {
-  const [summary, setSummary] = useState<{ filters: typeof filters; kpis: SummaryKpis } | null>(null);
-  const kpis = summary?.kpis ?? EMPTY_SUMMARY_KPIS;
-  const [hourRows, setHourRows] = useState<ExplorerRow[]>([]);
-  const [ratingRows, setRatingRows] = useState<ExplorerRow[]>([]);
-  const [pickRows, setPickRows] = useState<ExplorerRow[]>([]);
-  const [colorRows, setColorRows] = useState<ExplorerRow[]>([]);
-  const [paramRows, setParamRows] = useState<ParameterAverageRow[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const coverageLoading = loading || (!error && summary?.filters !== filters);
+  const summary = useDashboardQuery(filters, loadSummary);
+  const kpis = summary.data ?? EMPTY_SUMMARY_KPIS;
   const bootMarkedRef = useRef(false);
-  const coverageRef = useRef<HTMLDivElement>(null);
-  const [coverageVisible, setCoverageVisible] = useState(false);
-  const [sizes, setSizes] = useState<{ filters: typeof filters; result: SourceSizeCoverage | null } | null>(null);
-
-  useEffect(() => {
-    const panel = coverageRef.current;
-    if (!panel) return;
-    const observer = new IntersectionObserver(entries => {
-      setCoverageVisible(entries.some(entry => entry.isIntersecting));
-    });
-    observer.observe(panel);
-    return () => observer.disconnect();
-  }, []);
-
-  useEffect(() => {
-    if (!coverageVisible || sizes?.filters === filters) return;
-    let cancelled = false;
-    duckdbEngine.querySourceSizeCoverage(filters)
-      .then(result => {
-        if (!cancelled) setSizes({ filters, result });
-      })
-      .catch(() => {
-        if (!cancelled) setSizes({ filters, result: null });
-      });
-    return () => { cancelled = true; };
-  }, [coverageVisible, filters, sizes?.filters]);
   const mediaLabel = MEDIA_NOUNS[filters.media];
   const shotsLabel = filters.media === 'photos' ? 'Shots' : mediaLabel;
-
-  useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    setError(null);
-    const perfOn = perfMonitor.isEnabled();
-    const endOverviewQueries = perfOn
-      ? perfMonitor.start('ui', 'dashboard:overview:queries')
-      : null;
-
-    Promise.all([
-      duckdbEngine.querySummaryKpis(filters),
-      duckdbEngine.queryExplorer(HOUR_CONFIG, filters),
-      duckdbEngine.queryExplorer(RATING_CONFIG, filters),
-      duckdbEngine.queryExplorer(PICK_CONFIG, filters),
-      duckdbEngine.queryExplorer(COLOR_LABEL_CONFIG, filters),
-      duckdbEngine.queryParameterAverages(filters),
-    ])
-      .then(
-        ([
-          kpis,
-          hrRows,
-          rtRows,
-          pkRows,
-          clRows,
-          paRows,
-        ]) => {
-          if (cancelled) return;
-          endOverviewQueries?.();
-          setSummary({ filters, kpis });
-          setHourRows(hrRows);
-          setRatingRows(rtRows);
-          setPickRows(pkRows);
-          setColorRows(clRows);
-          setParamRows(paRows);
-          setLoading(false);
-        }
-      )
-      .catch((err: unknown) => {
-        if (cancelled) return;
-        endOverviewQueries?.({ error: true });
-        setError(err instanceof Error ? err.message : String(err));
-        setLoading(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [filters]);
 
   const yearActive = viewSelections?.years ?? 0;
   const yearConfig = useMemo(
@@ -196,52 +163,70 @@ export function OverviewDashboard({
     [filters.media, activityActive]
   );
   const activityChart = useDashboardChart(activityConfig, filters, theme);
+  const activityFullscreen = usePanelFullscreen();
+  const isCalendar = activityConfig.chartType === 'calendar';
+  const activityTitle = isCalendar ? 'Activity Calendar' : 'Shooting Activity: Year × Month';
+  const activitySwitch = (
+    <ChartViewSwitch
+      config={activityConfig} ariaLabel="Shooting activity view"
+      onSelect={index => startTransition(() => onSelectView?.('activity', index))}
+    />
+  );
 
+  const hours = useDashboardChart(HOUR_CONFIG, filters, theme, { fillClockHours: true });
+  const ratings = useRatingsDistribution({ filters, theme }, excludeUnrated);
+  const picks = useDashboardChart(PICK_CONFIG, filters, theme);
+  const colors = useDashboardChart(COLOR_LABEL_CONFIG, filters, theme);
+  const parameters = useDashboardQuery(filters, loadParameters);
+  const coverageRef = useRef<HTMLDivElement>(null);
+  const [sizeSelection, setSizeSelection] = useState<DashboardProps['filters']>();
+  const hasItems = kpis.totalShots > 0;
   useEffect(() => {
-    if (loading || error || yearChart.loading || yearChart.issue ||
-        activityChart.loading || activityChart.issue || bootMarkedRef.current ||
-        !perfMonitor.isEnabled()) return;
+    if (!hasItems || sizeSelection === filters || !coverageRef.current) return;
+    if (typeof IntersectionObserver === 'undefined') {
+      setSizeSelection(filters);
+      return;
+    }
+    // Load the selection once it becomes visible. Scrolling away while the
+    // query runs does not cancel it or require another read when returning.
+    let current = true;
+    const observer = new IntersectionObserver(entries => {
+      if (!current || !entries.some(entry => entry.isIntersecting)) return;
+      setSizeSelection(filters);
+      observer.disconnect();
+    }, { rootMargin: '120px 0px' });
+    observer.observe(coverageRef.current);
+    return () => {
+      current = false;
+      observer.disconnect();
+    };
+  }, [filters, hasItems, sizeSelection]);
+  const sizes = useDashboardQuery(filters, loadSourceSizes, sizeSelection === filters);
+  const editTime = useDashboardQuery(filters, loadEditTime);
+  const paramRows = parameters.data ?? [];
+
+  const bootReady = !summary.loading && !summary.failed && !editTime.loading && !editTime.failed
+    && !parameters.loading && !parameters.failed
+    && [yearChart, activityChart, hours, ratings, picks, colors].every(chart => !chart.loading && !chart.issue);
+  useEffect(() => {
+    if (!bootReady || bootMarkedRef.current || !perfMonitor.isEnabled()) return;
     bootMarkedRef.current = true;
     requestAnimationFrame(() => perfMonitor.markBootDone());
-  }, [loading, error, yearChart.loading, yearChart.issue, activityChart.loading, activityChart.issue]);
+  }, [bootReady]);
 
-  const hourOption = useMemo(
-    () => buildSeriesOption({ ...HOUR_CONFIG, media: filters.media }, hourRows, theme),
-    [hourRows, theme, filters.media]
-  );
-
-  const ratingOption = useMemo(
-    () => buildSeriesOption({ ...RATING_CONFIG, media: filters.media }, ratingRows, theme),
-    [ratingRows, theme, filters.media]
-  );
-
-  const pickOption = useMemo(
-    () => buildSeriesOption({ ...PICK_CONFIG, media: filters.media }, pickRows, theme),
-    [pickRows, theme, filters.media]
-  );
-
-  const colorOption = useMemo(
-    () => buildSeriesOption({ ...COLOR_LABEL_CONFIG, media: filters.media }, colorRows, theme),
-    [colorRows, theme, filters.media]
-  );
-
-  const yearSpanLabel =
-    kpis.minYear !== null && kpis.maxYear !== null
-      ? kpis.minYear === kpis.maxYear
-        ? String(kpis.minYear)
-        : `${kpis.minYear}–${kpis.maxYear}`
-      : '—';
+  const edit = editTime.data;
+  const missingEditDates = filters.media === 'videos' ? 'Photos only' : edit?.seconds != null ? 'No edit dates' : 'No edit history';
+  const editHintId = useId();
 
   const unit = filters.media === 'photos' ? 'shot' : filters.media === 'videos' ? 'video' : 'item';
   const perDay = kpis.shootingDays ? Math.round(10 * kpis.datedCount / kpis.shootingDays) / 10 : null;
-  const selectionLabel = !coverageLoading && !error && kpis.totalShots > 0
+  const selectionLabel = summary.data && kpis.totalShots > 0
     ? countLabel(kpis.totalShots, `selected ${filters.media === 'photos' ? 'photo' : unit}`)
     : 'Current selection';
   const timedPhotos = kpis.timedEditCount === null || kpis.stillCount === 0 ? undefined
     : kpis.stillCount === kpis.totalShots ? countLabel(kpis.timedEditCount, 'photo')
       : `${kpis.timedEditCount.toLocaleString()} of ${countLabel(kpis.stillCount, 'photo')}`;
-  const matchingSizes = sizes?.filters === filters ? sizes : null;
-  const sourceSizes = matchingSizes?.result;
+  const sourceSizes = sizes.data;
   const sizedFiles = sourceSizes?.knownFiles
     ? sourceSizes.knownFiles === kpis.totalShots ? countLabel(sourceSizes.measuredFiles, 'file')
       : `${sourceSizes.measuredFiles.toLocaleString()} of ${countLabel(sourceSizes.knownFiles, 'file')}`
@@ -259,17 +244,6 @@ export function OverviewDashboard({
     handleYearClick({ name: years[Number(value[0])] });
   };
 
-  const handleRatingClick = ({ name }: { name: string }) => {
-    if (name === 'Unrated') {
-      onCrossFilter({ minRating: 0 });
-      return;
-    }
-    const match = /^([1-5])\b/.exec(name);
-    if (!match) return;
-    const rating = Number(match[1]);
-    onCrossFilter({ minRating: filters.minRating === rating ? 0 : rating });
-  };
-
   const handlePickClick = ({ name }: { name: string }) => {
     const mapped =
       name === 'Picked'
@@ -285,60 +259,55 @@ export function OverviewDashboard({
 
   const yearBreakdown = yearConfig.breakdownDim === 'camera_brand' ? 'Camera Brand'
     : yearConfig.breakdownDim === 'sensor_format' ? 'Sensor Format' : 'Camera Model';
-  const yearSubtitle = yearConfig.breakdownDim === 'camera_brand' ? 'Top 10 camera brands by volume'
-    : yearConfig.breakdownDim === 'sensor_format' ? 'Top 10 sensor formats by volume'
-      : 'Top 10 camera models by volume';
+  const yearSubtitle = `Top ${yearConfig.topN} ${yearBreakdown.toLowerCase()}s by volume`;
 
   return (
     <>
-      {error && <div className="error-banner">{error}</div>}
-
-      <section className="kpi-grid" aria-label="Catalog Summary KPIs">
-        <article className="kpi-card">
+      <section className="kpi-grid" aria-label="Catalog Summary KPIs" aria-busy={summary.loading || editTime.loading}>
+        <article className="kpi-card kpi-dated-card">
           <span className="kpi-label">
             Total {shotsLabel}
           </span>
-          <span className="kpi-value">{kpis.totalShots.toLocaleString()}</span>
-          <span className="kpi-sub">{yearSpanLabel}</span>
-        </article>
-        <article className="kpi-card">
-          <span className="kpi-label">Picked</span>
-          <span className="kpi-value">{kpis.pickedCount.toLocaleString()}</span>
-          <span className="kpi-sub">
-            {kpis.totalShots ? `${formatPercentSigFigs(kpis.pickedCount, kpis.totalShots, 3)} pick rate` : 'No matching items'}
-          </span>
-        </article>
-        <article className="kpi-card">
-          <span className="kpi-label">Camera Models</span>
-          <span className="kpi-value">{kpis.camerasCount.toLocaleString()}</span>
-          <span className="kpi-sub">{countLabel(kpis.cameraBrandsCount, 'brand')}</span>
-        </article>
-        <article className="kpi-card">
-          <span className="kpi-label">Lenses</span>
-          <span className="kpi-value">{kpis.lensesCount.toLocaleString()}</span>
-          <span className="kpi-sub">{countLabel(kpis.lensBrandsCount, 'brand')}</span>
-        </article>
-        <article className="kpi-card">
-          <span className="kpi-label">Countries</span>
-          <span className="kpi-value">{kpis.countriesCount.toLocaleString()}</span>
-          <span className="kpi-sub">{countLabel(kpis.citiesCount, 'city name')}</span>
+          <KpiValue query={summary}>{kpis.totalShots.toLocaleString()}</KpiValue>
+          <KpiDateDetail query={summary} from={kpis.firstCaptureDate} to={kpis.lastCaptureDate} missing="No capture dates" />
         </article>
         <article className="kpi-card">
           <span className="kpi-label">Shooting Days</span>
-          <span className="kpi-value">{kpis.shootingDays.toLocaleString()}</span>
-          <span className="kpi-sub">{perDay === null ? 'No dates' : `${countLabel(perDay, unit)}/day`}</span>
+          <KpiValue query={summary}>{kpis.shootingDays.toLocaleString()}</KpiValue>
+          <KpiDetail query={summary}>{perDay === null ? 'No dates' : `${countLabel(perDay, unit)}/day`}</KpiDetail>
         </article>
         <article className="kpi-card">
-          <span className="kpi-label">Median ISO</span>
-          <span className="kpi-value">
-            {kpis.medianIso !== null ? kpis.medianIso.toLocaleString() : '—'}
-          </span>
-          <span className="kpi-sub">{countLabel(kpis.isoCount, 'reading')}</span>
+          <span className="kpi-label">Camera Models</span>
+          <KpiValue query={summary}>{kpis.camerasCount.toLocaleString()}</KpiValue>
+          <KpiDetail query={summary}>{countLabel(kpis.cameraBrandsCount, 'brand')}</KpiDetail>
+        </article>
+        <article className="kpi-card">
+          <span className="kpi-label">Lenses</span>
+          <KpiValue query={summary}>{kpis.lensesCount.toLocaleString()}</KpiValue>
+          <KpiDetail query={summary}>{countLabel(kpis.lensBrandsCount, 'brand')}</KpiDetail>
+        </article>
+        <article className="kpi-card">
+          <span className="kpi-label">Countries</span>
+          <KpiValue query={summary}>{kpis.countriesCount.toLocaleString()}</KpiValue>
+          <KpiDetail query={summary}>{countLabel(kpis.citiesCount, 'city name')}</KpiDetail>
+        </article>
+        <article className="kpi-card">
+          <span className="kpi-label">Picked</span>
+          <KpiValue query={summary}>{kpis.pickedCount.toLocaleString()}</KpiValue>
+          <KpiDetail query={summary}>
+            {kpis.totalShots ? `${formatPercentSigFigs(kpis.pickedCount, kpis.totalShots, 3)} pick rate` : 'No matching items'}
+          </KpiDetail>
         </article>
         <article className="kpi-card">
           <span className="kpi-label">Edited %</span>
-          <span className="kpi-value">{kpis.totalShots ? `${kpis.editedPct.toFixed(1)}%` : '—'}</span>
-          <span className="kpi-sub">{kpis.editedCount.toLocaleString()} edited</span>
+          <KpiValue query={summary}>{kpis.totalShots ? `${kpis.editedPct.toFixed(1)}%` : '—'}</KpiValue>
+          <KpiDetail query={summary}>{kpis.editedCount.toLocaleString()} edited</KpiDetail>
+        </article>
+        <article className="kpi-card kpi-dated-card" aria-describedby={editHintId} title={EDIT_TIME_HINT}>
+          <span className="kpi-label">Edit time</span>
+          <KpiValue query={editTime}>{edit?.seconds === 0 ? '0s' : formatEditDuration(edit?.seconds ?? null)}</KpiValue>
+          <KpiDateDetail query={editTime} from={edit?.from ?? null} to={edit?.to ?? null} missing={missingEditDates} />
+          <span id={editHintId} className="visually-hidden">{EDIT_TIME_HINT}</span>
         </article>
       </section>
 
@@ -365,74 +334,86 @@ export function OverviewDashboard({
           }
           onPointClick={handleYearClick}
           onOpenInExplorer={() => onOpenInExplorer(yearConfig)}
+          onAddToDashboard={onAddToDashboard?.(yearConfig)}
         />
 
-        <EChartCard
-          className="col-6"
-          title="Shooting Activity: Year × Month"
-          subtitle={activityConfig.metric === 'distinct_days'
-            ? 'Distinct local capture dates per month · click a cell to filter year'
-            : 'Monthly cadence across years · click a cell to filter year'}
-          option={activityChart.option}
-          height={340}
-          loading={activityChart.loading}
-          emptyMessage={activityChart.issue ??
-            (!activityChart.loading && activityChart.heatCells.length === 0 ? `No dated ${mediaLabel.toLowerCase()}` : undefined)}
-          headerRight={
-            <ChartViewSwitch
-              config={activityConfig} ariaLabel="Shooting activity measure"
-              onSelect={index => onSelectView?.('activity', index)}
-            />
-          }
-          onPointClick={handleHeatmapClick}
-          onOpenInExplorer={() => onOpenInExplorer(activityConfig)}
-        />
+        <div className="col-6 overview-activity-chart" data-chart-view-owner>
+          <Suspense fallback={
+            <EChartCard title={activityTitle} fullscreen={activityFullscreen} headerRight={activitySwitch}
+              height={ACTIVITY_CHART_HEIGHT} option={{}} emptyMessage="Loading activity…" />
+          }>
+            {isCalendar ? (
+              <ActivityCalendarCard
+                title={activityTitle} config={activityConfig} filters={filters} theme={theme}
+                fullscreen={activityFullscreen} headerRight={activitySwitch} height={ACTIVITY_CHART_HEIGHT}
+                onCrossFilter={onCrossFilter}
+                onOpenInExplorer={change => onOpenInExplorer({ ...activityConfig, ...change })}
+                onAddToDashboard={onAddToDashboard && ((change, title, trigger) =>
+                  onAddToDashboard({ ...activityConfig, ...change })(title, trigger))}
+              />
+            ) : (
+              <EChartCard
+                title={activityTitle} fullscreen={activityFullscreen}
+                subtitle={activityConfig.metric === 'distinct_days'
+                  ? 'Distinct local capture dates per month · click a cell to filter year'
+                  : 'Monthly cadence across years · click a cell to filter year'}
+                option={activityChart.option}
+                height={ACTIVITY_CHART_HEIGHT}
+                loading={activityChart.loading}
+                emptyMessage={activityChart.issue ??
+                  (!activityChart.loading && activityChart.heatCells.length === 0 ? `No dated ${mediaLabel.toLowerCase()}` : undefined)}
+                headerRight={activitySwitch}
+                onPointClick={handleHeatmapClick}
+                onOpenInExplorer={() => onOpenInExplorer(activityConfig)}
+                onAddToDashboard={onAddToDashboard?.(activityConfig)}
+              />
+            )}
+          </Suspense>
+        </div>
 
         <EChartCard
           className="col-6"
           title="Shooting Cadence by Hour of Day"
           subtitle="Local time · the median wraps across midnight for spans under 12 hours"
-          option={hourOption}
+          option={hours.option}
           height={340}
-          loading={loading}
-          emptyMessage={!loading && hourRows.length === 0 ? 'No hourly timestamps' : undefined}
+          loading={hours.loading}
+          emptyMessage={hours.issue ?? (!hours.loading && hours.rows.length === 0 ? 'No hourly timestamps' : undefined)}
           onOpenInExplorer={() => onOpenInExplorer(HOUR_CONFIG)}
+          onAddToDashboard={onAddToDashboard?.(HOUR_CONFIG)}
         />
 
-        <EChartCard
+        <RatingsDistributionCard
           className="col-4"
-          title="Ratings Distribution"
-          subtitle="Click a bar to set minimum star rating"
-          option={ratingOption}
-          height={300}
-          loading={loading}
-          emptyMessage={!loading && ratingRows.length === 0 ? 'No rating data' : undefined}
-          onPointClick={handleRatingClick}
-          onOpenInExplorer={() => onOpenInExplorer(RATING_CONFIG)}
+          filters={filters} ratings={ratings} onCrossFilter={onCrossFilter}
+          onOpenInExplorer={onOpenInExplorer} onAddToDashboard={onAddToDashboard}
+          onChangeExcludeUnrated={onChangeExcludeUnrated}
         />
 
         <EChartCard
           className="col-4"
           title="Pick / Reject Flags"
           subtitle="Click a slice to filter pick status"
-          option={pickOption}
+          option={picks.option}
           height={300}
-          loading={loading}
-          emptyMessage={!loading && pickRows.length === 0 ? 'No flag data' : undefined}
+          loading={picks.loading}
+          emptyMessage={picks.issue ?? (!picks.loading && picks.rows.length === 0 ? 'No flag data' : undefined)}
           onPointClick={handlePickClick}
           onOpenInExplorer={() => onOpenInExplorer(PICK_CONFIG)}
+          onAddToDashboard={onAddToDashboard?.(PICK_CONFIG)}
         />
 
         <EChartCard
           className="col-4"
           title="Color Labels"
           subtitle={COLOR_LABEL_FILTER_HINT}
-          option={colorOption}
+          option={colors.option}
           height={300}
-          loading={loading}
-          emptyMessage={!loading && colorRows.length === 0 ? 'No color labels' : undefined}
+          loading={colors.loading}
+          emptyMessage={colors.issue ?? (!colors.loading && colors.rows.length === 0 ? 'No color labels' : undefined)}
           onPointClick={({ name }) => toggleColorLabelFilter(name, filters.colorLabels, onCrossFilter)}
           onOpenInExplorer={() => onOpenInExplorer(COLOR_LABEL_CONFIG)}
+          onAddToDashboard={onAddToDashboard?.(COLOR_LABEL_CONFIG)}
         />
 
         <PanelCard
@@ -440,49 +421,13 @@ export function OverviewDashboard({
           title="Parameter Averages by Year"
           subtitle="35mm equivalents use native EXIF where available, then a user crop factor or camera database estimate. Missing measurements are excluded."
         >
-          {paramRows.length === 0 && !loading ? (
-            <div style={{ padding: '24px 0', textAlign: 'center', color: 'var(--text-muted)' }}>
-              No yearly parameter data for the current filters.
+          {parameters.loading || parameters.failed || !paramRows.length ? (
+            <div role="status" style={{ padding: '24px 0', textAlign: 'center', color: 'var(--text-muted)' }}>
+              {parameters.loading ? 'Loading yearly parameters…' : parameters.failed
+                ? 'Unable to load yearly parameter data.' : 'No yearly parameter data for the current filters.'}
             </div>
           ) : (
-            <div className="table-wrap" role="region" aria-label="Parameter Averages by Year"
-              tabIndex={0} style={{ opacity: loading ? 0.6 : 1 }}>
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>Year</th>
-                    <th className="num">{mediaLabel}</th>
-                    <th className="num">Avg Aperture</th>
-                    <th className="num">Avg ISO</th>
-                    <th className="num">Avg Focal Length (35mm)</th>
-                    <th className="num">35mm sources (EXIF / Database / Override)</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {paramRows.map((row) => (
-                    <tr key={row.year}>
-                      <td>{row.year}</td>
-                      <td className="num">{row.photos.toLocaleString()}</td>
-                      <td className="num">
-                        {row.avg_aperture !== null ? `f/${row.avg_aperture.toFixed(1)}` : '—'}
-                      </td>
-                      <td className="num">
-                        {row.avg_iso !== null ? row.avg_iso.toLocaleString() : '—'}
-                      </td>
-                      <td className="num">
-                        {row.avg_focal_length_35mm !== null
-                          ? `${row.avg_focal_length_35mm.toFixed(1)} mm`
-                          : '—'}
-                      </td>
-                      <td className="num">
-                        {row.focal35Native.toLocaleString()} / {row.focal35Database.toLocaleString()} /{' '}
-                        {row.focal35Override.toLocaleString()}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <ParameterAveragesTable mediaLabel={mediaLabel} rows={paramRows} />
           )}
         </PanelCard>
 
@@ -499,10 +444,10 @@ export function OverviewDashboard({
             )
           }
         >
-          <div ref={coverageRef} className="completeness-results" aria-busy={coverageLoading}>
-            {error ? (
+          <div ref={coverageRef} className="completeness-results" aria-busy={summary.loading}>
+            {summary.failed ? (
               <p className="card-subtitle">Coverage unavailable.</p>
-            ) : coverageLoading ? (
+            ) : summary.loading ? (
               <p className="card-subtitle">Loading selection coverage…</p>
             ) : kpis.totalShots === 0 ? (
               <p className="card-subtitle">No matching items.</p>
@@ -554,7 +499,8 @@ export function OverviewDashboard({
                   href={tabHref('culling')}
                   available={sourceSizes?.measuredFiles ?? null}
                   total={sourceSizes?.knownFiles ?? 0}
-                  unavailable={!matchingSizes ? 'Loading…' : sourceSizes
+                  unavailable={sizes.failed ? 'Unable to load' : sizes.loading ? 'Loading…'
+                    : sizes.data === undefined ? 'Calculated when visible' : sourceSizes
                     ? 'No identified source files' : 'Unavailable'}
                   sub={sizedFiles && (sourceSizes?.bytes == null
                     ? sizedFiles : `${sizedFiles} · ${formatBytes(sourceSizes.bytes)}`)}

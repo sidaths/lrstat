@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { CalendarDays, Keyboard } from 'lucide-react';
-import { createDateFilters, formatDateFilter, formatDateRange } from '../lib/dateFilters';
+import { createDateFilters, formatDateFilter, formatDateRange, resolveDatePreset } from '../lib/dateFilters';
 import {
   getDateDraftError, parseDateEntry, pickCalendarDay,
   type DateRangeSectionConfig, type DateRangeSectionValue,
@@ -14,18 +14,27 @@ type DateEditor =
   | { kind: 'entry'; before: Range; draft: Range; text: string };
 const EMPTY: Range = { kind: 'date-range', from: null, to: null };
 
-function labelFor(range: Range) {
+export function dateRangeLabel(range: Range = EMPTY) {
   if (range.years?.length) return formatDateFilter(createDateFilters({ years: range.years }));
   if (range.pending) return `${formatDateRange(range.from, range.from)} → End date`;
-  return formatDateRange(range.from, range.to);
+  const { from, to } = dateBounds(range);
+  return formatDateRange(from, to);
 }
 
-function entryFor({ from, to }: Range) {
+function dateBounds(range: Range) {
+  if (!range.datePreset) return range;
+  const { dateFrom, dateTo } = resolveDatePreset(range.datePreset);
+  return { from: dateFrom, to: dateTo };
+}
+
+function entryFor(range: Range) {
+  const { from, to } = dateBounds(range);
   if (from === to) return from ?? '';
   return `${from ?? ''}..${to ?? ''}`;
 }
 
-export function DateRangeFields({ section, range = EMPTY, onChange }: {
+export function DateRangeFields({ section, range = EMPTY, onChange, initiallyOpen = false }: {
+  initiallyOpen?: boolean;
   section: DateRangeSectionConfig;
   range?: Range;
   onChange: (range: Range) => void;
@@ -33,7 +42,8 @@ export function DateRangeFields({ section, range = EMPTY, onChange }: {
   const id = useId();
   const fields = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
-  const [editor, setEditor] = useState<DateEditor | null>(null);
+  const [editor, setEditor] = useState<DateEditor | null>(() =>
+    initiallyOpen ? { kind: 'calendar', before: range } : null);
   const calendar = editor?.kind === 'calendar' ? editor : null;
   // Clear and the year presets replace the whole draft, ending text entry.
   const entry = editor?.kind === 'entry' && editor.draft === range ? editor : null;
@@ -76,7 +86,9 @@ export function DateRangeFields({ section, range = EMPTY, onChange }: {
     setEditor({ kind: 'entry', before: previous, draft: previous, text: entryFor(previous) });
   }
 
-  const label = entry ? '' : labelFor(range);
+  const label = entry ? '' : dateRangeLabel(range);
+  const bounds = dateBounds(range);
+  const calendarStart = calendar ? dateBounds(calendar.before) : bounds;
   return (
     <div ref={fields} className="date-range-fields"
       onKeyDown={e => {
@@ -98,7 +110,7 @@ export function DateRangeFields({ section, range = EMPTY, onChange }: {
           <input aria-label="Date or range" type="text" autoComplete="off" spellCheck={false}
             autoFocus onFocus={e => e.currentTarget.select()}
             aria-describedby={formatId} aria-invalid={!!getDateDraftError(range)}
-            placeholder="YYYY-MM-DD" value={entry.text}
+            placeholder="YYYY-MM-DD or YYYY-MM-DD..YYYY-MM-DD" value={entry.text}
             onChange={e => {
               const text = e.currentTarget.value;
               const draft = parseDateEntry(text);
@@ -121,8 +133,8 @@ export function DateRangeFields({ section, range = EMPTY, onChange }: {
       {entry && <div id={formatId} className="date-range-hint">YYYY-MM-DD or YYYY-MM-DD..YYYY-MM-DD</div>}
       {calendar && (
         <DateRangeCalendar id={calendarId}
-          {...dateRangeCalendarStart(section.minDate, section.maxDate, calendar.before.from, calendar.before.to)}
-          from={range.from} to={range.to} pending={!!range.pending}
+          {...dateRangeCalendarStart(section.minDate, section.maxDate, calendarStart.from, calendarStart.to)}
+          from={bounds.from} to={bounds.to} pending={!!range.pending}
           onSelect={date => {
             const next = pickCalendarDay(range, date);
             if (next.pending) onChange(next);

@@ -4,10 +4,12 @@ import { normalizeCatalogRow, type CatalogLookups } from '../../workers/lrcatSql
 import { catalogRow } from '../../workers/__tests__/catalogRow';
 import { createPhotoArrowAccumulator } from '../../workers/photoArrow';
 import type { DuckDbEngine } from '../duckdbEngine';
-import { lookupCountryByCoords } from '../geoLookup';
+import { lookupCountryMatch } from '../geoLookup';
 import { preloadTestCountryLookup } from './atlasFixture';
 import { clipEChartsViewportBounds, padBounds } from '../gpsMapUtils';
 import { createDefaultFilters } from '../sqlQueryBuilder';
+import { WORLD_PHOTO_MAP } from '../mapConfig';
+import { TOP_COUNTRIES_CONFIG } from '../../components/dashboards/dashboardChartViews';
 import { openAnalyticsCatalog } from './analyticsHarness';
 
 const lookups: CatalogLookups = {
@@ -43,25 +45,52 @@ it('preserves location evidence while filtering all GPS-inferred countries toget
   for (const entry of [land, coast, supplied, ocean]) encoder.append(entry);
   // An existing snapshot can record inference without saying how it was done.
   encoder.append({ ...land, id: 5, location_source: 'offline_gps' });
+  // @ts-expect-error A restored mixed snapshot can contain a null source.
+  encoder.append({ ...photo(6, null, null), location_source: null });
   const { engine, close } = await openAnalyticsCatalog(encoder.finish());
   try {
     const filters = createDefaultFilters();
     const rows = await engine.queryExplorer({
       chartType: 'pie', xDim: 'location_source', yDim: 'month', breakdownDim: 'none',
-      metric: 'count', topN: 5, sortOrder: 'dim_asc', hideUnknown: false,
+      metric: 'count', topN: 6, sortOrder: 'dim_asc', hideUnknown: false,
     }, filters);
     expect(rows.map(r => [r.x_val, r.row_count])).toEqual([
       ['Included in Lightroom', 1], ['GPS polygon match', 1], ['GPS coastal estimate', 1],
-      ['Filled by LRStat', 1], ['No Location Name', 1],
+      ['Filled by LRStat', 1], ['No Location Name', 1], ['Unknown', 1],
     ]);
     expect(await engine.queryLocationStats(filters)).toMatchObject({
-      total: 5, withGps: 5, offlineGpsFilled: 3, lightroomLocations: 1, noLocationName: 1,
+      total: 6, withGps: 5, offlineGpsFilled: 3, lightroomLocations: 1, noLocationName: 1,
     });
     const excluded = { ...filters, includeOfflineGps: false };
     expect((await engine.queryFilterOptions(excluded)).gpsCounts.offlineGps).toBe(3);
     expect(await engine.queryLocationStats(excluded)).toMatchObject({
-      total: 2, withGps: 2, offlineGpsFilled: 0, lightroomLocations: 1, noLocationName: 1,
+      total: 3, withGps: 2, offlineGpsFilled: 0, lightroomLocations: 1, noLocationName: 1,
     });
+  } finally {
+    close();
+  }
+});
+
+it('shares the full country population with the top 18 ranked bars', async () => {
+  const encoder = createPhotoArrowAccumulator();
+  for (let country = 1; country <= 60; country++) {
+    encoder.append({
+      ...photo(country, null, null),
+      country_raw: `Country ${String(country).padStart(2, '0')}`,
+    });
+  }
+  encoder.append({ ...photo(61, null, null), country_raw: 'Country 60' });
+  const { engine, close } = await openAnalyticsCatalog(encoder.finish());
+  try {
+    const filters = createDefaultFilters();
+    const full = await engine.queryExplorer(WORLD_PHOTO_MAP, filters);
+    const ranking = await engine.queryExplorer(TOP_COUNTRIES_CONFIG, filters);
+    expect(full).toHaveLength(60);
+    expect(full.slice(0, 18)).toEqual(ranking);
+    expect(ranking).toHaveLength(18);
+    expect(ranking[0]).toMatchObject({ x_val: 'Country 60', row_count: 2 });
+    expect(ranking.at(-1)).toMatchObject({ x_val: 'Country 17', row_count: 1 });
+    expect(full[18]).toMatchObject({ x_val: 'Country 18', row_count: 1 });
   } finally {
     close();
   }
@@ -231,10 +260,10 @@ describe('GPS analytics across the antimeridian', () => {
   });
 
   it('infers names from local land or nearby coast and leaves open ocean unnamed', () => {
-    expect(lookupCountryByCoords(-17.75, 178.45)).toBe('Fiji');
-    expect(lookupCountryByCoords(-16.82, -179.99)).toBe('Fiji');
-    expect(lookupCountryByCoords(50.75, -0.14)).toBe('United Kingdom');
-    expect(lookupCountryByCoords(0, 179)).toBeNull();
+    expect(lookupCountryMatch(-17.75, 178.45)?.country).toBe('Fiji');
+    expect(lookupCountryMatch(-16.82, -179.99)?.country).toBe('Fiji');
+    expect(lookupCountryMatch(50.75, -0.14)?.country).toBe('United Kingdom');
+    expect(lookupCountryMatch(0, 179)).toBeNull();
     expect(photo(20, -17.75, 178.45, { offline: false })).toMatchObject({
       has_gps: true, country_raw: 'Unknown', location_source: 'none',
     });

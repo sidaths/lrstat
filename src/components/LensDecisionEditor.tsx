@@ -10,8 +10,8 @@ import { LensChoices, type useLensChoices } from './LensChoices';
 import { items, message } from './reviewLabels';
 
 export type DecisionTarget =
-  | { row: LensReviewRow; decision?: LensDecision }
-  | { row?: LensReviewRow; decision: LensDecision };
+  | { row: LensReviewRow; decision?: LensDecision; suggestion?: { model: string; brand?: string } }
+  | { row?: LensReviewRow; decision: LensDecision; suggestion?: never };
 
 export function outcome(d: LensDecision) {
   if (d.unresolved) return 'Left unresolved';
@@ -30,6 +30,21 @@ export function decisionScope(d: LensDecision) {
   return (d.body || 'All bodies') + ' · ' + dates(d.from, d.to);
 }
 
+export function lensDecisionFields({ row, decision, suggestion }: DecisionTarget, profileName: string, rows: LensReviewRow[]) {
+  return {
+    name: profileName,
+    action: decision?.unresolved ? 'unresolved' : decision?.brand && !decision.model ? 'brand' : 'model',
+    model: decision?.model ?? suggestion?.model ?? '',
+    brand: decision?.brand ?? suggestion?.brand ?? '',
+    body: decision ? decision.body ?? '' : bodyOptions(row!, rows).single ?? '',
+    from: decision?.from ?? '',
+    to: decision?.to ?? '',
+    enabled: decision?.enabled ?? true,
+  };
+}
+
+export type LensDecisionFields = ReturnType<typeof lensDecisionFields>;
+
 type DecisionProps = {
   target: DecisionTarget;
   rows: LensReviewRow[];
@@ -39,26 +54,22 @@ type DecisionProps = {
   error: string;
   clearError: () => void;
   cancel: () => void;
-  save: (decisions: LensDecision[], label: string, name: string) => void;
+  fields: LensDecisionFields;
+  changeFields: (patch: Partial<LensDecisionFields>) => void;
+  canAdvance: boolean;
+  save: (decisions: LensDecision[], label: string, name: string, advance?: boolean) => void;
   edit: (d: LensDecision) => void;
 };
 
 export function LensDecisionEditor({ target: { row, decision }, profile, choices, rows, busy,
-  error, clearError, save, edit, cancel }: DecisionProps) {
+  error, clearError, fields, changeFields, canAdvance, save, edit, cancel }: DecisionProps) {
   const { cameraRaw, lensRaw } = decision ?? row!;
   const { total, single, known } = bodyOptions({ cameraRaw, lensRaw }, rows);
   const [id] = useState(() => decision?.id ?? crypto.randomUUID());
-  const [name, setName] = useState(profile.name);
-  const [action, setAction] = useState(decision?.unresolved ? 'unresolved'
-    : decision?.brand && !decision.model ? 'brand' : 'model');
-  const [model, setModel] = useState(decision?.model ?? '');
-  const [brand, setBrand] = useState(decision?.brand ?? '');
-  const [body, setBody] = useState(decision ? decision.body ?? '' : single ?? '');
-  const [from, setFrom] = useState(decision?.from ?? '');
-  const [to, setTo] = useState(decision?.to ?? '');
-  const [enabled, setEnabled] = useState(decision?.enabled ?? true);
+  const { name, action, model, brand, body, from, to, enabled } = fields;
   const [scopeOpen, setScopeOpen] = useState(!!(from || to));
   const form = useRef<HTMLFormElement>(null);
+  const nextButton = useRef<HTMLButtonElement>(null);
 
   // A previous response (even for the same scope after an intervening
   // edit) cannot authorize a save while the new count is pending.
@@ -110,7 +121,11 @@ export function LensDecisionEditor({ target: { row, decision }, profile, choices
       if (active && pane.contains(active)) active.scrollIntoView({ block: 'nearest' });
     };
     window.addEventListener('resize', reveal);
-    return () => window.removeEventListener('resize', reveal);
+    window.visualViewport?.addEventListener('resize', reveal);
+    return () => {
+      window.removeEventListener('resize', reveal);
+      window.visualViewport?.removeEventListener('resize', reveal);
+    };
   }, []);
   useLayoutEffect(() => {
     if (problem) form.current?.querySelector('[role="alert"]')?.scrollIntoView({ block: 'nearest' });
@@ -122,8 +137,11 @@ export function LensDecisionEditor({ target: { row, decision }, profile, choices
       if (!canSave) return;
       const next = decision ? profile.decisions.map(d => d.id === id ? draft : d) : [...other, draft];
       const label = !enabled ? 'Disabled ' + lensRaw : outcome(draft) + ' · ' + items(count!);
-      save(next, label, name.trim());
+      save(next, label, name.trim(), !!nextButton.current && (e.nativeEvent as SubmitEvent).submitter === nextButton.current);
     }}>
+    <div className="lens-editor-back">
+      <button type="button" className="btn btn-sm btn-ghost" disabled={busy} onClick={cancel}>Back to lenses</button>
+    </div>
     <div className="camera-editor-body">
       <div>
         <h4>{lensRaw}</h4>
@@ -136,43 +154,46 @@ export function LensDecisionEditor({ target: { row, decision }, profile, choices
       </div>
       {scopeOpen && <div className="lens-scope-fields">
         {canChooseBody && <label>Camera body
-          <select className="select" disabled={busy} value={body} onChange={e => setBody(e.target.value)}>
+          <select className="select" disabled={busy} value={body} onChange={e => changeFields({ body: e.target.value })}>
             <option value="">All bodies ({total.toLocaleString()})</option>
             {known.map(([serial, n]) => <option key={serial} value={serial}>{serial} ({n.toLocaleString()})</option>)}
             {decision?.body && !known.some(([s]) => s === decision.body) &&
               <option value={decision.body}>{decision.body} (0)</option>}
           </select>
         </label>}
-        {canChooseBody && <small>Body counts cover all dates.{missing > 0 && <> All bodies includes {items(missing)} without a serial.</>}</small>}
+        {canChooseBody && <small>Body labels are recorded camera serials. Counts cover all dates.
+          {missing > 0 && <> All bodies includes {items(missing)} without a serial.</>}</small>}
         <div className="lens-dates">
-          <label>From<input className="input" type="date" value={from} disabled={busy} onChange={e => setFrom(e.target.value)} /></label>
-          <label>Through<input className="input" type="date" value={to} disabled={busy} onChange={e => setTo(e.target.value)} /></label>
+          <label>From<input className="input" type="date" value={from} disabled={busy} onChange={e => changeFields({ from: e.target.value })} /></label>
+          <label>Through<input className="input" type="date" value={to} disabled={busy} onChange={e => changeFields({ to: e.target.value })} /></label>
         </div>
         <small>Both dates are inclusive. A date limit excludes undated items.</small>
       </div>}
       {conflict && <div className="lens-scope-warning" role="status">
         Overlaps {outcome(conflict)} · {decisionScope(conflict)}.
-        <div><button className="btn btn-sm" type="button" onClick={() => setScopeOpen(true)}>Narrow scope</button>{' '}
-          <button className="btn btn-sm" type="button" onClick={() => edit(conflict)}>Edit existing</button></div>
+        <div><button className="btn btn-sm" type="button" disabled={busy} onClick={() => setScopeOpen(true)}>Narrow scope</button>{' '}
+          <button className="btn btn-sm" type="button" disabled={busy} onClick={() => edit(conflict)}>Edit existing</button></div>
       </div>}
       {narrow && <div className="lens-scope-warning">Several lenses match. Choose a narrower body or date range, or leave this group unresolved.</div>}
       <div className="segmented" role="group" aria-label="Decision type">
         {Object.entries({ model: 'Assign model', brand: 'Brand only', unresolved: 'Leave unresolved' })
           .map(([value, title]) => <button key={value} type="button" aria-pressed={action === value}
-            disabled={busy} onClick={() => { clearError(); setAction(value); }}>{title}</button>)}
+            disabled={busy} onClick={() => { clearError(); changeFields({ action: value }); }}>{title}</button>)}
       </div>
       {action === 'unresolved'
         ? <p>Show the recorded description with an unknown brand. This saves a decision and stops further prompts for this scope.</p>
         : <LensChoices choices={choices} row={row} body={body} model={model} brand={brand} brandOnly={action === 'brand'}
-            onModel={v => { clearError(); setModel(v); }} onBrand={v => { clearError(); setBrand(v); }} disabled={busy} />}
+            onModel={v => { clearError(); changeFields({ model: v }); }}
+            onBrand={v => { clearError(); changeFields({ brand: v }); }} disabled={busy} />}
       {invalidModel && model.trim() && <small>Enter a model or choose Leave unresolved.</small>}
       {invalidBrand && brand.trim() && <small>Enter a brand or choose Leave unresolved.</small>}
       <details>
         <summary>Profile · {name}</summary>
-        <label>Profile name<input className="input" required disabled={busy} value={name} onChange={e => setName(e.target.value)} /></label>
+        <label>Profile name<input className="input" required disabled={busy} value={name}
+          onChange={e => changeFields({ name: e.target.value })} /></label>
       </details>
       {decision && <label><input type="checkbox" checked={enabled} disabled={busy}
-        onChange={e => setEnabled(e.target.checked)} /> Enable decision</label>}
+        onChange={e => changeFields({ enabled: e.target.checked })} /> Enable decision</label>}
     </div>
     <div className="lens-footer">
       {problem && <p role="alert" className="error-banner">{problem}</p>}
@@ -184,6 +205,7 @@ export function LensDecisionEditor({ target: { row, decision }, profile, choices
           onClick={() => save(other, 'Deleted ' + lensRaw, profile.name)}>Delete decision</button>}
         <button type="button" className="btn" disabled={busy} onClick={cancel}>Cancel</button>
         <button className="btn btn-primary" disabled={!canSave}>Save decision</button>
+        {canAdvance && <button ref={nextButton} className="btn btn-primary" disabled={!canSave}>Save and next</button>}
       </div>
     </div>
   </form>;

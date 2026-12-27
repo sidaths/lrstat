@@ -79,6 +79,15 @@ it('rejects mismatched ranges, inverted ranges, conflicting codes, converters an
     .toMatchObject([{ model: 'FE 70-200mm F4 G OSS' }]);
 });
 
+it('marks EF-S lenses as another mount on EF bodies and accepts EF lenses on EF-S bodies', () => {
+  const label = '35mm f/1.4';
+  expect(candidates(row({ lensRaw: label, mount: 'Canon EF-S' }), [], [canon]))
+    .toMatchObject([{ model: canon.model, otherMount: false }]);
+  const efS = { ...canon, mounts: ['Canon EF-S'] };
+  expect(candidates(row({ lensRaw: label, mount: 'Canon EF' }), [], [efS]))
+    .toMatchObject([{ model: efS.model, otherMount: true }]);
+});
+
 it('keeps the full Lensfun catalog independent of OSS evidence and saved decisions', () => {
   const target = row({ lensRaw: '70-200mm F4 OSS' });
   const sony = { brand: 'Sony', model: 'FE 70-200mm F4 G OSS', mounts: ['Sony E'] };

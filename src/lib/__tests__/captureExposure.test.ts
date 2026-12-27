@@ -1,6 +1,6 @@
 import { tableFromIPC, tableToIPC } from 'apache-arrow';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { COMPENSATION_VIEWS } from '../../components/dashboards/gearStats';
+import { compensationViews } from '../../components/dashboards/gearStats';
 import { createPhotoArrowAccumulator } from '../../workers/photoArrow';
 import { dashboardViews } from '../chartViews';
 import { createDefaultFilters } from '../sqlQueryBuilder';
@@ -8,9 +8,9 @@ import { openAnalyticsCatalog } from './analyticsHarness';
 import { createAnalyticsCatalog } from './fixtures/analyticsCatalog';
 
 const filters = createDefaultFilters();
-const year = dashboardViews(COMPENSATION_VIEWS);
-const program = dashboardViews(COMPENSATION_VIEWS, 1);
-const metering = dashboardViews(COMPENSATION_VIEWS, 2);
+const year = dashboardViews(compensationViews());
+const program = dashboardViews(compensationViews(), 1);
+const metering = dashboardViews(compensationViews(), 2);
 
 function catalog() {
   const encoder = createPhotoArrowAccumulator();

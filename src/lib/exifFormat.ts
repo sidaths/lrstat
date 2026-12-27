@@ -72,20 +72,6 @@ export const SENSOR_FORMAT_ORDER = [
   'Unknown',
 ] as const;
 
-/** Classifies a 35mm-relative sensor crop factor into a standard format bucket. */
-export function classifySensorFormat(cropFactor: number | null | undefined): string {
-  if (cropFactor === null || cropFactor === undefined || !Number.isFinite(cropFactor) || cropFactor <= 0) {
-    return 'Unknown';
-  }
-  if (cropFactor < 0.9) return 'Medium Format';
-  if (cropFactor <= 1.15) return 'Full Frame';
-  if (cropFactor <= 1.4) return 'APS-H';
-  if (cropFactor <= 1.75) return 'APS-C';
-  if (cropFactor <= 2.2) return 'Micro Four Thirds';
-  if (cropFactor <= 3.1) return '1-inch';
-  return 'Compact / Small';
-}
-
 /** Nominal durations for the labels and chart scale. */
 export const SHUTTER_BUCKET_LIMITS = [
   ['<=1/2000s', 1 / 2000],

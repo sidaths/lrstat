@@ -25,7 +25,12 @@ Advance the revision after success. A failed edit must leave the existing
 results usable. Filters, charts and the cleanup audit use the revision to
 discard old results, including results for the same file under old rules.
 Navigation owns the URL and history. The session supplies the fingerprint
-locally and never adds it to a shared link.
+locally and never adds it to a shared link. Explorer checks an in-place
+edit against its own saved card. The tab remembers the latest durable
+receipt for up to 32 edit sessions so older history entries can recover
+the correct baseline on reload. Visiting an entry also records its
+reconciled baseline in browser history. Other tabs still conflict when
+they change the expected card.
 
 When adding an analytics query, use `runRows`. It waits for the current
 cleanup to commit or roll back. Only queries building the transaction itself
@@ -49,7 +54,7 @@ explain which results are safe to reuse.
    its unit and displayed precision on both axes. A missing reading stays blank in a numeric CSV cell
    and appears as a dash in a table. Preserve the precision of the source
    aggregate when a dashboard rounds differently.
-4. Explorer and Custom Board share [the chart query](../src/components/useExplorerData.ts).
+4. Explorer and custom dashboards share [the chart query](../src/components/useExplorerData.ts).
    Include new data inputs in `useQueryConfig` and its dependencies.
    Keep display choices such as series order out of the query so that
    switching views can reuse the rows. The chart, table and CSV read
@@ -57,6 +62,33 @@ explain which results are safe to reuse.
 5. Add an independent result to `explorerBreakdown.test.ts`. It uses three
    known Canon photos from a year containing five photos. Exercise extra
    populations, missing values or non-additive behavior separately.
+
+## Dashboard workspace
+
+Workspace v5 keeps ordered `dashboards` and separate `dashboardNavigation`
+in the same local settings record. Board and card IDs survive renames and
+moves. Copies get new IDs. New workspaces have no custom dashboards.
+The fixed **Dashboards** action opens the manager and has no workspace or
+route ID. The [workspace store](../src/lib/workspaceStore.ts) migrates
+nonempty legacy chart lists to `custom`. A missing or empty legacy list
+creates no board. The first durable save writes the new format.
+Cleanup rule compatibility starts at version 4. The workspace version is
+independent of the Parquet snapshot schema.
+
+For partial imports, omitted sections keep their current values. An older
+chart list only changes the original Custom Board. If that board was
+deleted, a nonempty import recreates it under a unique name. An empty
+list clears an existing legacy board's charts. An import is rejected
+if a legacy card already belongs to another board.
+
+[Workspace publication](../src/lib/workspacePublication.ts) rereads the
+latest saved record under the lock. Board actions apply to current IDs,
+guard captured edit targets, and save card transfers in one write. Other
+tabs pick up changes to dashboards and navigation. Local and Drive exports
+read the latest locked workspace. Recovery keeps the original bytes until
+an explicit save and exports the staged edits while the temporary catalog
+is open. Run the workspace cases in `scripts/test-catalog.mjs` and
+`scripts/test-drive.mjs` with Chrome to exercise those paths.
 
 ## Dashboard views and maps
 

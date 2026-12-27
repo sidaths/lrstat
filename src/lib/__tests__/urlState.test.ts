@@ -1,10 +1,11 @@
 import { expect, it } from 'vitest';
-import { DEFAULT_VIEW_LABELS } from '../chartViews';
+import { DEFAULT_VIEW_LABELS, selectChartView } from '../chartViews';
 import {
   createNavigation, explorerPanelKey, filterKey, formatHash, formatViewLinkHash,
   parseUrlState, readSelectionFilters, type NavigationState,
 } from '../urlState';
-import { chartIssue, configureExplorer } from '../explorerRules';
+import { chartIssue, configureExplorer, editExplorer } from '../explorerRules';
+import { editExplorerChartType } from '../explorerSubjects';
 import { createDefaultFilters } from '../sqlQueryBuilder';
 
 function roundTrip(hash: string) {
@@ -14,6 +15,68 @@ function roundTrip(hash: string) {
   return state;
 }
 
+it('keeps heatmap axis limits and sort order independent across named views and legacy links', () => {
+  const source = parseUrlState('#/explorer?e.type=heatmap&e.x=city&e.y=year&e.sort=metric_desc').state;
+  expect(source.explorer.heatmapXOrder).toBeUndefined();
+  expect(source.explorer.heatmapYLimit).toBeUndefined();
+  const state = createNavigation();
+  state.tab = 'explorer';
+  state.explorer = {
+    ...source.explorer, chartType: 'heatmap', xDim: 'city', yDim: 'year',
+    heatmapXLimit: 12, heatmapYLimit: 4, heatmapXOrder: 'metric_desc', heatmapYOrder: 'dim_desc',
+    viewSwitch: {
+      active: 0, labels: ['Popular cities', 'Recent models'],
+      alternates: [{ ...source.explorer, chartType: 'heatmap', xDim: 'camera', yDim: 'year', heatmapYLimit: 7 }],
+    },
+  };
+  const { explorer } = roundTrip(formatHash(state));
+  expect(explorer).toMatchObject({
+    heatmapXLimit: 12, heatmapYLimit: 4, heatmapXOrder: 'metric_desc', heatmapYOrder: 'dim_desc',
+  });
+  const alternate = selectChartView(explorer, 1);
+  expect(alternate.heatmapYLimit).toBe(7);
+  expect(alternate.heatmapXLimit).toBeUndefined();
+  expect(alternate.heatmapYOrder).toBeUndefined();
+});
+
+it('defaults new doughnuts to Top 10 and Other while keeping legacy limits', () => {
+  const legacy = roundTrip('#/explorer?e.type=pie&e.x=city&e.top=all');
+  expect(legacy.explorer.topMode).toBe('all');
+  expect(legacy.explorer.pieRemainder).toBeUndefined();
+  const source = roundTrip('#/explorer?e.type=bar&e.x=city&e.by=none');
+  const created = editExplorerChartType(source.explorer, 'pie');
+  const restored = roundTrip(formatHash({ ...legacy, explorer: created })).explorer;
+  expect(restored).toMatchObject({ topN: 10, pieRemainder: true, sortOrder: 'metric_desc' });
+  expect(restored.topMode).not.toBe('all');
+  const timeline = editExplorerChartType({ ...source.explorer, xDim: 'year_month' }, 'pie');
+  expect(timeline).toMatchObject({ xTopN: 10, pieRemainder: true, sortOrder: 'metric_desc' });
+  const olderTimeline = roundTrip('#/explorer?e.type=pie&e.x=year_month');
+  expect(olderTimeline.explorer.xTopN).toBeUndefined();
+  const fromMean = editExplorerChartType({ ...source.explorer, metric: 'avg_iso' }, 'pie');
+  expect(editExplorer(fromMean, { metric: 'count' })).toMatchObject({ topN: 10, pieRemainder: true });
+});
+
+it.each([
+  ['e.type=bar&e.x=camera&e.by=lens&e.top=6&e.xtop=3', { topN: 3 }],
+  ['e.type=bar&e.x=camera&e.by=lens&e.top=6&e.xtop=70p', { topMode: 'percentile', topPercentile: 70 }],
+  ['e.type=bar&e.x=city&e.by=none&e.top=all', { topMode: 'all' }],
+  ['e.type=bar&e.x=year&e.by=camera&e.xtop=3', { xTopN: 3 }],
+  ['e.type=scatter&e.x=year_month&e.top=3', { xTopN: 3 }],
+] as const)('retains an explicit doughnut source limit from %s', (fields, limit) => {
+  const { explorer } = parseUrlState('#/explorer?' + fields + '&e.sort=dim_desc').state;
+  const converted = editExplorerChartType(explorer, 'pie');
+  expect(converted).toMatchObject({ ...limit, sortOrder: 'dim_desc' });
+  expect(converted.pieRemainder).toBeUndefined();
+});
+
+it('keeps an explicitly chosen Top 10 as a limit without adding Other', () => {
+  const { explorer } = roundTrip('#/explorer?e.type=bar&e.x=city&e.by=none&e.top=all');
+  const chosen = editExplorer(explorer, { topMode: 'count' });
+  const converted = editExplorerChartType(chosen, 'pie');
+  expect(converted).toMatchObject({ topMode: 'count', topN: 10, sortOrder: 'dim_asc' });
+  expect(converted.pieRemainder).toBeUndefined();
+});
+
 it('uses only fragments and keeps the default overview clean', () => {
   expect(roundTrip('')).toEqual(createNavigation());
   expect(roundTrip('#/gear').tab).toBe('gear');
@@ -22,18 +85,60 @@ it('uses only fragments and keeps the default overview clean', () => {
     .toBe('#/gear?country=Iceland,Japan');
 });
 
+it('round-trips cities in current and saved selections, including explicit none', () => {
+  const state = roundTrip("#/travel?country=Japan&city=Ann's+Town,Tokyo%2C+JP");
+  expect(state.filters.cities).toEqual(["Ann's Town", 'Tokyo, JP']);
+  expect(readSelectionFilters(filterKey(state.filters))).toEqual(state.filters);
+  const none = roundTrip('#/travel?none=city').filters;
+  expect(none.citiesMatchNone).toBe(true);
+  expect(readSelectionFilters(filterKey(none))).toEqual(none);
+});
+
+it('keeps relative dates through URL and saved filter round trips', () => {
+  const { filters } = roundTrip('#/overview?d.preset=last_12_months&country=Japan');
+  expect(filters).toMatchObject({ datePreset: 'last_12_months', dateFrom: null, dateTo: null });
+  expect(readSelectionFilters(filterKey(filters))).toEqual(filters);
+  expect(readSelectionFilters('d.preset=last_fortnight')).toBeNull();
+  expect(readSelectionFilters('d.preset=last_year&y=2025')).toBeNull();
+});
+
+it('keeps Develop KPI filters alongside independent Edits choices', () => {
+  const { filters } = roundTrip('#/develop?edit=yes&feat=cropped,masks&develop=ai_masks,merged');
+  expect(filters).toMatchObject({
+    editStatus: 'edited', editFeatures: ['cropped', 'masks'], developKpis: ['ai_masks', 'merged'],
+  });
+  expect(readSelectionFilters(filterKey(filters))).toEqual(filters);
+  expect(readSelectionFilters('develop=unknown')).toBeNull();
+});
+
 it('encodes punctuation inside list atoms and preserves personal labels exactly', () => {
   const state = createNavigation();
   const lens = 'RF 50mm, v2 + 1/2 & #=100% 🇮🇸';
   Object.assign(state.filters, {
-    lenses: [lens], cameraBrands: ['One', 'Two'], shootName: 'A+B, C?',
-    collection: 'a=b', keyword: '夜 %2C', excludedCameras: ["A's"], excludedLenses: ['v3'],
+    lenses: [lens], cameraBrands: ['One', 'Two'], shootNames: ['A+B, C?'],
+    collection: 'a=b', keywords: ['夜 %2C'], excludedCameras: ["A's"], excludedLenses: ['v3'],
   });
   const hash = formatHash(state);
   expect(hash).toContain('RF+50mm%2C+v2+%2B+1%2F2+%26+%23%3D100%25');
   expect(hash).toContain('lens.exclude=v3');
   expect(new URL('https://lrstat.com/' + hash).hash).toBe(hash);
   expect(roundTrip(hash)).toEqual(state);
+});
+
+it('round-trips repeated keywords and shoots without splitting legacy names on commas', () => {
+  const { state: { filters }, warning } = parseUrlState(
+    '#/travel?kw=A,+B&kw=A%2C+B&kw=O%27Brien%7C+Night&shoot=X%2BY&shoot=%22Park%2C+North%22&col=Print',
+  );
+  expect(warning).toBe(false);
+  expect(filters).toMatchObject({
+    keywords: ['A, B', "O'Brien| Night"], shootNames: ['"Park, North"', 'X+Y'], collection: 'Print',
+  });
+  expect(readSelectionFilters(filterKey(filters))).toEqual(filters);
+  expect(filterKey(filters)).toBe("kw=A%2C+B&kw=O'Brien%7C+Night&col=Print&shoot=%22Park%2C+North%22&shoot=X%2BY");
+  expect(readSelectionFilters('kw=A,+B&shoot=West,East')).toMatchObject({
+    keywords: ['A, B'], shootNames: ['West,East'],
+  });
+  expect(readSelectionFilters('kw=Known&kw=%00')).toBeNull();
 });
 
 it('retains population switches, mixed gear, selections and explicit none', () => {
@@ -247,6 +352,16 @@ it('handles active chart settings and never includes inactive state in a link', 
   expect(roundTrip('#/cleanup?v.field=crop').cleanup).toBe('cropFactor');
 });
 
+it('round-trips log shading in Travel and in either Explorer country map view', () => {
+  expect(roundTrip('#/travel?sample=1&v.map=gps&v.scale=log').travel.colorScale).toBe('log');
+  expect(roundTrip('#/explorer?e.type=world_map&e.x=country&e.scale=log').explorer.colorScale).toBe('log');
+  const alternate = roundTrip('#/explorer?e.view=2&e.alt.type=world_map&e.alt.x=country&e.alt.scale=log');
+  expect(alternate.explorer.viewSwitch?.alternates[0].colorScale).toBe('log');
+  const heatmap = parseUrlState('#/explorer?e.type=heatmap&e.scale=log');
+  expect(heatmap.warning).toBe(true);
+  expect(heatmap.state.explorer.colorScale).toBeUndefined();
+});
+
 it('excludes unrecognized metric names in either view from links', () => {
   const state = roundTrip('#/explorer?e.view=2&e.alt.m=keeper_rate');
   Object.assign(state.explorer, { metric: 'PRIVATE' });
@@ -438,6 +553,70 @@ it('distinguishes dashboard measures from temporary UI controls', () => {
     expect(hash).toContain('v.');
     roundTrip(hash);
   }
+});
+
+it('links individual Culling floors and shares a floor on supported Explorer rate views', () => {
+  expect(roundTrip('#/culling?v.cam=stars').cameraRateMinimum).toBeUndefined();
+  expect(roundTrip('#/culling?v.cam.min=1').cameraRateMinimum).toBe(1);
+  const culling = parseUrlState('#/culling?v.cam=stars&v.cam.min=50&v.lens.min=100').state;
+  expect(culling).toMatchObject({ cameraRate: 'rated_3_plus_rate', cameraRateMinimum: 50, lensRateMinimum: 100 });
+  const state = roundTrip('#/explorer?e.type=hbar&e.x=camera&e.by=none&e.m=pick_rate');
+  expect(state.explorer.minGroupSize).toBe(50);
+  for (const patch of [{ chartType: 'heatmap' }, { breakdownDim: 'year' }, { metric: 'count' }] as const) {
+    const explorer = editExplorer(state.explorer, patch);
+    expect(explorer.minGroupSize).toBeUndefined();
+    expect(formatHash({ ...state, explorer })).not.toContain('e.min');
+  }
+  for (const invalid of [
+    '#/culling?v.cam.min=0', '#/explorer?e.m=pick_rate&e.min=1.5', '#/explorer?e.type=heatmap&e.min=50',
+  ]) expect(parseUrlState(invalid).warning).toBe(true);
+});
+
+it('starts eligible Explorer views at 50 and preserves None in links and edits', () => {
+  const state = roundTrip('#/explorer?e.type=bar&e.x=city&e.by=none');
+  const rate = editExplorer(state.explorer, { metric: 'pick_rate' });
+  expect(rate.minGroupSize).toBe(50);
+  expect(roundTrip(formatHash({ ...state, explorer: rate })).explorer.minGroupSize).toBe(50);
+
+  const none = editExplorer(rate, { minGroupSize: 1 });
+  expect(editExplorer(none, { metric: 'rated_3_plus_rate' }).minGroupSize).toBe(1);
+  expect(roundTrip(formatHash({ ...state, explorer: none })).explorer.minGroupSize).toBe(1);
+  expect(formatHash({ ...state, explorer: none })).toContain('e.min=1');
+  expect(parseUrlState('#/explorer?e.type=scatter').state.explorer.minGroupSize).toBe(50);
+  expect(editExplorer(none, { chartType: 'scatter' }).minGroupSize).toBe(50);
+});
+
+it('keeps Unrated exclusion chart-local in Overview, Culling and Explorer links', () => {
+  for (const tab of ['overview', 'culling']) {
+    const state = roundTrip(`#/${tab}?r=0&v.rated=1`);
+    expect(state.ratingsExcludeUnrated).toBe(true);
+    expect(state.filters.ratings).toEqual([0]);
+  }
+  const state = roundTrip('#/explorer?e.type=bar&e.rated=1&e.x=rating&e.by=none');
+  expect(state.explorer.excludeUnrated).toBe(true);
+  expect(state.filters).toEqual(createDefaultFilters());
+  for (const patch of [{ xDim: 'camera' }, { breakdownDim: 'pick_label' }, { metric: 'pick_rate' }] as const) {
+    expect(editExplorer(state.explorer, patch).excludeUnrated).toBeUndefined();
+  }
+  expect(parseUrlState('#/explorer?e.rated=1&e.x=camera&e.by=none').warning).toBe(true);
+});
+
+it('keeps each Explorer view’s chart controls and their values in shared links', () => {
+  const rate = configureExplorer({ ...createNavigation().explorer,
+    chartType: 'bar', xDim: 'camera', breakdownDim: 'none', metric: 'pick_rate', minGroupSize: 1, showThreshold: true,
+  });
+  const rating = configureExplorer({ ...rate, xDim: 'rating', metric: 'count', excludeUnrated: true, showExcludeUnrated: true });
+  const nav = { ...createNavigation(), tab: 'explorer' as const, explorer: {
+    ...rate, viewSwitch: { active: 0, labels: ['Rate', 'Ratings'], alternates: [rating] },
+  } };
+  const { explorer } = roundTrip(formatViewLinkHash(nav));
+  expect(explorer).toMatchObject({ minGroupSize: 1, showThreshold: true });
+  expect(selectChartView(explorer, 1)).toMatchObject({ excludeUnrated: true, showExcludeUnrated: true });
+  expect(selectChartView(explorer, 1).showThreshold).toBeUndefined();
+  expect(editExplorer(explorer, { breakdownDim: 'lens' }).showThreshold).toBeUndefined();
+  expect(editExplorer(rating, { xDim: 'lens' }).showExcludeUnrated).toBeUndefined();
+  expect(parseUrlState('#/explorer?e.showmin=1').warning).toBe(true);
+  expect(parseUrlState('#/explorer?e.showrated=1').warning).toBe(true);
 });
 
 it('round trips Gear camera and lens modes independently', () => {

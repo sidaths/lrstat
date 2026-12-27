@@ -2,7 +2,7 @@ import type {
   ChartKind, DimensionKey, ExplorerChartConfig, MetricKey, SeriesOrder, SortOrder,
 } from '../types/photo';
 import type { SelectOptionGroup } from './selectDropdownState';
-import { ACTIVITIES, eventType, isActivityMetric, METRIC_DEFINITIONS } from './metrics';
+import { ACTIVITIES, eventType, isActivityMetric, isEditTimeMetric, METRIC_DEFINITIONS } from './metrics';
 
 export const DEFAULT_EXPLORER_CONFIG: ExplorerChartConfig = {
   chartType: 'stacked_bar_100',
@@ -21,10 +21,14 @@ export const OVERVIEW_YEAR_CAMERA: ExplorerChartConfig = {
   breakdownDim: 'camera',
   metric: 'count',
   chartType: 'stacked_bar',
-  topN: 10,
+  topN: 20,
   sortOrder: 'dim_asc',
   hideUnknown: false,
 };
+
+export const DEVELOP_TOOL_KEYWORDS = [
+  'global', 'local', 'slider', 'adjustments', 'texture', 'clarity', 'dehaze', 'exposure', 'contrast',
+];
 
 export const CHART_TYPE_GROUPS: SelectOptionGroup<ChartKind>[] = [
   {
@@ -80,7 +84,7 @@ export const DIMENSION_GROUPS: SelectOptionGroup<DimensionKey>[] = [
       { value: 'day_of_week', label: 'Day of Week', keywords: ['weekday', 'weekend'] },
       { value: 'hour', label: 'Hour of Day', keywords: ['time', 'cadence', '24h'] },
       {
-        value: 'develop_tool', label: 'Develop Tool', keywords: ['slider', 'operation', 'clarity', 'history'],
+        value: 'develop_tool', label: 'Develop Tool', keywords: [...DEVELOP_TOOL_KEYWORDS, 'operation', 'history'],
         description: 'Group Develop actions by the tool used for each edit',
       },
     ],
@@ -278,6 +282,32 @@ export const CROP_METRICS: SelectOptionGroup<MetricKey> = {
   ],
 };
 
+const EDIT_TIME_METRICS: SelectOptionGroup<MetricKey> = {
+  id: 'edit-time', label: 'Estimated Edit Time (2 min gap)',
+  options: [
+    { value: 'total_edit_seconds', label: 'Total Edit Time', keywords: ['duration', 'history', 'sum'] },
+    { value: 'avg_edit_seconds', label: 'Average Edit Time', keywords: ['duration', 'history', 'mean'] },
+    { value: 'median_edit_seconds_120', label: 'Median Edit Time', keywords: ['duration', 'history', 'typical'] },
+  ],
+};
+
+const OTHER_EDIT_TIME_GAPS: SelectOptionGroup<MetricKey> = {
+  id: 'edit-time-gaps', label: 'Other Maximum Gaps',
+  options: [
+    { value: 'median_edit_seconds_60', label: 'Median Edit Time (1 min gap)', keywords: ['duration', 'history'] },
+    { value: 'median_edit_seconds_300', label: 'Median Edit Time (5 min gap)', keywords: ['duration', 'history'] },
+  ],
+};
+
+export const DEVELOP_METRIC_GROUPS: SelectOptionGroup<MetricKey>[] = [
+  {
+    id: 'develop-actions', label: 'Recorded Activity',
+    options: [metricOption('develop_actions', ['history', 'tools', 'edits'])],
+  },
+  EDIT_TIME_METRICS,
+  OTHER_EDIT_TIME_GAPS,
+];
+
 export const METRIC_GROUPS: SelectOptionGroup<MetricKey>[] = [
   {
     id: 'volume',
@@ -331,13 +361,11 @@ export const METRIC_GROUPS: SelectOptionGroup<MetricKey>[] = [
         ...metricOption('edited_rate', ['adjusted', 'develop', 'share', 'percent']),
         description: 'Share of matching entries marked edited in Lightroom',
       },
-      ...(['median_edit_seconds_60', 'median_edit_seconds_120', 'median_edit_seconds_300'] as const).map(metric => ({
-        ...metricOption(metric, ['history', 'duration', 'timing']),
-        description: 'Median among photos with enough recorded history to estimate a duration at this maximum gap',
-      })),
     ],
   },
 ];
+
+export const SCATTER_METRIC_GROUPS = [...METRIC_GROUPS, EDIT_TIME_METRICS, OTHER_EDIT_TIME_GAPS, CROP_METRICS];
 
 const METRIC_ORDER: SelectOptionGroup<SortOrder> = {
   id: 'metric', label: 'By Metric Value',
@@ -421,6 +449,7 @@ export const DIMENSION_LABELS = new Map<DimensionKey, string>(
 );
 
 export function dimensionLabel(dim: DimensionKey, metric: MetricKey): string {
+  if (dim === 'shoot_name' && isEditTimeMetric(metric)) return 'Shoot';
   const label = DIMENSION_LABELS.get(dim) ?? dim;
   if (!isActivityMetric(metric) || !['year', 'year_month', 'month', 'day_of_week', 'hour'].includes(dim)) return label;
   return `${ACTIVITIES[eventType(metric)].axis} ${label} (UTC)`;
@@ -456,5 +485,5 @@ export const DIMENSIONS = values(DIMENSION_GROUPS);
 // never be offered by a picker or reach a query (see chartIssue).
 export const RETIRED_PROJECTION = 'lens_projection' as DimensionKey;
 export const READABLE_DIMENSIONS = [...DIMENSIONS, RETIRED_PROJECTION];
-export const METRICS = [...values(METRIC_GROUPS), ACTIVITIES.develop.metric, ACTIVITIES.exports.metric];
+export const METRICS = [...values(METRIC_GROUPS), ...values(DEVELOP_METRIC_GROUPS), ACTIVITIES.exports.metric];
 export const SORT_ORDERS = values([METRIC_ORDER, frequencyOrder(false), dimensionOrder('none')]);

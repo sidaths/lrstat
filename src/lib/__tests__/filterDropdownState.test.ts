@@ -8,6 +8,9 @@ import {
   computeDateDecades,
   createDefaultDropdownValue,
   filterDatePresets,
+  filterSectionInitiallyExpanded,
+  filterSectionSelectionSummary,
+  isFilterGroupInitiallyExpanded,
   withMissingSelections,
   gearSelection,
   getDateDraftError,
@@ -25,6 +28,7 @@ import {
   type CheckboxSectionConfig,
   type CheckboxSectionValue,
   type FilterSectionConfig,
+  type RadioSectionConfig,
 } from '../filterDropdownState';
 
 const GEAR_SECTIONS: FilterSectionConfig[] = [
@@ -150,6 +154,47 @@ describe('checkbox rows with no matches', () => {
     const features = ALTERNATIVE_SECTIONS[1];
     if (features.kind !== 'checkbox') throw new Error('Expected edit type checkboxes');
     expect(sectionCountsCurrent(features, changed, edits)).toBe(true);
+  });
+});
+
+describe('filter group disclosures', () => {
+  const options = Array.from({ length: 21 }, (_, i) => ({ value: String(i), label: `Option ${i}`, count: 1 }));
+  const radio: RadioSectionConfig = {
+    id: 'folders', kind: 'radio', label: 'Folders', defaultValue: '', optionPageSize: 20,
+    options: [{ value: '', label: 'All folders' }, ...options],
+  };
+
+  it('opens groups with twenty choices and closes larger groups before paging', () => {
+    expect(isFilterGroupInitiallyExpanded(20)).toBe(true);
+    expect(isFilterGroupInitiallyExpanded(21)).toBe(false);
+    expect(filterSectionInitiallyExpanded({ ...radio, options: radio.options.slice(0, 21) }, {}, true)).toBe(true);
+    expect(filterSectionInitiallyExpanded(radio, {}, true)).toBe(false);
+  });
+
+  it('does not count folded zero-match rows but includes selected zero-match rows', () => {
+    const group: CheckboxSectionConfig = {
+      kind: 'checkbox', id: 'countries', label: 'Countries', optionPageSize: 5,
+      options: [...options.slice(0, 20),
+        ...['zero', 'absent', 'missing'].map(value => ({ value, label: value, count: 0 }))],
+    };
+    expect(filterSectionInitiallyExpanded(group, {}, true)).toBe(true);
+    expect(filterSectionInitiallyExpanded(group, {}, false)).toBe(false);
+    expect(filterSectionInitiallyExpanded(group, { countries: checkboxValue(['zero'], false) }, true)).toBe(false);
+  });
+
+  it('summarizes selected display names, explicit empty selections and model exclusions', () => {
+    const group: CheckboxSectionConfig = { kind: 'checkbox', id: 'models', label: 'Models', options };
+    expect(filterSectionSelectionSummary(group, {
+      ...checkboxValue(['2'], false), excluded: ['3', '4'],
+    })).toBe('Option 2 · 2 excluded');
+    expect(filterSectionSelectionSummary(group, checkboxValue(['1', '2'], false))).toBe('2 selected');
+    expect(filterSectionSelectionSummary(group, checkboxValue([], true))).toBe('None selected');
+    expect(filterSectionSelectionSummary(group, checkboxValue([], false))).toBe('');
+    expect(filterSectionSelectionSummary(radio, { kind: 'radio', value: '2' })).toBe('Option 2');
+    expect(filterSectionSelectionSummary({
+      id: 'offlineGps', kind: 'toggle', label: 'Offline Lookup',
+      defaultChecked: true, optionLabel: 'Include offline GPS countries',
+    }, { kind: 'toggle', checked: false })).toBe('Off');
   });
 });
 

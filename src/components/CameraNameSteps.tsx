@@ -10,7 +10,7 @@ const stages = [
   { id: 'aliases', name: 'Exact aliases',
     help: 'Use the first enabled alias matching the result of step 1. Rename in the camera list creates or updates an alias here.' },
   { id: 'database', name: 'Camera database',
-    help: 'Use a database name only when no alias matched and step 1 left the name unchanged. Sensor lookup still checks the recorded camera first.' },
+    help: 'Use a database name only when no alias matched and step 1 left the name unchanged. Sensor lookup checks the recorded camera first and can use the replacement when the recorded name has no match.' },
   { id: 'postRegexes', name: 'Final formatting',
     help: 'Run enabled patterns in order after choosing a name. Charts, filters and camera brand rules use this final text.' },
 ] as const;

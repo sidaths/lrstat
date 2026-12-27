@@ -1,7 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import type { LensDecision, LensProfile } from '../../types/photo';
 import { normalizeLensProfiles, snapshotFingerprint, validateLensDecisions } from '../lensProfiles';
-import { createDefaultWorkspace, loadWorkspace, saveWorkspace } from '../workspaceStore';
+import { loadWorkspace, saveWorkspace } from '../workspaceStore';
+import { workspaceWithLegacyDashboard } from './fixtures/legacyWorkspace';
 
 const decision: LensDecision = {
   id: 'lens1', enabled: true, cameraRaw: 'Body X', lensRaw: '35mm', model: 'My prime',
@@ -72,10 +73,13 @@ it('round-trips profiles alongside existing aliases, including disabled assignme
     setItem: (key: string, value: string) => values.set(key, value),
     getItem: (key: string) => values.get(key),
   });
-  const workspace = createDefaultWorkspace();
+  const workspace = workspaceWithLegacyDashboard();
   workspace.cleanupRules.lens.aliases.push({ id: 'mine', from: '35mm', to: 'Prime', enabled: true });
   const disabled = { ...decision, id: 'off', enabled: false, from: '2020-01-01', body: 'A' };
-  const lensProfiles = [{ ...profile, decisions: [decision, disabled] }];
+  const lensProfiles = [{
+    ...profile, scanAt: '2026-01-03T14:18:09.000Z', itemCount: 300,
+    decisions: [decision, disabled],
+  }];
   saveWorkspace({ ...workspace, lensProfiles });
   expect(loadWorkspace()).toEqual({ ...workspace, lensProfiles });
 
@@ -84,5 +88,12 @@ it('round-trips profiles alongside existing aliases, including disabled assignme
   const restored = loadWorkspace();
   expect(restored.lensProfiles).toEqual([]);
   expect(restored.cleanupRules).toEqual(workspace.cleanupRules);
-  expect(restored.savedCharts).toEqual(workspace.savedCharts);
+  expect(restored.dashboards[0].charts).toEqual(workspace.dashboards[0].charts);
+});
+
+it('ignores invalid scan details while keeping valid legacy decisions', () => {
+  const damaged = { ...profile, scanAt: 'invalid timestamp', itemCount: -1 };
+  expect(normalizeLensProfiles([damaged])).toEqual([profile]);
+  expect(normalizeLensProfiles([damaged], 'restore')).toEqual([profile]);
+  expect(normalizeLensProfiles([{ ...profile, itemCount: 0 }])).toEqual([{ ...profile, itemCount: 0 }]);
 });

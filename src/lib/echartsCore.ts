@@ -10,6 +10,7 @@ import {
 } from 'echarts/charts';
 import {
   AxisPointerComponent,
+  DataZoomSliderComponent,
   GeoComponent,
   GridComponent,
   LegendComponent,
@@ -17,6 +18,7 @@ import {
   TooltipComponent,
   VisualMapContinuousComponent,
 } from 'echarts/components';
+import { LabelLayout } from 'echarts/features';
 import { CanvasRenderer } from 'echarts/renderers';
 
 echarts.use([
@@ -30,10 +32,12 @@ echarts.use([
   GridComponent,
   TooltipComponent,
   AxisPointerComponent,
+  DataZoomSliderComponent,
   LegendComponent,
   MarkLineComponent,
   VisualMapContinuousComponent,
   GeoComponent,
+  LabelLayout,
   CanvasRenderer,
 ]);
 

@@ -1,16 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import {
-  Camera,
   Check,
   CloudDownload,
   CloudUpload,
-  Compass,
   Download,
   FileText,
   FolderUp,
-  Globe,
   Info,
-  LayoutDashboard,
   Link2,
   LogOut,
   Monitor,
@@ -19,23 +15,26 @@ import {
   RefreshCw,
   ShieldCheck,
   SlidersHorizontal,
-  Sparkles,
   Sun,
-  Tags,
   Trash2,
   Unplug,
   Upload,
-  Wand2,
-  Wrench,
 } from 'lucide-react';
 import type { CloudAccount } from '../lib/cloudStorage/types';
 import type { CloudAuthStatus } from '../lib/cloudStorage/useCloudStorage';
 import { formatBytes } from '../lib/snapshotMeta';
-import { nextThemePreference } from '../lib/theme';
 import { BrandLogo } from './BrandLogo';
 import { CloudAvatar } from './CloudAvatar';
 import type { ResolvedTheme, SnapshotMetadata, ThemePreference } from '../types/photo';
-import { TAB_TITLES, type ActiveTab } from '../lib/urlState';
+import type { DashboardPage } from '../lib/dashboardRoutes';
+import type { ActiveTab } from '../lib/urlState';
+import { DashboardIcon } from './DashboardIcon';
+import { DashboardNav } from './DashboardNav';
+
+const headerViews = [
+  { id: 'explorer', title: 'Chart Explorer', icon: 'compass' },
+  { id: 'cleanup', title: 'Cleanup Rules', icon: 'wrench' },
+] as const;
 
 interface HeaderProps {
   cleanupPending: boolean;
@@ -43,6 +42,8 @@ interface HeaderProps {
   activeTab: ActiveTab;
   tabHref: (tab: ActiveTab) => string;
   onSelectTab: (tab: ActiveTab) => void;
+  pages: readonly DashboardPage[];
+  onOpenDashboardManager: () => void;
   metadata: SnapshotMetadata | null;
   isSampleCatalog?: boolean;
   themePreference: ThemePreference;
@@ -54,6 +55,7 @@ interface HeaderProps {
   onDownloadParquet: () => void;
   onClearSnapshot: () => void;
   onExportWorkspace: () => void;
+  onDownloadWorkspaceBackup?: () => void;
   onImportWorkspace: (file: File) => void;
   cloudConfigured: boolean;
   cloudDisconnecting: boolean;
@@ -65,17 +67,6 @@ interface HeaderProps {
   onCloudDisconnect: () => void;
   onOpenCloudDialog: (mode: 'save' | 'load') => void;
 }
-
-const NAV_ITEMS: { id: ActiveTab; label: string; icon: React.ReactNode }[] = [
-  { id: 'overview', label: 'Overview', icon: <LayoutDashboard size={16} aria-hidden="true" /> },
-  { id: 'gear', label: 'Gear', icon: <Camera size={16} aria-hidden="true" /> },
-  { id: 'travel', label: 'Travel', icon: <Globe size={16} aria-hidden="true" /> },
-  { id: 'culling', label: 'Culling', icon: <Tags size={16} aria-hidden="true" /> },
-  { id: 'develop', label: 'Develop', icon: <Wand2 size={16} aria-hidden="true" /> },
-  { id: 'explorer', label: 'Explorer', icon: <Compass size={16} aria-hidden="true" /> },
-  { id: 'custom', label: 'Custom', icon: <Sparkles size={16} aria-hidden="true" /> },
-  { id: 'cleanup', label: 'Cleanup', icon: <Wrench size={16} aria-hidden="true" /> },
-];
 
 function enabledMenuItems(menu: HTMLDivElement | null) {
   return Array.from(menu?.querySelectorAll<HTMLElement>(
@@ -112,6 +103,8 @@ export function Header({
   activeTab,
   tabHref,
   onSelectTab,
+  pages,
+  onOpenDashboardManager,
   metadata,
   isSampleCatalog = false,
   themePreference,
@@ -123,6 +116,7 @@ export function Header({
   onDownloadParquet,
   onClearSnapshot,
   onExportWorkspace,
+  onDownloadWorkspaceBackup,
   onImportWorkspace,
   cloudConfigured,
   cloudDisconnecting,
@@ -215,18 +209,18 @@ export function Header({
           <BrandLogo size={32} className="brand-mark" />
           <div className="brand-text">
             <div className="brand-title-row">
-              <div className="brand-title" title={metadata.sourceFileName}>
-                {metadata.sourceFileName}
-              </div>
+              <div className="brand-title">LRStat</div>
               {isSampleCatalog && <span className="badge badge-sample">Sample</span>}
             </div>
             <button
               type="button"
-              className="brand-sub brand-sub-btn"
+              className="brand-catalog-info"
               onClick={onOpenCatalogInfo}
-              title="View catalog scan stats & metadata"
+              aria-label={`Catalog info for ${metadata.sourceFileName}`}
+              aria-haspopup="dialog"
+              title={metadata.sourceFileName}
             >
-              <span>{metadata.totalRows.toLocaleString()} items</span>
+              <span className="brand-catalog-name">{metadata.sourceFileName}</span>
               <Info size={12} aria-hidden="true" />
             </button>
           </div>
@@ -234,84 +228,34 @@ export function Header({
       )}
 
       {metadata && (
-        <nav className="main-nav" aria-label="Primary views">
-          {NAV_ITEMS.map((item) => (
-            <a
-              key={item.id}
-              href={tabHref(item.id)}
-              className="nav-tab"
-              aria-label={TAB_TITLES[item.id]}
-              aria-description={item.id === 'cleanup' && cleanupPending ? 'Some values need review' : undefined}
-              title={TAB_TITLES[item.id] + (item.id === 'cleanup' && cleanupPending ? ' · Some values need review' : '')}
-              aria-current={activeTab === item.id ? 'page' : undefined}
-              onClick={event => {
-                if (event.button || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-                event.preventDefault();
-                onSelectTab(item.id);
-              }}
-            >
-              <span className="nav-tab-icon">
-                {item.icon}
-                {item.id === 'cleanup' && cleanupPending && <span className="cleanup-dot" aria-hidden="true" />}
-              </span>
-              <span className="nav-tab-label">{item.label}</span>
-            </a>
-          ))}
-        </nav>
+        <DashboardNav pages={pages} activeTab={activeTab}
+          tabHref={tabHref} onSelectTab={onSelectTab} onOpenDashboardManager={onOpenDashboardManager} />
       )}
 
       <div className="header-actions">
-        {metadata && (
-          <button
-            type="button"
-            className="btn btn-primary btn-icon"
-            aria-label="Import catalog or snapshot"
-            title="Import .lrcat or .lrstat"
-            onClick={onOpenImport}
-          >
-            <FolderUp size={16} aria-hidden="true" />
-          </button>
-        )}
-
-        {metadata && (
-          <button
-            type="button"
-            className="btn btn-icon"
-            aria-label="Download .lrstat snapshot"
-            title="Download .lrstat snapshot"
-            onClick={onDownloadParquet}
-          >
-            <Download size={16} aria-hidden="true" />
-          </button>
-        )}
-
-        {(() => {
-          const next = nextThemePreference(themePreference);
-          const currentLabel =
-            themePreference === 'system'
-              ? `System (${systemTheme === 'dark' ? 'Dark' : 'Light'})`
-              : themePreference === 'dark'
-                ? 'Dark'
-                : 'Light';
-          const nextLabel = next === 'system' ? 'System' : next === 'dark' ? 'Dark' : 'Light';
+        {metadata && headerViews.map(({ id, title, icon }) => {
+          const needsReview = id === 'cleanup' && cleanupPending;
           return (
-            <button
-              type="button"
-              className="btn btn-icon"
-              aria-label={`Theme: ${currentLabel}. Switch to ${nextLabel}`}
-              title={`Theme: ${currentLabel} (click for ${nextLabel})`}
-              onClick={() => onChangeTheme(next)}
+            <a
+              key={id}
+              href={tabHref(id)}
+              className="btn btn-icon header-view-link"
+              data-dashboard-tab={id}
+              aria-label={title}
+              aria-description={needsReview ? 'Some values need review' : undefined}
+              aria-current={activeTab === id ? 'page' : undefined}
+              title={title + (needsReview ? ' · Some values need review' : '')}
+              onClick={event => {
+                if (event.button || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+                event.preventDefault();
+                onSelectTab(id);
+              }}
             >
-              {themePreference === 'system' ? (
-                <Monitor size={16} aria-hidden="true" />
-              ) : themePreference === 'dark' ? (
-                <Moon size={16} aria-hidden="true" />
-              ) : (
-                <Sun size={16} aria-hidden="true" />
-              )}
-            </button>
+              <DashboardIcon icon={icon} />
+              {needsReview && <span className="cleanup-dot" aria-hidden="true" />}
+            </a>
           );
-        })()}
+        })}
 
         <div
           ref={menuWrapRef}
@@ -433,7 +377,22 @@ export function Header({
                   type="button"
                   role="menuitem"
                   tabIndex={-1}
+                  className="header-menu-item dashboard-manager-action"
+                  onClick={() => {
+                    closeMenu();
+                    onOpenDashboardManager();
+                  }}
+                >
+                  <DashboardIcon icon="layout-grid" size={15} />
+                  <span>Dashboard Manager</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  tabIndex={-1}
                   className="header-menu-item"
+                  disabled={busy}
                   onClick={() => {
                     workspaceInputRef.current?.click();
                   }}
@@ -455,6 +414,15 @@ export function Header({
                   <SlidersHorizontal size={15} aria-hidden="true" />
                   <span>Export Workspace</span>
                 </button>
+                {onDownloadWorkspaceBackup && (
+                  <button type="button" role="menuitem" tabIndex={-1} className="header-menu-item" onClick={() => {
+                    closeMenu();
+                    onDownloadWorkspaceBackup();
+                  }}>
+                    <Download size={16} aria-hidden="true" />
+                    <span>Download previous workspace</span>
+                  </button>
+                )}
               </div>
 
               {cloudConfigured && <div className="header-menu-divider" role="separator" />}

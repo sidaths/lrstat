@@ -7,12 +7,14 @@ import { addChartView, selectChartView } from '../chartViews';
 import { developToolLabel } from '../developToolLabels';
 import { explorerCsv } from '../explorerCsv';
 import { chartIssue, editExplorer } from '../explorerRules';
+import { editExplorerChartType } from '../explorerSubjects';
 import { denominatorScope, metricLabel, stackShareRows } from '../metricPresentation';
 import { createDefaultFilters } from '../sqlQueryBuilder';
-import { createNavigation, formatHash, parseUrlState } from '../urlState';
-import { createDefaultWorkspace, parseWorkspaceImport, restoreWorkspace } from '../workspaceStore';
+import { createNavigation, formatHash, formatViewLinkHash, parseUrlState } from '../urlState';
+import { parseWorkspaceImport, restoreWorkspace } from '../workspaceStore';
 import { openAnalyticsCatalog } from './analyticsHarness';
 import { createAnalyticsCatalog } from './fixtures/analyticsCatalog';
+import { workspaceWithLegacyDashboard } from './fixtures/legacyWorkspace';
 
 function hour(date: string) {
   return Date.parse(date) / 3600000;
@@ -80,15 +82,136 @@ it.each(['bar', 'line', 'area', 'table', 'pie', 'treemap'] as const)(
   'sums repeated exports by UTC event year for %s while selecting photos by capture year', async chartType => {
     const config = { ...annual, chartType };
     const rows = await engine.queryExplorer(config, selected);
+    const reference = chartType === 'line' || chartType === 'area' ? { x_median: yearEnd / 24 } : {};
     expect(rows).toEqual([
-      { x_val: '2023', series_val: 'Total', metric_val: 8, row_count: 8 },
-      { x_val: '2024', series_val: 'Total', metric_val: 3, row_count: 3 },
+      { x_val: '2023', series_val: 'Total', metric_val: 8, row_count: 8, ...reference },
+      { x_val: '2024', series_val: 'Total', metric_val: 3, row_count: 3, ...reference },
     ]);
     if (chartType === 'table') {
       expect(await engine.queryExplorerPage(config, selected, 0)).toEqual({ rows, totalRows: 2 });
     }
   },
 );
+
+it('uses the midpoint of the two middle export hours under the active UTC and capture filters', async () => {
+  const config = {
+    ...annual, chartType: 'line', xDim: 'year_month', sortOrder: 'dim_desc',
+    activityRange: { from: '2023-12-31', to: '2024-01-01' },
+  } as const;
+  const rows = await engine.queryExplorer(config, selected);
+  expect(rows.map(row => [row.x_val, row.metric_val, row.x_median])).toEqual([
+    ['2024-01', 3, (yearEnd + 0.5) / 24],
+    ['2023-12', 3, (yearEnd + 0.5) / 24],
+  ]);
+  const [header, january, december] = explorerCsv(config, rows, 'photos').split('\n');
+  expect(header).toMatch(/activity_from_utc,activity_to_utc,median_date_utc$/);
+  expect(january).toMatch(/2023-12-31,2024-01-01,2023-12-31$/);
+  expect(december).toMatch(/2023-12-31,2024-01-01,2023-12-31$/);
+  const off = { ...config, median: 'off' } as const;
+  expect(await engine.queryExplorer(off, selected)).toEqual(rows.map(({ x_median, ...row }) => row));
+  expect(explorerCsv(off, rows, 'photos')).not.toContain('median_date_utc');
+});
+
+it('computes a Develop median for each ranked tool and recalculates the remainder with a new ranking', async () => {
+  const config = {
+    ...annual, chartType: 'area', metric: 'develop_actions', xDim: 'year_month',
+    breakdownDim: 'develop_tool',
+  } as const;
+  const rows = await engine.queryExplorer(config, selected);
+  expect(rows.map(row => [row.x_val, row.series_val, row.x_median])).toEqual([
+    ['2023-12', 'Crop', (earlier + 24) / 24],
+    ['2024-01', 'Clarity', newYear / 24],
+    ['2024-01', 'Other', (newYear + anotherDay) / 48],
+    ['2024-03', 'Other', (newYear + anotherDay) / 48],
+  ]);
+  const limited = await engine.queryExplorer({ ...config, topMode: 'percentile', topPercentile: 50 }, selected);
+  expect(limited.map(row => [row.x_val, row.series_val, row.x_median])).toEqual([
+    ['2023-12', 'Other', yearEnd / 24],
+    ['2024-01', 'Clarity', newYear / 24],
+    ['2024-01', 'Other', yearEnd / 24],
+    ['2024-03', 'Other', yearEnd / 24],
+  ]);
+});
+
+it('preserves zero-action periods without adding an observation for a chosen tool', async () => {
+  const config = {
+    ...annual, chartType: 'line', metric: 'develop_actions', developTool: 'tone_curve', xDim: 'year_month',
+  } as const;
+  expect((await engine.queryExplorer(config, selected)).map(row => [row.x_val, row.metric_val, row.x_median])).toEqual([
+    ['2023-12', 0, anotherDay / 24],
+    ['2024-01', 0, anotherDay / 24],
+    ['2024-03', 1, anotherDay / 24],
+  ]);
+  const empty = { ...config, activityRange: { from: null, to: '2024-01-01' } };
+  const rows = await engine.queryExplorer(empty, selected);
+  expect(rows.map(row => [row.x_val, row.metric_val, row.x_median])).toEqual([
+    ['2023-12', 0, null], ['2024-01', 0, null],
+  ]);
+  expect(explorerCsv(empty, rows, 'photos')).toMatch(/,2024-01-01,$/);
+});
+
+it('counts a recorded export once if its photo has several keywords grouped into Other', async () => {
+  const [photo] = createAnalyticsCatalog();
+  const encoder = createPhotoArrowAccumulator();
+  const add = (id: number, keywords: string[], epoch_hour: number, export_events: number) => {
+    encoder.append({ ...photo, id, keywords, activity_hours: [{ epoch_hour, export_events, develop_actions: 0 }] });
+  };
+  add(1, ['Top A', 'Top B'], earlier, 6);
+  add(2, ['C', 'D'], yearEnd, 2);
+  add(3, ['E'], newYear, 3);
+  const catalog = await openAnalyticsCatalog(encoder.finish());
+  try {
+    const rows = await catalog.engine.queryExplorer(
+      { ...annual, chartType: 'line', breakdownDim: 'keyword' }, createDefaultFilters()
+    );
+    // The plot retains keyword memberships. The median sample contains
+    // both actual early exports and each of the three later exports.
+    expect(rows.filter(row => row.series_val === 'Other').map(row => [row.x_val, row.metric_val, row.x_median])).toEqual([
+      ['2023', 4, newYear / 24], ['2024', 3, newYear / 24],
+    ]);
+  } finally {
+    catalog.close();
+  }
+});
+
+it('keeps equal counts from different tools in the same hour when deduplicating keyword memberships', async () => {
+  const [photo] = createAnalyticsCatalog();
+  const encoder = createPhotoArrowAccumulator();
+  encoder.append({ ...photo, id: 1, keywords: ['A', 'B'], develop_tool_hours: [
+    { epoch_hour: earlier, tool: 'clarity', actions: 1 },
+    { epoch_hour: earlier, tool: 'texture', actions: 1 },
+  ] });
+  encoder.append({ ...photo, id: 2, keywords: ['A'], develop_tool_hours: [
+    { epoch_hour: newYear, tool: 'clarity', actions: 1 },
+  ] });
+  const catalog = await openAnalyticsCatalog(encoder.finish());
+  try {
+    const rows = await catalog.engine.queryExplorer({
+      ...annual, chartType: 'line', breakdownDim: 'keyword', metric: 'develop_actions',
+      developTools: ['clarity', 'texture'],
+    }, createDefaultFilters());
+    expect(rows.filter(row => row.series_val === 'A').map(row => [row.x_val, row.metric_val, row.x_median])).toEqual([
+      ['2023', 2, earlier / 24], ['2024', 1, earlier / 24],
+    ]);
+  } finally {
+    catalog.close();
+  }
+});
+
+it.each(['develop_actions', 'export_events'] as const)('restores activity median choices in links and saved cards for %s', metric => {
+  const config = { ...annual, chartType: 'area', metric, median: 'off' } as const;
+  const comparison = editExplorer(addChartView(config), { xDim: 'year_month', median: 'x' });
+  const state = { ...createNavigation(), tab: 'explorer' as const, explorer: comparison };
+  const restored = parseUrlState(formatHash(state));
+  expect(restored.warning).toBe(false);
+  expect(restored.state.explorer.median).toBe('x');
+  expect(selectChartView(restored.state.explorer, 0).median).toBe('off');
+  const workspace = workspaceWithLegacyDashboard();
+  const board = { ...workspace, dashboards: [{ ...workspace.dashboards[0], charts: [{ ...workspace.dashboards[0].charts[0], config: comparison }] }] };
+  expect(restoreWorkspace(board).dashboards[0].charts[0].config).toEqual(comparison);
+  expect(parseWorkspaceImport(JSON.stringify(board), workspace).dashboards[0].charts[0].config).toEqual(comparison);
+  expect(editExplorer(comparison, { sortOrder: 'metric_desc' }).median).toBeUndefined();
+});
 
 it('uses the UTC event clock on both heatmap axes and leaves explicit last-export metadata intact', async () => {
   expect(await engine.queryHeatmap('day_of_week', 'hour', 'export_events', selected)).toEqual([
@@ -153,11 +276,11 @@ it('keeps the event and tool in board views and links, and clears incompatible c
   expect(selectChartView(restored.state.explorer, 0)).toMatchObject({
     metric: 'develop_actions', developTool: 'clarity', xDim: 'year', yDim: 'capture_year',
   });
-  const workspace = createDefaultWorkspace();
-  const saved = { ...workspace.savedCharts[0], config: views };
-  const board = { ...workspace, savedCharts: [saved] };
-  expect(restoreWorkspace(board).savedCharts).toEqual([saved]);
-  expect(parseWorkspaceImport(JSON.stringify(board), workspace).savedCharts).toEqual([saved]);
+  const workspace = workspaceWithLegacyDashboard();
+  const saved = { ...workspace.dashboards[0].charts[0], config: views };
+  const board = { ...workspace, dashboards: [{ ...workspace.dashboards[0], charts: [saved] }] };
+  expect(restoreWorkspace(board).dashboards[0].charts).toEqual([saved]);
+  expect(parseWorkspaceImport(JSON.stringify(board), workspace).dashboards[0].charts).toEqual([saved]);
   expect(parseUrlState('#/explorer?e.m=develop_actions&e.tool=some%20label').warning).toBe(true);
   expect(() => parseWorkspaceImport(JSON.stringify(board).replace('"clarity"', '"invalid!"'), workspace))
     .toThrow('Invalid or duplicate saved chart');
@@ -189,6 +312,71 @@ it('retains populated periods with zero selected actions and omits other tools f
     .toContainEqual({ x_val: 'Tone Curve', series_val: 'Total', metric_val: 1, row_count: 1 });
 });
 
+it('keeps the explicit tool comparison complete through limits, dates, table paging and CSV', async () => {
+  const config: ExplorerChartConfig = {
+    ...annual, metric: 'develop_actions', breakdownDim: 'develop_tool', topMode: 'percentile',
+    topPercentile: 50, developTools: ['exposure', 'clarity', 'texture'],
+    activityRange: { from: '2023-12-31', to: '2024-01-01' },
+  };
+  const rows = await engine.queryExplorer(config, selected);
+  expect(rows.map(({ x_val, series_val, metric_val }) => [x_val, series_val, metric_val])).toEqual([
+    ['2023', 'Clarity', 0], ['2023', 'Exposure', 0], ['2023', 'Texture', 0],
+    ['2024', 'Clarity', 7], ['2024', 'Exposure', 1], ['2024', 'Texture', 0],
+  ]);
+  expect(rows.every(row => row.row_count === row.metric_val && !row.series_is_remainder)).toBe(true);
+  expect(await engine.queryExplorerPage({ ...config, chartType: 'table' }, selected, 0)).toEqual({ rows, totalRows: 6 });
+  expect(explorerCsv(config, rows, 'photos')).toContain(
+    '"2024","Clarity",7,7,Develop actions,,,,"Edit Year (UTC)","Develop Tool","clarity,exposure,texture",2023-12-31,2024-01-01',
+  );
+  const line = { ...config, chartType: 'line' } as const;
+  const timeline = await engine.queryExplorer(line, selected);
+  expect(timeline.map(row => row.x_median)).toEqual([
+    newYear / 24, newYear / 24, null, newYear / 24, newYear / 24, null,
+  ]);
+  expect(explorerCsv(line, timeline, 'photos')).toContain(
+    '"clarity,exposure,texture",2023-12-31,2024-01-01,2024-01-01',
+  );
+  const ranks = await engine.queryExplorer({ ...config, xDim: 'develop_tool', breakdownDim: 'none', topMode: 'count',
+    topN: 1, developTools: ['crop', 'exposure', 'clarity'] }, selected);
+  expect(ranks.map(row => row.x_val)).toEqual(['Clarity', 'Crop', 'Exposure']);
+  const heatmap = editExplorerChartType(config, 'heatmap');
+  expect(await engine.queryHeatmap(heatmap.xDim, heatmap.yDim, heatmap.metric, selected, true,
+    heatmap.developTools, heatmap.activityRange)).toEqual([
+    { x_val: '2024', y_val: 'Clarity', metric_val: 7, row_count: 7 },
+    { x_val: '2024', y_val: 'Exposure', metric_val: 1, row_count: 1 },
+  ]);
+});
+
+it('normalizes tool comparisons and persists them in independent views and links', () => {
+  const baseline = { ...annual, metric: 'develop_actions' } as const;
+  const tools = editExplorer(baseline, { developTools: ['texture', 'clarity', 'clarity'] });
+  expect(tools).toMatchObject({ chartType: 'bar', breakdownDim: 'develop_tool', developTools: ['clarity', 'texture'] });
+  const line = editExplorerChartType(tools, 'line');
+  const heatmap = editExplorerChartType(line, 'heatmap');
+  expect(heatmap).toMatchObject({ breakdownDim: 'none', yDim: 'develop_tool', developTools: ['clarity', 'texture'] });
+  expect(editExplorerChartType(heatmap, 'line')).toMatchObject({ breakdownDim: 'develop_tool', developTools: ['clarity', 'texture'] });
+  expect(editExplorerChartType(line, 'calendar').developTools).toBeUndefined();
+  const alternate = editExplorer(addChartView(line), { developTool: 'dehaze' });
+  const nav = { ...createNavigation(), tab: 'explorer' as const, explorer: alternate };
+  const hash = formatHash(nav);
+  expect(hash).toContain('e.tool=dehaze');
+  expect(hash).toContain('clarity,texture');
+  const restored = parseUrlState(hash);
+  expect(restored.warning).toBe(false);
+  expect(selectChartView(restored.state.explorer, 0)).toMatchObject({ developTools: ['clarity', 'texture'] });
+  expect(restored.state.explorer).toMatchObject({ developTool: 'dehaze' });
+  expect(parseUrlState('#/explorer?e.m=develop_actions&e.tools=masking,mask_sky').warning).toBe(true);
+  expect(parseUrlState('#/explorer?e.m=develop_actions&e.tools=clarity,invalid!').warning).toBe(true);
+  const workspace = workspaceWithLegacyDashboard();
+  const board = { ...workspace, dashboards: [{ ...workspace.dashboards[0], charts: [{ ...workspace.dashboards[0].charts[0], config: alternate }] }] };
+  expect(restoreWorkspace(board).dashboards[0].charts).toEqual(board.dashboards[0].charts);
+  expect(parseWorkspaceImport(JSON.stringify(board), workspace).dashboards[0].charts).toEqual(board.dashboards[0].charts);
+  expect(() => parseWorkspaceImport(JSON.stringify(board).replace('"clarity","texture"', '"masking","mask_sky"'), workspace))
+    .toThrow('Invalid or duplicate saved chart');
+  expect(editExplorer(line, { metric: 'export_events' }).developTools).toBeUndefined();
+  expect(editExplorer(line, { developTools: undefined }).developTools).toBeUndefined();
+});
+
 it('offers all masking operations as one filter without counting them twice or including local sliders', async () => {
   const [photo] = createAnalyticsCatalog();
   const encoder = createPhotoArrowAccumulator();
@@ -216,6 +404,11 @@ it('offers all masking operations as one filter without counting them twice or i
     expect(rows.map(row => row.y_val)).toEqual(actions.map(([key]) => developToolLabel(key)).sort());
     const masks = await db.queryHeatmap('year', 'develop_tool', 'develop_actions', filters, true, 'masking');
     expect(masks.map(row => row.y_val)).toEqual(['Sky Mask', 'Subject Mask', 'Unspecified Mask']);
+    const comparison = await db.queryExplorer({ ...config, breakdownDim: 'develop_tool',
+      developTools: ['masking', 'local_texture'] }, filters);
+    expect(comparison.map(row => [row.series_val, row.metric_val])).toEqual([
+      ['Masking', 6], ['Local Texture', 1],
+    ]);
   } finally {
     catalog.close();
   }
@@ -246,4 +439,59 @@ it('returns no activity groups for empty lists and reports when hourly history i
   } finally {
     catalog.close();
   }
+});
+
+it('limits UTC activity independently of the selected capture dates, including both end days', async () => {
+  const activityRange = { from: '2023-12-31', to: '2024-01-01' };
+  const view = { ...annual, activityRange };
+  const rows = [
+    { x_val: '2023', series_val: 'Total', metric_val: 3, row_count: 3 },
+    { x_val: '2024', series_val: 'Total', metric_val: 3, row_count: 3 },
+  ];
+  expect(await engine.queryExplorer(view, selected)).toEqual(rows);
+  expect(await engine.queryExplorerPage({ ...view, chartType: 'table' }, selected, 0)).toEqual({ rows, totalRows: 2 });
+  expect(await engine.queryHeatmap('year', 'capture_year', 'develop_actions', selected, true, 'clarity', activityRange))
+    .toEqual([{ x_val: '2024', y_val: '2020', metric_val: 7, row_count: 7 }]);
+  expect(await engine.queryExplorer({
+    ...view, metric: 'develop_actions', developTool: 'clarity', activityRange: { from: null, to: '2023-12-31' },
+  }, selected)).toEqual([{ x_val: '2023', series_val: 'Total', metric_val: 0, row_count: 0 }]);
+  expect(await engine.queryExplorer({ ...view, activityRange: { from: '2024-01-01', to: null } }, selected))
+    .toEqual(rows.slice(1));
+  expect(explorerCsv(view, rows, 'photos')).toContain('2023-12-31,2024-01-01');
+  expect((await engine.queryActivityCalendar('exports', selected, undefined, activityRange))
+    .filter(row => row.date).map(row => [row.date, row.count])).toEqual([['2023-12-31', 3], ['2024-01-01', 3]]);
+  expect(await engine.queryActivityCalendar('exports', selected, '2023-12-30', activityRange)).toEqual([]);
+  expect(await engine.queryActivityCalendarBreakdown('develop', selected, '2023', 'develop_tool', activityRange))
+    .toEqual([{ cell: '2023-12', label: 'crop', count: 2 }]);
+});
+
+it('stores each activity range on its own view and excludes private ranges from a public link', () => {
+  const range = { from: '2024-01-01', to: null };
+  const view = { ...annual, activityRange: range };
+  const calendar = editExplorer(view, { chartType: 'calendar' });
+  expect(calendar.activityRange).toEqual(range);
+  expect(editExplorer(calendar, { chartType: 'line' }).activityRange).toEqual(range);
+  expect(editExplorer(calendar, { calendarMetric: 'captures' }).activityRange).toBeUndefined();
+  expect(editExplorer(view, { metric: 'count' }).activityRange).toBeUndefined();
+  const config = editExplorer(addChartView(calendar), {
+    chartType: 'heatmap', metric: 'develop_actions', activityRange: { from: null, to: '2022-01-02' },
+  });
+  const state = { ...createNavigation(), tab: 'explorer' as const, explorer: config };
+  const hash = formatViewLinkHash(state, true);
+  const parsed = parseUrlState(hash);
+  expect(parsed.warning).toBe(false);
+  expect(parsed.state.explorer.activityRange).toEqual(config.activityRange);
+  expect(selectChartView(parsed.state.explorer, 0).activityRange).toEqual(range);
+  expect(formatViewLinkHash(state)).not.toMatch(/2024-01-01|2022-01-02/);
+  expect(formatViewLinkHash(state, true)).toBe(hash);
+  const workspace = workspaceWithLegacyDashboard();
+  const board = { ...workspace, dashboards: [{ ...workspace.dashboards[0], charts: [{ ...workspace.dashboards[0].charts[0], config }] }] };
+  expect(parseWorkspaceImport(JSON.stringify(board), workspace).dashboards[0].charts[0].config).toEqual(config);
+  expect(restoreWorkspace(board).dashboards[0].charts[0].config).toEqual(config);
+  for (const invalid of ['2024-02-30', '2023-13-01', '2024-12-12junk']) {
+    expect(parseUrlState(hash.replace('2024-01-01', invalid)).warning).toBe(true);
+    expect(() => parseWorkspaceImport(JSON.stringify(board).replace('2024-01-01', invalid), workspace))
+      .toThrow('Invalid or duplicate saved chart');
+  }
+  expect(parseUrlState('#/explorer?e.m=export_events&e.from=2025-01-01&e.to=2024-01-01').warning).toBe(true);
 });

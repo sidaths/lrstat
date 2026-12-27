@@ -13,7 +13,7 @@ export interface MediaFacetRow {
 
 type MediaSelection = Pick<GlobalFilters,
   'media' | 'excludeInvalidDates' | 'excludeVirtualCopies' | 'includeSuspectedClockResets'
-  | 'fileFormats' | 'fileFormatsMatchNone' | 'shootName'
+  | 'fileFormats' | 'fileFormatsMatchNone' | 'shootNames'
 >;
 
 function sortedOptions(counts: Map<string, number>) {
@@ -25,6 +25,7 @@ export function deriveMediaCounts(
   rows: readonly MediaFacetRow[], filters: MediaSelection, keepVideoAggregate = false,
 ) {
   const selectedFormats = new Set(filters.fileFormats);
+  const selectedShoots = new Set(filters.shootNames);
   const allVideosSelected = selectedFormats.delete(ALL_VIDEO_FORMATS);
   const shootCounts = new Map<string, number>();
   const formatCounts = new Map<string, number>();
@@ -34,6 +35,8 @@ export function deriveMediaCounts(
   let virtualCopyCount = 0;
   let invalidDateCount = 0;
   let allVideoFormatCount = 0;
+  let videosWithInvalidDatesExcluded = 0;
+  let videosWithClockResetsExcluded = 0;
 
   for (const row of rows) {
     const media = row.isVideo ? 'videos' : 'photos';
@@ -42,7 +45,7 @@ export function deriveMediaCounts(
     const matchesValidDatePolicy = row.dateValid && (!row.clockReset || filters.includeSuspectedClockResets);
     const matchesDatePolicy = !filters.excludeInvalidDates || matchesValidDatePolicy;
 
-    const matchesShoot = !filters.shootName || filters.shootName === row.shootName;
+    const matchesShoot = selectedShoots.size === 0 || selectedShoots.has(row.shootName);
     const matchesFormat = !filters.fileFormatsMatchNone && (
       filters.fileFormats.length === 0 || selectedFormats.has(row.format) ||
       (allVideosSelected && row.isVideo)
@@ -61,6 +64,10 @@ export function deriveMediaCounts(
     }
 
     if (!matchesFormat || !matchesShoot) continue;
+    if (row.isVideo && matchesCopyPolicy && !matchesDatePolicy) {
+      if (row.dateValid && row.clockReset) videosWithClockResetsExcluded += row.count;
+      else videosWithInvalidDatesExcluded += row.count;
+    }
     if (matchesCopyPolicy && matchesDatePolicy) mediaCounts[media] += row.count;
     if (matchesMedia && matchesDatePolicy && row.isVirtualCopy) virtualCopyCount += row.count;
     if (matchesMedia && matchesCopyPolicy && !matchesValidDatePolicy) invalidDateCount += row.count;
@@ -76,5 +83,6 @@ export function deriveMediaCounts(
     fileFormats: sortedOptions(formatCounts),
     shoots: sortedOptions(shootCounts),
     mediaCounts, suspectedClockResetCount, virtualCopyCount, invalidDateCount,
+    videosWithInvalidDatesExcluded, videosWithClockResetsExcluded,
   };
 }

@@ -1,0 +1,30 @@
+import type { Dashboard, DashboardNavigation as NavigationPreferences } from '../types/photo';
+import { BUILT_IN_DASHBOARD_IDS, BUILT_IN_DASHBOARDS, isBuiltInDashboardName, isNamedDashboardId } from './dashboards';
+import { TAB_TITLES, type ActiveTab } from './urlState';
+
+export interface DashboardPage {
+  id: ActiveTab;
+  title: string;
+  label: string;
+  icon: string;
+  board?: Dashboard;
+}
+
+export function dashboardPages(dashboards: readonly Dashboard[], preferences: NavigationPreferences) {
+  const pages = new Map<string, DashboardPage>();
+  for (const id of BUILT_IN_DASHBOARD_IDS) {
+    pages.set(id, { id, ...BUILT_IN_DASHBOARDS[id] });
+  }
+  for (const board of dashboards) {
+    if (board.id !== 'custom' && !isNamedDashboardId(board.id)) continue;
+    const label = isBuiltInDashboardName(board.name) ? `${board.name} (custom)` : board.name;
+    pages.set(board.id, { id: board.id, title: board.name, label, icon: board.icon, board });
+  }
+  return preferences.order.flatMap(id => pages.get(id) ?? []);
+}
+
+export function dashboardTitle(tab: ActiveTab, dashboards: readonly Dashboard[]): string {
+  const board = dashboards.find(item => item.id === tab);
+  if (board) return board.name;
+  return isNamedDashboardId(tab) ? 'Dashboard' : TAB_TITLES[tab];
+}
