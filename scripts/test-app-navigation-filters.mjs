@@ -2551,9 +2551,18 @@ test('Explorer sidebar groups category and series controls and fits at phone, ta
   const names = ['Cameras', 'Lenses', 'ISO', 'By year'];
   await add.click();
   await focusedTab.waitFor();
+  // A rename commits on blur. If the label wraps, the tabs move between pointerdown and click.
+  const subject = page.getByRole('region', { name: 'Explore by', exact: true });
+  const subjectHeight = (await subject.boundingBox()).height;
+  const longName = 'W'.repeat(24);
+  await viewName.fill(longName);
+  await viewName.press('Enter');
+  await tab(longName).waitFor();
+  assert.equal((await subject.boundingBox()).height, subjectHeight);
+  await checkFit(320);
   await tab('View 1').click();
   await viewName.fill(names[0]);
-  await tab('View 2').click();
+  await tab(longName).click();
   for (const name of names.slice(1, -1)) {
     await viewName.fill(name);
     await add.click();

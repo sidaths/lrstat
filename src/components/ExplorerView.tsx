@@ -268,6 +268,7 @@ export function ExplorerView({
   const fullscreen = usePanelFullscreen();
   const views = config.viewSwitch;
   const multiple = Boolean(views?.alternates.length);
+  const subjectView = multiple && views ? views.labels[views.active] : undefined;
   const invalidIndex = views?.alternates.findIndex(view => chartIssue(view)) ?? -1;
   const invalidName = views && invalidIndex >= 0
     ? views.labels[invalidIndex < views.active ? invalidIndex : invalidIndex + 1] : null;
@@ -627,9 +628,12 @@ export function ExplorerView({
     <div className="explorer-layout">
       <aside className="explorer-sidebar" aria-label="Chart configuration">
         <section className="card explorer-subject" aria-labelledby="exp-subject-label">
-          <div className="explorer-panel-header"><h3 id="exp-subject-label">Explore by</h3></div>
+          <div className="explorer-panel-header">
+            <h3 id="exp-subject-label">Explore by</h3>
+            {subjectView && <strong className="explorer-subject-view" id="exp-subject-view" title={subjectView}>{subjectView}</strong>}
+          </div>
           <div className="explorer-subject-options" role="group" aria-labelledby="exp-subject-label"
-            aria-describedby="exp-subject-detail">
+            aria-describedby={subjectView ? 'exp-subject-view exp-subject-detail' : 'exp-subject-detail'}>
             {ACTIVITY_TYPES.map(key => {
               const Icon = SUBJECTS[key].icon;
               return (
@@ -642,7 +646,6 @@ export function ExplorerView({
             })}
           </div>
           <p id="exp-subject-detail" className="explorer-subject-detail">
-            {multiple && views && <strong>{views.labels[views.active]} · </strong>}
             {editTime ? 'Estimated time spent editing the selected photos. Dates filter by capture.' : SUBJECTS[subject].detail}
             {activity !== 'captures' && !capabilities[activity] && ' Reimport the Lightroom catalog to include dated activity.'}
           </p>

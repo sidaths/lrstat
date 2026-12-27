@@ -4104,6 +4104,15 @@ html:has(.filter-pin[aria-pressed='true']) {
   color: var(--accent);
 }
 
+.explorer-subject-view {
+  flex: 1;
+  text-align: end;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.explorer-subject-view,
 .explorer-subject-detail {
   margin: 0;
   color: var(--text-secondary);
