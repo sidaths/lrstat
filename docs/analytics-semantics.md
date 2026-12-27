@@ -1057,9 +1057,7 @@ Store this choice with the card and in `e.median` on shared links.
    several series remain visible. The reference itself ignores pointer
    events so crossing it cannot change the highlighted series.
 
-See the query fixtures in `measurementMedians.test.ts`, rendered axis
-checks in `medianLines.test.ts` and browser coverage in `test-app-navigation.mjs`
-and `test-offline.mjs`.
+See the query fixtures in `measurementMedians.test.ts`, rendered axis checks in `medianLines.test.ts` and browser coverage in `test-app-navigation-links.mjs` and `test-offline.mjs`.
 
 ## Explorer event types
 
@@ -1285,8 +1283,7 @@ and `e.alt3.*`. A default single view needs no extra fields. When `e.view`
 is present, `e.n` gives the tab count and defaults to two for earlier links.
 The address bar and workspace keep custom names. Copy view link uses
 numbered names unless the user opts into sharing personal details.
-The [navigation tests](../scripts/test-app-navigation.mjs) cover editing,
-reload, sharing, tab removal and keyboard focus across chart types.
+The navigation tests cover saved and shared views in [navigation links](../scripts/test-app-navigation-links.mjs) and editing, reload, tab removal and keyboard focus across chart types in [navigation filters](../scripts/test-app-navigation-filters.mjs).
 
 ## Calendar dates and exposures
 

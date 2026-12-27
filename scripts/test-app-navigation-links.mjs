@@ -1,0 +1,1834 @@
+import { holdWorkspaceLock } from './workspace-lock.mjs';
+import { selectPreset } from './explorer-preset.mjs';
+import { readFile } from 'node:fs/promises';
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { createEmptyDashboard, openDashboard, saveFirstChart } from './browser/dashboard-navigation.mjs';
+import { registerNavigationFixture, active, button, countedCheckbox, hash, link, total, trackExplorerQueries } from './browser/navigation-fixture.mjs';
+
+const { app, start } = registerNavigationFixture(import.meta.url);
+
+async function failNextFilterUrl(page, fragment) {
+  await page.evaluate(fragment => {
+    const original = history.replaceState;
+    history.replaceState = function (...args) {
+      if (String(args[2]).includes(fragment)) {
+        history.replaceState = original;
+        throw new DOMException('Could not update the selected history entry', 'SecurityError');
+      }
+      return original.apply(this, args);
+    };
+  }, fragment);
+}
+
+test('Gear lens spec links keep unknown secondary values visible', async t => {
+  const page = await start(t, '#/gear?sample=1');
+  for (const [title, category, breakdown] of [
+    ['Prime vs. Zoom', 'lens_type', 'lens_speed_class'],
+    ['Lens Speed Class', 'lens_speed_class', 'lens_type'],
+  ]) {
+    await button(page, `Open ${title} in Chart Explorer`).click();
+    await active(page, 'Chart Explorer');
+    const params = new URLSearchParams(hash(page).split('?')[1]);
+    assert.equal(params.get('e.x'), category);
+    assert.equal(params.get('e.by'), breakdown);
+    assert.equal(params.get('e.bunk'), '1');
+    assert.equal(await page.getByRole('checkbox', { name: 'Keep Unknown in the breakdown' }).isChecked(), true);
+    await page.goBack();
+    await active(page, 'Gear & Optics');
+  }
+});
+
+async function readHeatmap(plot) {
+  const page = plot.page();
+  const host = await plot.elementHandle();
+  const charts = await page.evaluateHandle(() => import('/src/lib/echartsCore.ts'));
+  try {
+    const reading = await page.waitForFunction(({ host, charts: { echarts } }) => {
+      const option = echarts.getInstanceByDom(host)?.getOption();
+      const values = option?.series?.[0]?.data;
+      if (!values?.length || option.series[0].type !== 'heatmap') return false;
+      const xs = option.xAxis[0].data;
+      const ys = option.yAxis[0].data;
+      return { xs, ys, cells: values.map(([x, y, metric]) => [xs[x], ys[y], metric]) };
+    }, { host, charts });
+    return await reading.jsonValue();
+  } finally {
+    await charts.dispose();
+    await host.dispose();
+  }
+}
+
+for (const [tab, title, fixedX, fixedY] of [
+  ['overview', 'Shooting Activity: Year × Month', 1, 12],
+  ['gear', 'Focal Length (35mm) × Aperture Heatmap', 11, 9],
+]) {
+  test(`${tab} heatmap keeps empty buckets in Explorer links and saved cards`, async t => {
+    const page = await start(t, `#/${tab}?sample=1&d=2023-12-31..2024-01-01`);
+    const dashboard = page.locator('section.card').filter({
+      has: page.getByRole('heading', { name: title, exact: true }),
+    });
+    const source = await readHeatmap(dashboard.locator('.chart-host'));
+    assert.equal(source.xs.length, fixedX);
+    assert.equal(source.ys.length, fixedY);
+    assert.ok(source.cells.length < fixedX * fixedY);
+
+    await button(page, `Open ${title} in Chart Explorer`).click();
+    const explorer = page.locator('.explorer-layout .chart-host');
+    assert.deepEqual(await readHeatmap(explorer), source);
+    await page.reload();
+    assert.deepEqual(await readHeatmap(explorer), source);
+
+    const [file] = await Promise.all([
+      page.waitForEvent('download'), button(page, 'Download underlying data as CSV').click(),
+    ]);
+    const csv = (await readFile(await file.path(), 'utf8')).trim().split('\n').slice(1);
+    assert.deepEqual(csv.map(row => row.split(',').slice(0, 4).join(',')),
+      source.cells.map(([x, y, count]) => `"${x}","${y}",${count},${count}`));
+
+    await page.locator('#exp-save-title').fill('Saved heatmap');
+    await saveFirstChart(page, 'Saved heatmap');
+    await openDashboard(page, 'My charts');
+    const card = page.locator('section.card').filter({
+      has: page.getByRole('heading', { name: 'Saved heatmap', exact: true }),
+    });
+    assert.deepEqual(await readHeatmap(card.locator('.chart-host')), source);
+  });
+}
+
+for (const title of ['File Formats', 'Pick Rate by Camera Model']) {
+  test(`Culling ${title} can switch to a heatmap immediately after opening Explorer`, async t => {
+    const page = await start(t, '#/culling?sample=1');
+    await button(page, `Open ${title} in Chart Explorer`).click();
+    await page.locator('#exp-chart-type').click();
+    await page.getByRole('option', { name: '2D Heatmap', exact: true }).click();
+    assert.match(await page.locator('#exp-y-dim').innerText(), /Month of Year/);
+    const plot = page.locator('.explorer-layout .chart-host');
+    const result = await readHeatmap(plot);
+    assert.equal(result.ys.length, 12);
+    await page.reload();
+    assert.deepEqual(await readHeatmap(plot), result);
+  });
+}
+
+test('Explorer remembers median choices in history and saved cards', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=line&e.x=year_month&e.by=none');
+  // Check the live ECharts option after each asynchronous query as well
+  // as the checkbox. An old secondary axis must not survive a change.
+  const expectLine = async (axis, savedCard = false) => {
+    const core = await page.evaluateHandle(() => import('/src/lib/echartsCore.ts'));
+    try {
+      await page.waitForFunction(({ axis, savedCard, core: { echarts } }) => {
+        const plot = [...document.querySelectorAll('.chart-host')].find(el =>
+          !savedCard || el.closest('.card')?.textContent.includes('Monthly exposure'));
+        if (!plot) return false;
+        const option = echarts.getInstanceByDom(plot)?.getOption();
+        if (option?.series?.[0]?.data?.length !== 96) return false;
+        const line = option.series.find(s => s.markLine)?.markLine.data[0];
+        if (axis === 'x') return option.xAxis.length === 2 && Number.isFinite(line?.xAxis);
+        if (option.xAxis.length !== 1) return false;
+        return axis === 'y'
+          ? line?.yAxis === 400 && line.lineStyle.opacity === 1 && line.label.show &&
+            line.label.formatter === 'Median photo ISO: 400'
+          : !line;
+      }, { axis, savedCard, core });
+    } finally {
+      await core.dispose();
+    }
+  };
+  const chooseMetric = async metric => {
+    await page.locator('#exp-metric').click();
+    await page.locator(`[role=option][id$="-opt-${metric}"]`).click();
+  };
+  const dates = page.getByRole('checkbox', { name: /Median Capture Date/ });
+  const iso = page.getByRole('checkbox', { name: 'Median photo ISO · horizontal line', exact: true });
+  assert.equal(await dates.isChecked(), true);
+  await expectLine('x');
+  await dates.uncheck();
+  await expectLine('off');
+  assert.match(hash(page), /e\.median=off/);
+  await page.goBack();
+  await page.waitForSelector('#exp-median:checked');
+  await chooseMetric('avg_iso');
+  assert.equal(await iso.isChecked(), false);
+  await expectLine('off');
+  await iso.check();
+  await expectLine('y');
+  const saved = hash(page);
+  assert.match(saved, /e\.median=y/);
+  await page.reload();
+  assert.equal(await iso.isChecked(), true);
+  await page.locator('#exp-save-title').fill('Monthly exposure');
+  await saveFirstChart(page, 'Monthly exposure');
+  await chooseMetric('pick_rate');
+  assert.equal(await page.locator('#exp-median').count(), 0);
+  assert.doesNotMatch(hash(page), /e\.median/);
+  await openDashboard(page, 'My charts');
+  await expectLine('y', true);
+  await button(page, 'Open Monthly exposure in Chart Explorer').click();
+  assert.equal(await iso.isChecked(), true);
+  assert.equal(hash(page), saved);
+  await selectPreset(page, 'Pick Rate by Lens');
+  await button(page.getByRole('dialog', { name: 'Use this preset?' }), 'Apply to card').click();
+  await button(page, 'Update card').waitFor();
+  assert.equal(await page.locator('#exp-median').count(), 0);
+  assert.doesNotMatch(hash(page), /e\.median/);
+});
+
+test('Explorer keeps a single median label visible and reveals breakdown labels on hover', async t => {
+  const route = '#/explorer?sample=1&e.type=area&e.x=year_month&e.m=avg_iso&e.median=y';
+  const page = await start(t, `${route}&e.by=none`);
+  const plot = page.locator('.chart-host').first();
+
+  for (const breakdown of ['none', 'camera']) {
+    const multiple = breakdown === 'camera';
+    if (multiple) await page.goto(`${app.origin}/${route}&e.by=${breakdown}`);
+    await plot.scrollIntoViewIfNeeded();
+    const core = await page.evaluateHandle(() => import('/src/lib/echartsCore.ts'));
+    try {
+      const expectMedian = visible => page.waitForFunction(({ multiple, visible, core: { echarts } }) => {
+        const chart = echarts.getInstanceByDom(document.querySelector('.chart-host'));
+        if (!chart?.getZr().animation.isFinished()) return false;
+        const markers = chart.getOption().series?.flatMap(s => s.markLine?.data ?? []) ?? [];
+        if (multiple ? markers.length < 2 : markers.length !== 1) return false;
+        const visibleLines = markers.filter(m => Number.isFinite(m.yAxis) && m.lineStyle.opacity === 1);
+        if (visibleLines.length !== 1 || (!multiple && visibleLines[0].yAxis !== 400)) return false;
+        if (visibleLines[0].label.show !== visible) return false;
+        // Check the painted text too. A merged option can leave a stale label on the canvas.
+        const labels = chart.getZr().storage.getDisplayList()
+          .filter(el => el.type === 'tspan' && el.style.text?.startsWith('Median photo ISO:'));
+        if (!visible) return labels.length === 0;
+        return labels.length === 1 && visibleLines[0].label.fontWeight === 'normal' &&
+          (multiple ? /^Median photo ISO: [\d,.]+$/.test(labels[0].style.text)
+            : labels[0].style.text === 'Median photo ISO: 400');
+      }, { multiple, visible, core });
+
+      await expectMedian(!multiple);
+      const { x, y, top } = await plot.evaluate(async host => {
+        const { echarts } = await import('/src/lib/echartsCore.ts');
+        const chart = echarts.getInstanceByDom(host);
+        const [series] = chart.getOption().series;
+        const readings = series.data.flatMap((value, index) => Number.isFinite(value) ? [[index, value]] : []);
+        const [px, py] = chart.convertToPixel({ seriesIndex: 0 }, readings[Math.floor(readings.length / 2)]);
+        const rect = host.getBoundingClientRect();
+        return { x: rect.left + px, y: rect.top + py, top: rect.top };
+      });
+      await page.mouse.move(x, y);
+      await expectMedian(true);
+      await page.mouse.move(x, top + 7);
+      await expectMedian(!multiple);
+      await page.mouse.move(0, 0);
+    } finally {
+      await core.dispose();
+    }
+  }
+});
+
+test('manual fragment edits and history restore Cleanup without transferring a draft', async t => {
+  const page = await start(t, '#/cleanup?sample=1&v.field=country');
+  const countries = page.getByRole('region', { name: 'Countries', exact: true });
+  const search = countries.getByRole('searchbox', { name: 'Search countries', exact: true });
+  await search.waitFor();
+  await page.evaluate(() => { location.hash = '#/cleanup?sample=1&v.field=lens'; });
+  await button(page.getByRole('region', { name: 'Lenses', exact: true }), 'Lens rules').click();
+  const pattern = page.getByPlaceholder(/^Regex pattern/).first();
+  await pattern.fill('PRIVATE draft');
+  await page.goBack();
+  await search.waitFor();
+  await button(countries, 'Country rules').click();
+  assert.equal(await pattern.inputValue(), '');
+  await page.goForward();
+  await button(page.getByRole('region', { name: 'Lenses', exact: true }), 'Lens rules').click();
+  assert.equal(await pattern.inputValue(), '');
+});
+
+test('gear links restore an explicit brand plus a model minus an exclusion', async t => {
+  const page = await start(t, '#/overview?sample=1');
+  await total(page, '3,415');
+  const lenses = page.locator('[data-filter-id="lens"] .sfd-trigger');
+  const picker = page.getByRole('dialog', { name: 'Lenses filter' });
+  await lenses.click();
+  // Sony (465) plus the Canon (178), excluding one Sony model (123).
+  await picker.getByRole('checkbox', { name: /^Sony / }).check();
+  await picker.getByRole('checkbox', { name: /^EF 50mm/ }).check();
+  await button(page, 'Exclude FE 35mm F1.4 ZA').click();
+  await picker.getByText('520 matching').waitFor();
+  await button(page, 'Apply').click();
+  await total(page, '520');
+  const mixed = hash(page);
+  assert.equal(mixed, '#/overview?sample=1&lens=EF+50mm+f%2F1.2L+USM&lbrand=Sony&lens.exclude=FE+35mm+F1.4+ZA');
+  await page.reload();
+  await total(page, '520');
+  await lenses.click();
+  await button(page, 'Undo exclusion of FE 35mm F1.4 ZA').click();
+  await picker.getByText('643 matching').waitFor();
+  await button(page, 'Apply').click();
+  await total(page, '643');
+  await page.goBack();
+  await total(page, '520');
+  assert.equal(hash(page), mixed);
+});
+
+
+test('a map link preserves the applied date-line rectangle independently of the live view', async t => {
+  const area = 'bbox=-15.1234567890123,30,170,-170';
+  const startHash = '#/travel?sample=1&' + area + '&v.view=-25,40,165,-165';
+  const page = await start(t, startHash);
+  const map = page.locator('.gps-map-stage canvas').first();
+  const locationNames = pressed => page.getByRole('button', { name: 'Location Names', exact: true, pressed });
+  await map.waitFor();
+  await button(page, 'Location Names').click();
+  await locationNames(true).waitFor();
+  assert.equal(hash(page), startHash + '&v.by=source');
+  await link(page, 'Gear & Optics').click();
+  assert.equal(hash(page), '#/gear?sample=1&' + area);
+  await page.goBack();
+  await locationNames(true).waitFor();
+  await map.waitFor();
+  await page.goBack();
+  await locationNames(false).waitFor();
+  assert.equal(hash(page), startHash);
+  await page.goForward();
+  await page.goForward();
+  await active(page, 'Gear & Optics');
+  assert.equal(hash(page), '#/gear?sample=1&' + area);
+});
+
+test('copying a link omits private filters and viewport by default without changing history', async t => {
+  const path = '#/travel?sample=1&bbox=-15,30,170,-170&kw=PRIVATE+label&v.view=-25,40,165,-165&v.by=source';
+  const page = await start(t, '?perf=1' + path, { hasTouch: true });
+  await active(page, 'Travel & Map');
+  await page.getByRole('region', { name: 'Sample catalog notice' }).waitFor();
+  await page.setViewportSize({ width: 375, height: 720 });
+  const toast = page.locator('.info-toast');
+  assert.equal(await toast.count(), 0);
+  const originalLength = await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: async value => { window.copied = value; } },
+    });
+    return history.length;
+  });
+  await button(page, 'More actions').click();
+  await page.getByRole('menuitem', { name: 'Copy view link' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Copy view link' });
+  const preview = dialog.getByRole('textbox', { name: /View link/ });
+  const clean = app.origin + '/#/travel?sample=1&v.by=source';
+  assert.equal(await preview.inputValue(), clean);
+  await dialog.getByText(/^The link shares settings only and opens the sample catalog\./).waitFor();
+  assert.equal(await toast.count(), 0);
+  assert.equal(await dialog.evaluate(d => d.scrollWidth <= d.clientWidth), true);
+
+  await dialog.getByText('This link excludes filters and map area.', { exact: true }).waitFor();
+  await button(dialog, 'Copy link').tap();
+  await dialog.getByText('Link copied').waitFor();
+  assert.equal(await toast.count(), 0);
+  const copied = await page.evaluate(() => window.copied);
+  assert.equal(copied, clean);
+  await dialog.getByRole('checkbox', { name: 'Include filters and map area' }).check();
+  assert.equal(await preview.inputValue(), app.origin + '/' + path);
+  assert.equal(await preview.evaluate(el => el.scrollWidth <= el.clientWidth), true);
+  await button(dialog, 'Copy link').click();
+  await dialog.getByText('Link copied').waitFor();
+  assert.equal(await toast.count(), 0);
+  assert.equal(await page.evaluate(() => window.copied), app.origin + '/' + path);
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
+  assert.equal(await page.evaluate(() => history.length), originalLength);
+  assert.equal(page.url(), app.origin + '/?perf=1' + path);
+
+  await page.goto(copied);
+  await active(page, 'Travel & Map');
+  await page.getByRole('region', { name: 'Sample catalog notice' }).waitFor();
+  assert.equal(await toast.count(), 0);
+});
+
+test('Built-in chart save notices restart, pause for hover and focus, and respect reduced motion', async t => {
+  const page = await start(t, '#/overview?sample=1');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const title = 'Shots per Year by Camera Model';
+  const boardName = 'Analysis and charts for our complete travel photo archive';
+  const add = button(page, `Add ${title} to dashboard`);
+  const dialog = page.getByRole('dialog', { name: 'Add to dashboard' });
+  const toast = page.locator('.info-toast');
+  const message = toast.getByRole('status').filter({ hasText: `Saved to ${boardName}.` });
+  const dismiss = button(toast, 'Dismiss notification');
+  const ring = toast.locator('.info-toast-progress');
+  const save = async () => {
+    await add.click();
+    await button(dialog, 'Add card').click();
+    await dialog.waitFor({ state: 'hidden' });
+    await message.waitFor();
+  };
+
+  await add.click();
+  await button(dialog, 'Create dashboard…').click();
+  const manager = page.getByRole('dialog', { name: 'Dashboard Manager' });
+  await manager.getByLabel('Dashboard name').fill(boardName);
+  await button(manager, 'Create dashboard and save chart').click();
+  await dialog.waitFor({ state: 'hidden' });
+  await message.waitFor();
+  const countdown = await ring.evaluateHandle(el => el.getAnimations()[0]);
+  assert.equal(await countdown.evaluate(animation => animation.effect.getTiming().duration), 10_000);
+
+  const readCountdown = () => countdown.evaluate(async animation => {
+    await animation.ready;
+    return { time: animation.currentTime, state: animation.playState };
+  });
+  // Seek the actual countdown so the test needn't wait for it to drain.
+  await countdown.evaluate(animation => { animation.currentTime = 4000; });
+  const closeIcon = dismiss.locator('.info-toast-close-icon');
+  const buttonSize = await dismiss.boundingBox();
+  await dismiss.hover();
+  await closeIcon.waitFor();
+  assert.deepEqual(await dismiss.boundingBox(), buttonSize);
+  await message.hover();
+  const paused = await readCountdown();
+  assert.equal(paused.state, 'paused');
+  const drain = await ring.evaluate(el => parseFloat(getComputedStyle(el).strokeDashoffset));
+  assert.ok(drain > 0 && drain < 1, 'the circle should be partially drained');
+
+  await closeIcon.waitFor({ state: 'hidden' });
+  await page.getByRole('contentinfo').getByRole('link').last().focus();
+  await page.keyboard.press('Tab');
+  assert.equal(await dismiss.evaluate(el => el.matches(':focus-visible')), true);
+  assert.ok(await closeIcon.isVisible());
+  assert.deepEqual(await dismiss.boundingBox(), buttonSize);
+  await page.mouse.move(1, 1);
+  assert.deepEqual(await readCountdown(), paused);
+  await message.hover();
+  await page.keyboard.press('Shift+Tab');
+  assert.deepEqual(await readCountdown(), paused);
+  await page.mouse.move(1, 1);
+  const resumed = await readCountdown();
+  assert.equal(resumed.state, 'running');
+  assert.ok(resumed.time >= paused.time && resumed.time < paused.time + 1000);
+
+  const exit = await toast.evaluate((el, animation) => {
+    const top = el.getBoundingClientRect().top;
+    return new Promise(resolve => {
+      const timeout = setTimeout(() => resolve(null), 2000);
+      el.addEventListener('animationstart', event => {
+        if (event.target !== el) return;
+        const [leaving] = el.getAnimations();
+        leaving.pause();
+        leaving.currentTime = 100;
+        clearTimeout(timeout);
+        resolve({
+          duration: leaving.effect.getTiming().duration,
+          opacity: Number(getComputedStyle(el).opacity),
+          offset: el.getBoundingClientRect().top - top,
+        });
+        leaving.finish();
+      });
+      animation.finish();
+    });
+  }, countdown);
+  assert.ok(exit, 'the notice should animate its exit');
+  assert.equal(exit.duration, 200);
+  assert.ok(exit.opacity > 0 && exit.opacity < 1);
+  assert.ok(exit.offset < 0 && exit.offset >= -6);
+  await toast.waitFor({ state: 'detached' });
+
+  await save();
+  const restartedAt = await ring.evaluate(async el => {
+    const [animation] = el.getAnimations();
+    await animation.ready;
+    return animation.currentTime;
+  });
+  assert.ok(restartedAt >= 0 && restartedAt < paused.time);
+  await dismiss.click();
+  await toast.waitFor({ state: 'detached' });
+
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await save();
+  const exitAnimations = await toast.evaluateHandle(el => {
+    let started = 0;
+    el.addEventListener('animationstart', event => { if (event.target === el) started++; });
+    el.querySelector('.info-toast-progress').getAnimations()[0].finish();
+    return () => started;
+  });
+  await toast.waitFor({ state: 'detached' });
+  assert.equal(await exitAnimations.evaluate(count => count()), 0);
+
+  await page.setViewportSize({ width: 320, height: 760 });
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const pageTops = () => page.evaluate(() =>
+    ['.brand-title', 'main'].map(selector => document.querySelector(selector).getBoundingClientRect().top + scrollY));
+  const beforeSave = await pageTops();
+  await save();
+  assert.ok(await toast.evaluate(el => {
+    const { top, left, right, bottom } = el.getBoundingClientRect();
+    return getComputedStyle(el).position === 'fixed' &&
+      top >= 0 && left >= 0 && right <= innerWidth && bottom <= innerHeight;
+  }), 'the notice stays fixed and fits the phone viewport');
+  assert.deepEqual(await pageTops(), beforeSave);
+
+  await button(page, 'More actions').click();
+  assert.ok(await message.isVisible());
+  await page.getByRole('menuitem', { name: 'Copy view link' }).click();
+  const sharing = page.getByRole('dialog', { name: 'Copy view link' });
+  await sharing.waitFor();
+  assert.equal(await toast.count(), 0);
+  await page.keyboard.press('Escape');
+  await sharing.waitFor({ state: 'hidden' });
+  assert.equal(await toast.count(), 0);
+  assert.deepEqual(await pageTops(), beforeSave);
+});
+
+test('long links remain selectable even when clipboard access is blocked', async t => {
+  const path = '#/gear?sample=1&lens=' + 'A'.repeat(2100);
+  const page = await start(t, path);
+  await active(page, 'Gear & Optics');
+  await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { value: undefined }));
+  await button(page, 'More actions').click();
+  await page.getByRole('menuitem', { name: 'Copy view link' }).click();
+  await page.getByRole('checkbox', { name: 'Include filters and map area' }).check();
+  await page.getByText(/Some apps may shorten long links/).waitFor();
+  await button(page, 'Copy link').click();
+  await page.getByText('Copy the selected link manually.').waitFor();
+  assert.equal(await page.evaluate(() => {
+    const el = document.activeElement;
+    return el.value.slice(el.selectionStart, el.selectionEnd);
+  }), app.origin + '/' + path);
+});
+
+test('an explicit camera brand absorbs covered bodies in the picker and on history traversal', async t => {
+  const path = '#/overview?sample=1&cam=Canon+EOS+5D+Mark+IV,Nikon+Z+7';
+  const compact = '#/overview?sample=1&cam=Nikon+Z+7&cbrand=Canon';
+  const page = await start(t, path);
+  await total(page, '1,129');
+  const trigger = page.locator('[data-filter-id="camera"] .sfd-trigger');
+  const picker = page.getByRole('dialog', { name: 'Camera Models filter' });
+  await trigger.click();
+  const canon = picker.getByRole('checkbox', { name: /^Canon \d/ });
+  const body = picker.getByRole('checkbox', { name: /^Canon EOS 5D/ });
+  await canon.check();
+  await picker.getByRole('checkbox', { name: /^Canon EOS 5D/, disabled: true }).waitFor();
+  assert.equal(await body.isChecked(), true);
+  await button(page, 'Apply').click();
+  assert.equal(hash(page), compact);
+  await trigger.click();
+  await canon.uncheck();
+  assert.equal(await body.isChecked(), false);
+  await button(page, 'Apply').click();
+  await total(page, '446');
+  assert.equal(hash(page), '#/overview?sample=1&cam=Nikon+Z+7');
+  await page.goBack();
+  await total(page, '1,129');
+  assert.equal(hash(page), compact);
+  await page.goBack();
+  assert.equal(hash(page), path);
+  await page.goForward();
+  assert.equal(hash(page), compact);
+});
+
+test('pasted links compact both kinds of gear without adding history or losing missing names', async t => {
+  const raw = 'cam=Canon+EOS+5D+Mark+IV,Canon+Missing&cbrand=Canon&lens=EF+50mm+f%2F1.2L+USM,FE+35mm+F1.4+ZA&lbrand=Sony&lens.exclude=FE+35mm+F1.4+ZA';
+  const compact = 'cam=Canon+Missing&cbrand=Canon&lens=EF+50mm+f%2F1.2L+USM&lbrand=Sony&lens.exclude=FE+35mm+F1.4+ZA';
+  const page = await start(t, '#/cleanup?sample=1&' + raw);
+  await active(page, 'Cleanup Rules');
+  assert.equal(hash(page), '#/cleanup?sample=1&' + compact);
+  await page.evaluate(query => { location.hash = '#/gear?sample=1&' + query; }, raw);
+  await active(page, 'Gear & Optics');
+  assert.equal(hash(page), '#/gear?sample=1&' + compact);
+  await page.goBack();
+  await active(page, 'Cleanup Rules');
+  await page.goForward();
+  await active(page, 'Gear & Optics');
+  assert.equal(hash(page), '#/gear?sample=1&' + compact);
+});
+
+test('renaming an excluded camera reveals the stale exclusion without changing the link', async t => {
+  const url = '#/overview?sample=1&cam.exclude=Sony+%CE%B17R+III';
+  const page = await start(t, url);
+  await total(page, '2,812');
+  const remove = button(page, 'Remove missing camera filters');
+  assert.equal(await remove.count(), 0);
+  await link(page, 'Cleanup Rules').click();
+  await button(page, 'Rename ILCE-7RM3').click();
+  await page.getByLabel('Display name', { exact: true }).fill('My Sony');
+  await page.getByText('Current filters include excluded camera Sony α7R III.', { exact: true }).waitFor();
+  await button(page, 'Check filter matches').click();
+  await page.getByText('2,812 before · 3,415 after rename · 2,812 with repair', { exact: true }).waitFor();
+  assert.equal(await page.getByLabel('Update current filters').isChecked(), false);
+  await button(page, 'Save global rename').click();
+  await button(page, 'Undo').waitFor();
+  await page.goBack();
+  await total(page, '3,415');
+  assert.equal(hash(page), url);
+  await remove.waitFor({ timeout: 2000 });
+  await page.reload();
+  await remove.click();
+  assert.equal(hash(page), '#/overview?sample=1');
+  await page.goBack();
+  await remove.waitFor();
+  assert.equal(hash(page), url);
+});
+
+test('a Sony rename repairs the current and saved scope with separate consent and restores them on Undo', async t => {
+  const page = await start(t, '#/overview?sample=1&cam=Sony+%CE%B17R+III');
+  await total(page, '603');
+  const saved = page.getByRole('dialog', { name: 'Saved filters' });
+  await button(page, 'Saved filters').click();
+  await saved.getByLabel('Name for current filters').fill('Sony photos');
+  await button(saved, 'Save current filters').click();
+  await saved.getByText('Saved Sony photos.', { exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+
+  const other = await page.context().newPage();
+  await other.goto(page.url());
+  await total(other, '603');
+
+  await link(page, 'Cleanup Rules').click();
+  await button(page, 'Rename ILCE-7RM3').click();
+  await page.getByLabel('Display name', { exact: true }).fill('My Sony');
+  await button(page, 'Check filter matches').click();
+  await page.getByLabel('Update current filters').waitFor();
+  assert.equal(await page.getByText('603 before · 0 after rename · 603 with repair', { exact: true }).count(), 2);
+  const preset = page.getByLabel('Update saved filters for “Sony photos”', { exact: true });
+  assert.equal(await preset.isChecked(), false);
+  await page.getByLabel('Update current filters', { exact: true }).check();
+  assert.equal(await preset.isChecked(), false);
+  await preset.check();
+
+  const save = button(page, 'Save global rename');
+  await page.evaluate(() => {
+    const key = 'lrstat.workspace.v1';
+    const original = localStorage.getItem(key);
+    const competing = JSON.parse(original);
+    competing.savedSelections[0].filterKey += '&y=2019';
+    localStorage.setItem(key, JSON.stringify(competing));
+    window.restoreSelection = () => localStorage.setItem(key, original);
+  });
+  await save.click();
+  await page.getByText('Saved filters for “Sony photos” changed.', { exact: false }).waitFor();
+  assert.match(hash(page), /cam=Sony\+%CE%B17R\+III/);
+  await page.evaluate(() => window.restoreSelection());
+
+  const workspaceBeforeFailure = await page.evaluate(() => localStorage.getItem('lrstat.workspace.v1'));
+  await page.evaluate(() => {
+    const original = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === 'lrstat.workspace.v1') throw new Error('out of storage');
+      original.call(this, key, value);
+    };
+    window.restoreWrites = () => { Storage.prototype.setItem = original; };
+  });
+  await save.click();
+  await page.getByText('Could not save the workspace. Check available browser storage.', { exact: true }).waitFor();
+  assert.match(hash(page), /cam=Sony\+%CE%B17R\+III/);
+  assert.equal(await page.evaluate(() => localStorage.getItem('lrstat.workspace.v1')), workspaceBeforeFailure);
+  assert.equal(await page.evaluate(async () => {
+    const { duckdbEngine } = await import('/src/lib/duckdbEngine.ts');
+    const { createDefaultFilters } = await import('/src/lib/sqlQueryBuilder.ts');
+    return duckdbEngine.queryFilterCount({ ...createDefaultFilters(), cameras: ['Sony α7R III'] });
+  }), 603);
+  await page.evaluate(() => window.restoreWrites());
+  await save.click();
+  const undo = button(page, 'Undo');
+  await undo.waitFor();
+  assert.match(hash(page), /cam=My\+Sony/);
+  await other.getByText('Another tab updated Cleanup and saved filters.', { exact: false }).waitFor();
+
+  await page.goBack();
+  await active(page, 'Overview');
+  assert.match(hash(page), /cam=Sony\+%CE%B17R\+III/);
+  await total(page, '0');
+  await page.goForward();
+  await active(page, 'Cleanup Rules');
+  assert.match(hash(page), /cam=My\+Sony/);
+
+  await page.evaluate(() => { location.hash += '&y=2020'; });
+  await link(page, 'Overview').and(page.locator('a[href*="y=2020"]')).waitFor();
+  await undo.click();
+  await page.waitForFunction(() => new URLSearchParams(location.hash.split('?')[1]).get('cam') === 'Sony α7R III');
+  assert.match(hash(page), /cam=Sony\+%CE%B17R\+III/);
+  assert.match(hash(page), /y=2020/);
+  await button(page, 'Redo').click();
+  await page.waitForFunction(() => new URLSearchParams(location.hash.split('?')[1]).get('cam') === 'My Sony');
+  assert.match(hash(page), /cam=My\+Sony/);
+  assert.match(hash(page), /y=2020/);
+
+  await other.reload();
+  await button(other, 'Saved filters').click();
+  await button(other.getByRole('dialog', { name: 'Saved filters' }), 'Apply filters').click();
+  await total(other, '603');
+  assert.match(hash(other), /cam=My\+Sony/);
+  await other.reload();
+  await total(other, '603');
+
+  for (const change of ['edited', 'removed']) {
+    const { original, competing } = await other.evaluate(change => {
+      const key = 'lrstat.workspace.v1';
+      const original = localStorage.getItem(key);
+      const next = JSON.parse(original);
+      if (change === 'removed') next.savedSelections.pop();
+      else next.savedSelections[0].filterKey = 'y=2019&cam=My+Sony';
+      const competing = JSON.stringify(next);
+      localStorage.setItem(key, competing);
+      return { original, competing };
+    }, change);
+    await undo.click();
+    const expected = change === 'removed' ? 'were removed' : 'changed';
+    const alert = page.getByRole('alert').filter({ hasText: `Saved filters for “Sony photos” ${expected}.` });
+    await alert.waitFor();
+    assert.match(await alert.innerText(), /Review Saved filters on a dashboard before using Rename/);
+    assert.equal(await page.evaluate(() => localStorage.getItem('lrstat.workspace.v1')), competing);
+    assert.match(hash(page), /cam=My\+Sony/);
+    await other.evaluate(value => localStorage.setItem('lrstat.workspace.v1', value), original);
+  }
+
+  await page.evaluate(() => { location.hash = '#/cleanup?sample=1&y=2020'; });
+  await link(page, 'Overview').and(page.locator('a:not([href*="cam="])')).waitFor();
+  await undo.click();
+  await page.getByText('Your later filter choices were kept.', { exact: false }).waitFor();
+  assert.equal(hash(page), '#/cleanup?sample=1&y=2020');
+});
+
+test('URL write failures keep a committed rename or Undo and its saved filter repairs', async t => {
+  const oldKey = 'cam=Sony+%CE%B17R+III';
+  const repairedKey = 'cam=My+Sony';
+  const page = await start(t, '#/overview?sample=1&' + oldKey);
+  await total(page, '603');
+  const saved = page.getByRole('dialog', { name: 'Saved filters' });
+  await button(page, 'Saved filters').click();
+  await saved.getByLabel('Name for current filters').fill('Sony photos');
+  await button(saved, 'Save current filters').click();
+  await saved.getByText('Saved Sony photos.', { exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  await link(page, 'Cleanup Rules').click();
+
+  const urlIssue = page.getByText('The browser could not update the current filter URL.', { exact: false });
+  const rename = async () => {
+    await button(page, 'Rename ILCE-7RM3').click();
+    await page.getByLabel('Display name', { exact: true }).fill('My Sony');
+    await button(page, 'Check filter matches').click();
+    await page.getByLabel('Update current filters', { exact: true }).check();
+    await page.getByLabel('Update saved filters for “Sony photos”', { exact: true }).check();
+  };
+  const readPublication = () => page.evaluate(async () => {
+    const { duckdbEngine } = await import('/src/lib/duckdbEngine.ts');
+    const { createDefaultFilters } = await import('/src/lib/sqlQueryBuilder.ts');
+    const workspace = JSON.parse(localStorage.getItem('lrstat.workspace.v1'));
+    const populations = await Promise.all(['Sony α7R III', 'My Sony'].map(camera =>
+      duckdbEngine.queryFilterCount({ ...createDefaultFilters(), cameras: [camera] })));
+    return {
+      savedKey: workspace.savedSelections[0].filterKey,
+      alias: workspace.cleanupRules.camera.aliases.find(a => a.from === 'ILCE-7RM3')?.to,
+      populations,
+    };
+  });
+  const original = await readPublication();
+  const repaired = { savedKey: repairedKey, alias: 'My Sony', populations: [0, 603] };
+  const undo = button(page, 'Undo');
+  const redo = button(page, 'Redo');
+  const ready = page.locator('button:enabled');
+
+  await rename();
+  await failNextFilterUrl(page, repairedKey);
+  await button(page, 'Save global rename').click();
+  await urlIssue.waitFor();
+  assert.equal(hash(page), '#/cleanup?sample=1&' + oldKey);
+  assert.deepEqual(await readPublication(), repaired);
+  assert.equal(await page.getByText('Your later filter choices were kept.', { exact: false }).count(), 0);
+  await undo.click();
+  await redo.and(ready).waitFor();
+  await urlIssue.waitFor({ state: 'hidden' });
+  assert.deepEqual(await readPublication(), original);
+
+  await rename();
+  await button(page, 'Save global rename').click();
+  await undo.and(ready).waitFor();
+  assert.equal(hash(page), '#/cleanup?sample=1&' + repairedKey);
+  await failNextFilterUrl(page, oldKey);
+  await undo.click();
+  await urlIssue.waitFor();
+  assert.equal(hash(page), '#/cleanup?sample=1&' + repairedKey);
+  assert.deepEqual(await readPublication(), original);
+  await redo.click();
+  await undo.and(ready).waitFor();
+  await urlIssue.waitFor({ state: 'hidden' });
+  assert.deepEqual(await readPublication(), repaired);
+});
+
+test('a URL compaction failure keeps a committed brand mapping available to Undo', async t => {
+  const page = await start(t, '#/cleanup?sample=1&v.field=cbrand&cam=Sony+%CE%B17R+III&cbrand=Studio+equipment');
+  await button(page, 'Set brand ILCE-7RM3').click();
+  await page.getByLabel('Brand', { exact: true }).fill('Studio equipment');
+  const before = hash(page);
+  await failNextFilterUrl(page, 'v.field=cbrand');
+  await button(page, 'Save global mapping').click();
+  const issue = page.getByText('The browser could not update the current filter URL.', { exact: false });
+  await issue.waitFor();
+  assert.equal(hash(page), before);
+  const readBrand = () => page.evaluate(() => {
+    const workspace = JSON.parse(localStorage.getItem('lrstat.workspace.v1'));
+    return workspace.cleanupRules.cameraBrand.aliases.find(a => a.from === 'Sony α7R III')?.to;
+  });
+  assert.equal(await readBrand(), 'Studio equipment');
+  await button(page, 'Undo').click();
+  await issue.waitFor({ state: 'hidden' });
+  assert.equal(await readBrand(), undefined);
+});
+
+for (const phase of ['before', 'after']) {
+  test(`Back ${phase} a rename commit keeps the earlier history entry with the same filters`, async t => {
+    const url = '#/overview?sample=1&cam=Sony+%CE%B17R+III';
+    const page = await start(t, url);
+    await total(page, '603');
+    const workspace = () => page.evaluate(() => localStorage.getItem('lrstat.workspace.v1'));
+    const before = await workspace();
+    await link(page, 'Cleanup Rules').click();
+    await button(page, 'Rename ILCE-7RM3').click();
+    await page.getByLabel('Display name', { exact: true }).fill('My Sony');
+    await button(page, 'Check filter matches').click();
+    await page.getByLabel('Update current filters', { exact: true }).check();
+    await page.evaluate(async phase => {
+      const { duckdbEngine: db } = await import('/src/lib/duckdbEngine.ts');
+      const apply = db.applyCleanupRules.bind(db);
+      db.applyCleanupRules = async (...args) => {
+        if (phase === 'after') await apply(...args);
+        await new Promise(resolve => { window.continueRename = resolve; });
+        db.applyCleanupRules = apply;
+        if (phase === 'before') await apply(...args);
+      };
+    }, phase);
+    await button(page, 'Save global rename').click();
+    await page.waitForFunction(() => !!window.continueRename);
+    await page.goBack();
+    assert.equal(hash(page), url);
+    await active(page, 'Overview');
+    await page.evaluate(() => window.continueRename());
+    await page.locator('main:not([inert])').waitFor();
+    await total(page, phase === 'before' ? '603' : '0');
+    assert.equal(hash(page), url);
+    if (phase === 'before') {
+      assert.equal(await workspace(), before);
+    } else {
+      assert.notEqual(await workspace(), before);
+      await page.goForward();
+      await page.getByText('Your later filter choices were kept.', { exact: false }).waitFor();
+      assert.equal(hash(page), '#/cleanup?sample=1&cam=Sony+%CE%B17R+III');
+    }
+  });
+}
+
+test('renaming a country warns about current and saved selections and lets them be repaired', async t => {
+  const url = '#/overview?sample=1&country=Japan';
+  const page = await start(t, url);
+  await total(page, '418');
+  const openSaved = button(page, 'Saved filters');
+  const saved = page.getByRole('dialog', { name: 'Saved filters' });
+  await openSaved.click();
+  await saved.getByLabel('Name for current filters').fill('Japan trip');
+  await button(saved, 'Save current filters').click();
+  await saved.getByText('Saved Japan trip.', { exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+
+  await link(page, 'Cleanup Rules').click();
+  await button(page.getByRole('group', { name: 'Rule category' }), 'Countries').click();
+  const panel = page.getByRole('region', { name: 'Countries', exact: true });
+  await button(panel, 'Rename Japan').click();
+  await panel.getByLabel('Display name', { exact: true }).fill('Nippon');
+  await panel.getByText('Current filters include country Japan.', { exact: true }).waitFor();
+  await panel.getByText('Saved selections affected include Japan trip.', { exact: true }).waitFor();
+  await button(panel, 'Save global rename').click();
+  await button(panel, 'Undo').waitFor();
+  await link(page, 'Overview').click();
+  await total(page, '0');
+  const remove = button(page, 'Remove missing country filters');
+  await remove.waitFor();
+  assert.equal(hash(page), url);
+
+  await button(page, 'Locations: Japan').click();
+  const picker = page.getByRole('dialog', { name: 'Locations filter' });
+  await button(picker, 'Countries').click();
+  await picker.getByRole('checkbox', { name: 'Japan (unavailable) 0', exact: true }).uncheck();
+  await countedCheckbox(picker, 'Nippon').check();
+  await button(picker, 'Apply').click();
+  await total(page, '418');
+  assert.equal(hash(page), '#/overview?sample=1&country=Nippon');
+  await remove.waitFor({ state: 'hidden' });
+
+  await openSaved.click();
+  await saved.getByLabel('Load saved filters').selectOption({ label: 'Japan trip' });
+  await button(saved, 'Apply filters').click();
+  await total(page, '0');
+  assert.equal(hash(page), url);
+  await remove.waitFor();
+
+  await link(page, 'Cleanup Rules').click();
+  await button(panel, 'Undo').click();
+  await button(panel, 'Redo').waitFor();
+  await link(page, 'Overview').click();
+  await total(page, '418');
+  await remove.waitFor({ state: 'hidden' });
+  assert.equal(hash(page), url);
+});
+
+test('clearing missing camera selections retains valid models, exclusions and dates', async t => {
+  const page = await start(t, '#/overview?sample=1&y=2023&cam=Gone,Fujifilm+X100F' +
+    '&cbrand=Missing&cam.exclude=Leica+Q2,Absent');
+  const remove = button(page, 'Remove missing camera filters');
+  await remove.click({ timeout: 6000 });
+  const params = new URLSearchParams(hash(page).split('?')[1]);
+  assert.equal(params.get('cam'), 'Fujifilm X100F');
+  assert.equal(params.get('cam.exclude'), 'Leica Q2');
+  assert.equal(params.get('y'), '2023');
+  assert.equal(params.has('cbrand'), false);
+  assert.equal(await remove.count(), 0);
+});
+
+test('removing missing lens filters preserves valid gear, dates and browser history', async t => {
+  const base = '#/overview?sample=1&y=2023&cam=Nikon+Z+7&cam.exclude=Missing+Camera';
+  const clean = base + '&lens=EF+50mm+f%2F1.2L+USM&lbrand=Sony&lens.exclude=FE+35mm+F1.4+ZA';
+  const stale = base + '&lens=EF+50mm+f%2F1.2L+USM,Missing+Lens&lbrand=Missing+Brand,Sony' +
+    '&lens.exclude=FE+35mm+F1.4+ZA,Missing+Exclusion';
+  const page = await start(t, stale);
+  const remove = button(page, 'Remove missing lens filters');
+  const cameraRemove = button(page, 'Remove missing camera filters');
+  const notice = page.getByRole('status').filter({ has: remove });
+  await notice.waitFor();
+  assert.match(await notice.innerText(), /Selected lenses or brands missing from this catalog — Missing Brand, Missing Lens\./);
+  assert.match(await notice.innerText(), /These lens exclusions have no effect — Missing Exclusion\./);
+  assert.equal(hash(page), stale);
+
+  await remove.click();
+  assert.equal(hash(page), clean);
+  await remove.waitFor({ state: 'hidden' });
+  assert.equal(await cameraRemove.isVisible(), true);
+  await page.goBack();
+  await notice.waitFor();
+  assert.equal(hash(page), stale);
+  await page.goForward();
+  await remove.waitFor({ state: 'hidden' });
+  assert.equal(hash(page), clean);
+});
+
+test('renaming an excluded lens reveals the stale exclusion without changing the link', async t => {
+  const url = '#/overview?sample=1&lens.exclude=FE+35mm+F1.4+ZA';
+  const page = await start(t, url);
+  await total(page, '3,292');
+  const remove = button(page, 'Remove missing lens filters');
+  assert.equal(await remove.count(), 0);
+  await link(page, 'Cleanup Rules').click();
+  await button(page.getByRole('group', { name: 'Rule category' }), 'Lenses').click();
+  const lenses = page.getByRole('region', { name: 'Lenses', exact: true });
+  await lenses.getByRole('button', { name: /^All groups \(/ }).click();
+  await lenses.getByRole('button', { name: /^Rename FE 35mm F1\.4 ZA ·/ }).click();
+  await lenses.getByLabel('Display name', { exact: true }).fill('My 35 mm');
+  await button(lenses, 'Save global rename').click();
+  await button(lenses, 'Undo').waitFor();
+  await link(page, 'Overview').click();
+
+  await total(page, '3,415');
+  const notice = page.getByRole('status').filter({ has: remove });
+  await notice.waitFor();
+  assert.match(await notice.innerText(), /These lens exclusions have no effect — FE 35mm F1\.4 ZA\./);
+  assert.equal(hash(page), url);
+  await page.reload();
+  await remove.click();
+  assert.equal(hash(page), '#/overview?sample=1');
+});
+
+test('Explorer and Cleanup shortcuts share the Dashboards action styling', async t => {
+  const page = await start(t, '#/overview?sample=1');
+  await total(page, '3,415');
+  const header = page.getByRole('banner');
+  const manage = button(header, 'Dashboards');
+  const explorer = link(header, 'Chart Explorer');
+  const cleanup = link(header, 'Cleanup Rules');
+  const iconStyle = control => control.locator('svg').evaluate(icon => {
+    const { stroke, strokeWidth } = getComputedStyle(icon);
+    return { stroke, strokeWidth };
+  });
+  const buttonStyle = control => control.evaluate(async element => {
+    await Promise.allSettled(element.getAnimations().map(animation => animation.finished));
+    const { backgroundColor, borderColor } = getComputedStyle(element);
+    return { backgroundColor, borderColor };
+  });
+
+  for (const colorScheme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+    await page.setViewportSize({ width: 1280, height: 844 });
+    const actionIcon = await iconStyle(manage);
+    await manage.hover();
+    const actionHover = await buttonStyle(manage);
+    assert.notEqual(actionHover.backgroundColor, 'rgba(0, 0, 0, 0)');
+    for (const shortcut of [explorer, cleanup]) {
+      assert.deepEqual(await iconStyle(shortcut), actionIcon);
+      await shortcut.hover();
+      assert.deepEqual(await buttonStyle(shortcut), actionHover);
+    }
+
+    await page.mouse.move(1, 1);
+    await page.setViewportSize({ width: 320, height: 844 });
+    const overview = link(header, 'Overview');
+    const current = await buttonStyle(overview);
+    await explorer.focus();
+    await page.keyboard.press('Tab');
+    await cleanup.and(page.locator(':focus-visible')).waitFor();
+    assert.equal((await buttonStyle(cleanup)).backgroundColor, actionHover.backgroundColor);
+    await page.keyboard.press('Shift+Tab');
+    await explorer.and(page.locator(':focus-visible')).waitFor();
+    await page.keyboard.press('Enter');
+    await active(page, 'Chart Explorer');
+    assert.deepEqual(await buttonStyle(explorer), current);
+    await cleanup.click();
+    await active(page, 'Cleanup Rules');
+    assert.deepEqual(await buttonStyle(cleanup), current);
+    await overview.click();
+    await active(page, 'Overview');
+    await page.mouse.move(1, 1);
+  }
+});
+
+test('compact headers keep the menu, navigation and catalog actions reachable', async t => {
+  const page = await start(t, '');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 320, height: 740 });
+  const header = page.getByRole('banner');
+  const actions = header.locator('.header-actions');
+  const more = button(actions, 'More actions');
+  const menu = page.getByRole('menu', { name: 'Catalog and workspace actions' });
+  const headerShortcuts = actions.getByRole('button', { name: /^(?:Theme:|Download \.lrstat)/ });
+  await button(page, 'Import .lrcat or Open .lrstat').waitFor();
+  assert.equal(await headerShortcuts.count(), 0);
+  await more.click();
+  const menuBox = await menu.boundingBox();
+  assert.ok(menuBox.x >= 0 && menuBox.x + menuBox.width <= 320);
+  await menu.getByRole('menuitemradio', { name: 'Dark', exact: true }).waitFor();
+  assert.equal(await menu.getByRole('menuitem', { name: /^Download \.lrstat/ }).count(), 0);
+  await page.keyboard.press('Escape');
+  await button(page, 'Try Sample Catalog').click();
+  await total(page, '3,415');
+  assert.equal(await headerShortcuts.count(), 0);
+
+  const nav = page.locator('.main-nav');
+  const links = nav.locator('a.nav-tab');
+  const manage = button(nav, 'Dashboards');
+  const navControls = nav.locator('a.nav-tab, button.dashboard-manager-trigger');
+  const overview = link(nav, 'Overview');
+  const overflow = button(nav, 'More dashboards');
+  const utilities = [link(actions, 'Chart Explorer'), link(actions, 'Cleanup Rules')];
+  const settled = () => nav.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const resize = async width => {
+    await page.setViewportSize({ width, height: 844 });
+    await settled();
+  };
+  const geometry = () => nav.evaluate(element => {
+    const neighbors = ['.brand', '.header-actions'].map(selector =>
+      element.parentElement.querySelector(selector).getBoundingClientRect());
+    const box = element.getBoundingClientRect();
+    const tabs = [...element.querySelectorAll('a.nav-tab, button.dashboard-manager-trigger, button.dashboard-overflow-trigger')];
+    const stripLeft = tabs[0].getBoundingClientRect().left;
+    const stripRight = tabs.at(-1).getBoundingClientRect().right;
+    const header = element.parentElement.getBoundingClientRect();
+    if (Math.abs((stripLeft + stripRight - header.left - header.right) / 2) > 1) {
+      throw new Error('Dashboard strip is off center at ' + window.innerWidth + 'px');
+    }
+    for (const tab of tabs) {
+      const { left, top, right, bottom } = tab.getBoundingClientRect();
+      const overlapsNeighbor = neighbors.some(other =>
+        left < other.right && right > other.left && top < other.bottom && bottom > other.top);
+      if (left < box.left - 1 || right > box.right + 1 || overlapsNeighbor) {
+        throw new Error('Navigation overlaps at ' + window.innerWidth + 'px: ' + tab.getAttribute('aria-label'));
+      }
+    }
+  });
+  const expandsInline = tab => tab.evaluate(el => {
+    const label = el.querySelector('.nav-tab-label');
+    const icon = el.querySelector('.nav-tab-icon').getBoundingClientRect();
+    const tabBox = el.getBoundingClientRect();
+    const labelBox = label.getBoundingClientRect();
+    return getComputedStyle(label).visibility === 'visible' && labelBox.width > 1 &&
+      labelBox.left >= icon.right - 1 && labelBox.right <= tabBox.right + 1 &&
+      labelBox.top >= tabBox.top - 1 && labelBox.bottom <= tabBox.bottom + 1;
+  });
+  const selection = () => overview.evaluate(el => {
+    const style = getComputedStyle(el);
+    return { current: el.getAttribute('aria-current'), color: style.color, fill: style.backgroundColor };
+  });
+  const selected = await selection();
+  assert.equal(selected.current, 'page');
+
+  for (const width of [320, 380, 390, 414, 470, 520, 600, 768, 900, 1024]) {
+    await resize(width);
+    for (const utility of utilities) await utility.waitFor();
+    await page.mouse.move(1, 1);
+    assert.ok(await expandsInline(overview), `The selected dashboard stays expanded at ${width}px`);
+    await geometry();
+    const inactive = navControls.and(page.locator(':not([aria-current="page"])'));
+    for (const tab of await inactive.all()) {
+      await page.mouse.move(1, 1);
+      const name = await tab.getAttribute('aria-label');
+      const restingWidth = (await tab.boundingBox()).width;
+      assert.equal(await expandsInline(tab), false);
+      await tab.hover();
+      assert.ok(await expandsInline(tab), `Hover expands ${name} at ${width}px`);
+      const caption = await tab.locator('.nav-tab-label').textContent();
+      assert.ok(caption && name.includes(caption), `The inline label identifies ${name}`);
+      assert.ok((await tab.boundingBox()).width > restingWidth + 1, 'The hovered control grows to fit the label');
+      assert.ok(await tab.evaluate(el => el.matches(':hover')), 'The hovered control stays under the pointer');
+      assert.equal(await expandsInline(overview), false, 'Hover collapses the selected label');
+      assert.deepEqual(await selection(), selected, 'The selected dashboard keeps its accent fill');
+      await geometry();
+    }
+    await page.mouse.move(1, 1);
+    assert.ok(await expandsInline(overview), 'The selected label returns when the pointer leaves');
+  }
+
+  await page.mouse.move(1, 1);
+  await resize(1280);
+  assert.deepEqual(await links.evaluateAll(tabs => tabs.map(tab => tab.getAttribute('aria-label'))), [
+    'Overview', 'Gear & Optics', 'Travel & Map', 'Culling & Tags', 'Develop & AI',
+  ]);
+  assert.equal(await navControls.last().getAttribute('aria-label'), 'Dashboards');
+  assert.equal(await overflow.count(), 0);
+  const develop = link(nav, 'Develop & AI');
+  await develop.locator('.nav-tab-icon').hover();
+  assert.ok(await expandsInline(develop));
+  const icon = await manage.locator('.nav-tab-icon').boundingBox();
+  const point = { x: icon.x + icon.width / 2, y: icon.y + icon.height / 2 };
+  await page.mouse.move(point.x, point.y);
+  await settled();
+  assert.ok(await manage.evaluate((el, { x, y }) => el.contains(document.elementFromPoint(x, y)), point),
+    'Dashboards stays under the pointer when leaving the expanded Develop dashboard');
+  assert.ok(await expandsInline(manage));
+  assert.equal(await expandsInline(develop), false);
+  assert.equal(await expandsInline(overview), false);
+  await geometry();
+  const checkHoverFill = async (control, token, percent) => {
+    const [actual, expected] = await control.evaluate((el, fill) => {
+      const reference = document.createElement('span');
+      reference.style.display = 'none';
+      reference.style.backgroundColor = fill;
+      el.append(reference);
+      const colors = [getComputedStyle(el).backgroundColor, getComputedStyle(reference).backgroundColor];
+      reference.remove();
+      return colors;
+    }, `color-mix(in srgb, var(${token}) ${percent}%, transparent)`);
+    assert.equal(actual, expected, `${await control.getAttribute('aria-label')} hover fill`);
+  };
+  await checkHoverFill(manage, '--accent', 9);
+  await page.mouse.move(1, 1);
+  await develop.locator('.nav-tab-icon').hover();
+  await checkHoverFill(develop, '--text-primary', 7);
+
+  await page.mouse.move(1, 1);
+  assert.equal(await expandsInline(manage), false);
+  assert.ok(await expandsInline(overview));
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const reveal = develop.locator('.nav-tab-label');
+  // Slow this transition so the test can seek to its middle without racing the animation clock.
+  await reveal.evaluate(el => { el.style.transitionDuration = '3000ms'; });
+  await develop.locator('.nav-tab-icon').hover();
+  const halfway = await reveal.evaluate(async el => {
+    const transition = el.getAnimations().find(animation => ['inline-size', 'width'].includes(animation.transitionProperty));
+    if (!transition) throw new Error('The inline label did not start expanding');
+    transition.pause();
+    await transition.ready;
+    transition.currentTime = transition.effect.getTiming().duration / 2;
+    const text = el.querySelector('.nav-tab-label-text');
+    return {
+      partlyRevealed: el.clientWidth > 1 && el.clientWidth < text.clientWidth,
+      textFits: text.scrollWidth <= text.clientWidth + 1,
+    };
+  });
+  assert.deepEqual(halfway, { partlyRevealed: true, textFits: true });
+  await geometry();
+  assert.deepEqual(await selection(), selected);
+  await reveal.evaluate(el => { el.style.removeProperty('transition-duration'); });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+
+  await page.mouse.move(1, 1);
+  await resize(1440);
+  assert.ok(await page.locator('.brand-catalog-name').evaluate(name => name.scrollWidth <= name.clientWidth));
+
+  const resizeWarnings = await page.evaluateHandle(() => {
+    const messages = [];
+    const listener = new AbortController();
+    window.addEventListener('error', event => {
+      if (event.message?.includes('ResizeObserver loop')) messages.push(event.message);
+    }, { signal: listener.signal });
+    return () => {
+      listener.abort();
+      return messages;
+    };
+  });
+  await resize(320);
+  assert.ok(await page.locator('html').evaluate(el => el.scrollWidth === el.clientWidth));
+  assert.deepEqual(await resizeWarnings.evaluate(read => read()), []);
+  await resizeWarnings.dispose();
+
+  await resize(390);
+  const tabs = await navControls.all();
+  assert.ok(await overview.evaluate(el => {
+    const swatch = document.createElement('span');
+    swatch.style.color = 'var(--accent)';
+    el.append(swatch);
+    const accented = getComputedStyle(el).color === getComputedStyle(swatch).color;
+    swatch.remove();
+    return accented;
+  }));
+  await overview.focus();
+  for (const tab of tabs.slice(1)) {
+    await page.keyboard.press('Tab');
+    if (await overflow.and(page.locator(':focus-visible')).count()) {
+      await page.keyboard.press('Tab');
+    }
+    await tab.and(page.locator(':focus-visible')).waitFor();
+    assert.ok(await expandsInline(tab), `Focus expands ${await tab.getAttribute('aria-label')}`);
+    assert.equal(await expandsInline(overview), false, 'Keyboard focus uses the same label slot');
+    assert.deepEqual(await selection(), selected);
+    await geometry();
+  }
+
+  const focusedTab = tabs.at(-1);
+  const mouseTab = tabs[1];
+  await mouseTab.locator('.nav-tab-icon').hover();
+  await focusedTab.and(page.locator(':focus')).waitFor();
+  assert.ok(await expandsInline(mouseTab), 'Hover takes over without moving keyboard focus');
+  assert.equal(await expandsInline(focusedTab), false);
+  assert.equal(await expandsInline(overview), false);
+  await page.mouse.move(1, 1);
+  assert.equal(await expandsInline(mouseTab), false);
+  assert.ok(await expandsInline(focusedTab), 'The keyboard label returns when the pointer leaves');
+  await geometry();
+
+  await utilities[0].focus();
+  assert.ok(await expandsInline(overview), 'The selected label returns when focus leaves the strip');
+  await utilities[0].press('Enter');
+  await active(page, 'Chart Explorer');
+  await utilities[1].press('Enter');
+  await active(page, 'Cleanup Rules');
+
+  await page.setViewportSize({ width: 375, height: 740 });
+  await page.getByRole('button', { name: /^Catalog info for / }).click();
+  const dialog = page.getByRole('dialog', { name: 'Catalog & Snapshot Info' });
+  await dialog.getByRole('button', { name: 'Exit Sample Catalog' }).scrollIntoViewIfNeeded();
+  const clipped = await dialog.evaluate(el => {
+    const { left, right } = el.getBoundingClientRect();
+    return Array.from(el.querySelectorAll('button')).filter(button => {
+      const rect = button.getBoundingClientRect();
+      return rect.left < left || rect.right > right;
+    }).map(button => button.innerText);
+  });
+  assert.deepEqual(clipped, []);
+});
+
+test('Cleanup distinguishes hover, keyboard focus and both kinds of selection', async t => {
+  const page = await start(t, '#/cleanup?sample=1');
+  const categories = page.getByRole('group', { name: 'Rule category' });
+  const views = page.locator('.camera-views');
+  const style = button => button.evaluate(el => {
+    const css = getComputedStyle(el);
+    return { fill: css.backgroundColor, shadow: css.boxShadow, outline: css.outlineStyle };
+  });
+  for (const colorScheme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme });
+    await page.mouse.move(1, 1);
+    const raised = await style(categories.locator('[aria-pressed="true"]'));
+    const accent = await style(views.locator('[aria-pressed="true"]'));
+    assert.notEqual(raised.shadow, 'none');
+    assert.notEqual(accent.fill, raised.fill);
+    for (const group of [categories, views]) {
+      const selected = group.locator('[aria-pressed="true"]');
+      const target = group.locator('[aria-pressed="false"]').first();
+      const before = await style(selected);
+      await target.hover();
+      const [current, hovered] = await Promise.all([selected.boundingBox(), target.boundingBox()]);
+      assert.ok(hovered.x - current.x - current.width >= 4, 'leave space between highlights');
+      if (group === categories) {
+        // A transparent border must reserve the same pixel as the selected border.
+        assert.equal(await target.evaluate(el => getComputedStyle(el).backgroundClip), 'padding-box');
+      }
+      assert.equal((await style(target)).fill, raised.fill);
+      assert.equal((await style(target)).shadow, 'none');
+      await selected.hover();
+      assert.deepEqual(await style(selected), before);
+      await selected.press('Tab');
+      await target.and(page.locator(':focus-visible')).waitFor();
+      const focused = await style(target);
+      assert.equal(focused.fill, raised.fill);
+      assert.equal(focused.outline, 'solid');
+    }
+  }
+});
+
+test('keyword shares carry the same population to Explorer, CSV and the Board', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=table&e.x=year&e.by=keyword&e.m=pct&e.top=2');
+  const row = page.locator('tbody tr').first();
+  await row.waitFor();
+  const headers = () => page.locator('thead th').allTextContents();
+  const expected = await headers();
+  assert.deepEqual(expected.slice(-2), ['% within year', 'Keyword assignments']);
+  const values = await row.locator('td').allTextContents();
+  const [file] = await Promise.all([
+    page.waitForEvent('download'), button(page, 'Download underlying data as CSV').click(),
+  ]);
+  const [header, first] = (await readFile(await file.path(), 'utf8')).trim().split(/\r?\n/);
+  const fields = header.split(',');
+  const value = name => first.split(',')[fields.indexOf(name)];
+  assert.equal(value('count_unit'), 'keyword assignments');
+  assert.equal(value('denominator_scope'), 'within_year');
+  assert.equal(values.at(-1), value('row_count') + ' of ' + value('denominator_count'));
+  const title = 'Tag shares';
+  await page.locator('#exp-save-title').fill(title);
+  await saveFirstChart(page, title);
+  await openDashboard(page, 'My charts');
+  const card = page.locator('section.card').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
+  const savedRow = card.locator('tbody tr').first();
+  await savedRow.waitFor();
+  assert.deepEqual(await card.locator('thead th').allTextContents(), expected);
+  assert.deepEqual(await savedRow.locator('td').allTextContents(), values);
+});
+
+test('Explorer metadata survives a share link, CSV export and a saved Board card', async t => {
+  const page = await start(t, '#/explorer?sample=1&media=p,vc&e.type=table&e.by=none');
+  const preview = page.locator('.explorer-preview');
+  const choose = async (control, search, text, option) => {
+    await button(page, control).click();
+    await page.getByPlaceholder(search).fill(text);
+    await page.getByRole('listbox', { name: control }).getByRole('option', { name: option }).click();
+  };
+  await choose('Primary Dimension', 'Search dimensions...', 'lens brand source', /^Lens Brand Source/);
+  await preview.getByRole('cell', { name: 'Confirmed', exact: true }).waitFor();
+  await choose('Primary Dimension', 'Search dimensions...', 'virtual copy', /^Copy Status/);
+  await choose('Metric', 'Search metrics...', 'edited rate', /^Edited Rate/);
+  await preview.getByRole('columnheader', { name: 'Edited Rate (%)', exact: true }).waitFor();
+  const copyRow = preview.getByRole('row').filter({ hasText: 'Virtual Copy' });
+  await copyRow.waitFor();
+  const values = await copyRow.getByRole('cell').allTextContents();
+  assert.equal(values.at(-1), '53');
+  const [file] = await Promise.all([
+    page.waitForEvent('download'), button(page, 'Download underlying data as CSV').click(),
+  ]);
+  const csv = await readFile(await file.path(), 'utf8');
+  assert.ok(csv.split('\n').includes(`"Virtual Copy","Total",${values.at(-2)},53,photos,,53,group`));
+
+  await button(page, 'More actions').click();
+  await page.getByRole('menuitem', { name: 'Copy view link' }).click();
+  await page.getByRole('checkbox', { name: 'Include filters and map area' }).check();
+  const shared = await page.getByRole('textbox', { name: /View link/ }).inputValue();
+  const params = new URLSearchParams(new URL(shared).hash.split('?')[1]);
+  assert.equal(params.get('e.x'), 'is_virtual_copy');
+  assert.equal(params.get('e.m'), 'edited_rate');
+  assert.equal(params.get('media'), 'p,vc');
+  await page.goto(shared);
+  await copyRow.waitFor();
+  assert.deepEqual(await copyRow.getByRole('cell').allTextContents(), values);
+
+  const title = 'Edited rate by copy status';
+  await page.locator('#exp-save-title').fill(title);
+  await saveFirstChart(page, title);
+  await openDashboard(page, 'My charts');
+  await page.reload();
+  const card = page.locator('section.card').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
+  const restored = card.getByRole('row').filter({ hasText: 'Virtual Copy' });
+  await restored.waitFor();
+  assert.deepEqual(await restored.getByRole('cell').allTextContents(), values);
+});
+
+test('a late-page preset follows its link across tabs, return visits and reshuffles', async t => {
+  const page = await start(t, '#/explorer?sample=1');
+  const pager = page.getByRole('navigation', { name: 'Preset pages' });
+  const next = button(page, 'Next preset page');
+  const prev = button(page, 'Previous preset page');
+  await pager.waitFor();
+  const [initialPage, pageCount] = (await pager.locator('.chart-legend-pager-label').innerText()).split('/').map(Number);
+  const latePage = Math.min(initialPage + 3, pageCount);
+  const waitForPage = number => pager.getByText(`${number} / ${pageCount}`, { exact: true }).waitFor();
+  for (let i = initialPage + 1; i <= latePage; i++) {
+    await next.click();
+    await waitForPage(i);
+  }
+  const late = await page.locator('.preset-chip:not(.is-active)').first().locator('span').first().innerText();
+  for (let i = latePage - 1; i >= Math.max(1, latePage - 3); i--) {
+    await prev.click();
+    await waitForPage(i);
+  }
+  assert.equal(await button(page, late).count(), 0);
+  await selectPreset(page, late);
+  const selected = p => p.locator('.preset-list').getByRole('button', {
+    name: late, pressed: true, exact: true,
+  }).waitFor();
+  await selected(page);
+  const route = hash(page);
+  await prev.click();
+  await waitForPage(latePage - 1);
+  assert.equal(await button(page, late).count(), 0, 'manual paging stays possible');
+  await link(page, 'Overview').click();
+  await active(page, 'Overview');
+  await link(page, 'Chart Explorer').click();
+  await selected(page);
+  assert.equal((await pager.innerText()).trim(), `${latePage} / ${pageCount}`);
+  await page.reload();
+  await selected(page);
+  await selected(await start(t, route));
+});
+
+test('Quick Presets search finds off-page views and restores paging when cleared at phone width', async t => {
+  const page = await start(t, '#/explorer?sample=1', { hasTouch: true });
+  await page.setViewportSize({ width: 320, height: 820 });
+  const presets = page.getByRole('region', { name: 'Quick Presets' });
+  const search = presets.getByRole('searchbox', { name: 'Search presets' });
+  const clear = button(presets, 'Clear preset search');
+  const pager = presets.getByRole('navigation', { name: 'Preset pages' });
+  const next = button(pager, 'Next preset page');
+  const previous = button(pager, 'Previous preset page');
+  const locations = button(presets, 'Photo Locations');
+  const chips = presets.locator('.preset-chip');
+  const status = presets.getByRole('status');
+  await pager.waitFor();
+  while (await next.isEnabled()) await next.click();
+  if (await locations.count()) await previous.click();
+  assert.equal(await locations.count(), 0);
+  const browsePage = await pager.innerText();
+  const browseChips = await chips.allTextContents();
+  const original = hash(page);
+
+  await search.fill('by');
+  await next.tap();
+  assert.match(await pager.innerText(), /^2 \/ /);
+  await search.fill('year');
+  await pager.waitFor();
+  assert.match(await pager.innerText(), /^1 \/ /);
+  await search.fill('no-such-preset');
+  assert.equal(await status.innerText(), 'No presets match your search.');
+  assert.equal(await chips.count(), 0);
+  await pager.waitFor({ state: 'hidden' });
+  assert.equal(hash(page), original);
+  await search.press('Escape');
+  assert.equal(await search.inputValue(), '');
+  assert.equal(await pager.innerText(), browsePage);
+  assert.deepEqual(await chips.allTextContents(), browseChips);
+
+  await search.fill('  cOuNtRy    TabLE  ');
+  await locations.waitFor();
+  assert.equal(await status.innerText(), '1 preset found');
+  assert.ok(await presets.evaluate(panel => {
+    const search = panel.querySelector('input[type="search"]').getBoundingClientRect();
+    const clear = panel.querySelector('.preset-search-clear').getBoundingClientRect();
+    return panel.scrollWidth <= panel.clientWidth + 1 &&
+      search.left >= 0 && search.right <= document.documentElement.clientWidth &&
+      clear.left >= search.left && clear.right <= search.right;
+  }), 'search and clear control fit at 320px');
+  await search.press('Enter');
+  assert.equal(hash(page), original);
+  await page.keyboard.press('Tab');
+  assert.equal(await clear.and(page.locator(':focus')).count(), 1);
+  await page.keyboard.press('Tab');
+  assert.equal(await locations.and(page.locator(':focus')).count(), 1);
+  await page.keyboard.press('Enter');
+  await presets.getByRole('button', { name: 'Photo Locations', pressed: true, exact: true }).waitFor();
+  await clear.tap();
+  assert.equal(await search.and(page.locator(':focus')).count(), 1);
+  assert.equal(await pager.innerText(), browsePage);
+  assert.deepEqual(await chips.allTextContents(), browseChips);
+});
+
+test('editing and reapplying a multi-view preset restores its original views', async t => {
+  const page = await start(t, '#/explorer?sample=1');
+  const tabs = page.getByRole('tablist', { name: 'Edit view' });
+  const tab = name => tabs.getByRole('tab', { name, exact: true });
+  const selectedTab = name => tabs.getByRole('tab', { name, selected: true, exact: true });
+  const preset = page.locator('.preset-list').getByRole('button', { name: 'Photo Locations', exact: true });
+  const limit = page.getByRole('slider', { name: 'Top categories', exact: true });
+  const name = page.getByRole('textbox', { name: 'View name' });
+
+  await selectPreset(page, 'Photo Locations');
+  await selectedTab('World Map').waitFor();
+  const original = hash(page);
+
+  await tab('City Treemap').click();
+  assert.equal(await limit.inputValue(), '25');
+  await limit.press('ArrowLeft');
+  await name.fill('Fewer cities');
+  await name.press('Enter');
+  await selectedTab('Fewer cities').waitFor();
+  assert.equal(await limit.inputValue(), '24');
+  await button(page, 'Add view').click();
+  await selectedTab('View 4').waitFor();
+  await tab('Country Table').click();
+  await selectedTab('Country Table').waitFor();
+  assert.equal(await preset.getAttribute('aria-pressed'), 'false');
+
+  await preset.click();
+  await button(page.getByRole('dialog', { name: 'Replace unsaved chart?' }), 'Load preset').click();
+  await selectedTab('World Map').waitFor();
+  assert.equal(hash(page), original);
+  assert.equal(await preset.getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(await tabs.getByRole('tab').allTextContents(), ['World Map', 'Country Table', 'City Treemap']);
+  await tab('City Treemap').click();
+  assert.equal(await limit.inputValue(), '25');
+});
+
+test('a Quick Preset replaces the whole chart only after confirmation', async t => {
+  const page = await start(t, '#/explorer?sample=1&y=2025-2026&e.view=1&e.label1=Camera+mix&e.label2=Lens+picks' +
+    '&e.alt.type=hbar&e.alt.x=lens&e.alt.by=none&e.alt.m=pick_rate&e.alt.sort=metric_desc&e.alt.top=15');
+  const editor = page.getByRole('tablist', { name: 'Edit view' });
+  const tabs = editor.getByRole('tab');
+  const selectedTab = name => editor.getByRole('tab', { name, selected: true, exact: true });
+  const viewName = page.getByRole('textbox', { name: 'View name' });
+  const title = page.getByRole('textbox', { name: 'Card title' });
+  const width = button(page, 'Saved card width');
+  const height = button(page, 'Saved card height');
+  const dialog = page.getByRole('dialog', { name: 'Replace unsaved chart?' });
+  const showTable = button(page, 'Show underlying data table');
+  const hideTable = button(page, 'Hide underlying data table');
+  const rate = page.getByRole('group', { name: 'Culling rate' });
+
+  await editor.getByRole('tab', { name: 'Lens picks' }).click();
+  await button(rate, '3★+').click();
+  await viewName.fill('Lens ratings');
+  await viewName.press('Enter');
+  await title.fill('My camera and lens chart');
+  await width.click();
+  await page.getByRole('option', { name: '2/3 Width', exact: true }).click();
+  await height.click();
+  await page.getByRole('option', { name: 'Full Height', exact: true }).click();
+  await showTable.click();
+  const previous = hash(page);
+  const checkDraft = async () => {
+    assert.equal(hash(page), previous);
+    await selectedTab('Lens ratings').waitFor();
+    assert.deepEqual(await tabs.allTextContents(), ['Camera mix', 'Lens ratings']);
+    await rate.getByRole('button', { name: '3★+', pressed: true, exact: true }).waitFor();
+    assert.equal(await title.inputValue(), 'My camera and lens chart');
+    assert.equal(await width.innerText(), '2/3 Width');
+    assert.equal(await height.innerText(), 'Full Height');
+    await hideTable.waitFor();
+  };
+
+  await selectPreset(page, 'Photo Locations');
+  await button(dialog, 'Keep editing').click();
+  await dialog.waitFor({ state: 'hidden' });
+  await checkDraft();
+  await selectPreset(page, 'Photo Locations');
+  await dialog.waitFor();
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
+  await checkDraft();
+  await selectPreset(page, 'Photo Locations');
+  await button(dialog, 'Load preset').click();
+
+  await selectedTab('World Map').waitFor();
+  assert.deepEqual(await tabs.allTextContents(), ['World Map', 'Country Table', 'City Treemap']);
+  assert.equal(await viewName.inputValue(), 'World Map');
+  assert.equal(await button(page, 'Chart Type').innerText(), 'World Map');
+  assert.equal(await title.inputValue(), '');
+  assert.equal(await width.innerText(), '1/2 Width');
+  assert.equal(await height.innerText(), '1/2 Height');
+  await showTable.waitFor();
+  const params = new URLSearchParams(hash(page).split('?')[1]);
+  assert.equal(params.get('y'), '2025-2026');
+  assert.equal(params.get('e.view'), '1');
+});
+
+test('a delayed Explorer save leaves a replacement preset and its new title alone', async t => {
+  const page = await start(t, '#/explorer?sample=1');
+  await createEmptyDashboard(page);
+  const title = page.getByRole('textbox', { name: 'Card title' });
+  const width = button(page, 'Saved card width');
+  const dialog = page.getByRole('dialog', { name: 'Replace unsaved chart?' });
+  const save = button(page, 'Save');
+  await title.fill('My comparison');
+  await width.click();
+  await page.getByRole('option', { name: '2/3 Width', exact: true }).click();
+
+  await holdWorkspaceLock(page, async () => {
+    await save.click();
+    await save.and(page.locator(':disabled')).waitFor();
+    await selectPreset(page, 'Pick Rate by Lens');
+    await button(dialog, 'Load preset').click();
+    await page.getByRole('group', { name: 'Culling rate' }).waitFor();
+    assert.equal(await title.inputValue(), '');
+    // The same text now belongs to a different draft.
+    await title.fill('My comparison');
+  });
+  await save.and(page.locator(':enabled')).waitFor();
+  const card = await page.evaluate(() => JSON.parse(localStorage.getItem('lrstat.workspace.v1')).dashboards[0].charts.at(-1));
+  assert.equal(card.title, 'My comparison');
+  assert.equal(card.width, 'two_thirds');
+  assert.equal(await title.inputValue(), 'My comparison');
+  assert.equal(await width.innerText(), '1/2 Width');
+
+  // Clearing the new title leaves the untouched preset at its default size.
+  await title.clear();
+  await selectPreset(page, 'Photo Locations');
+  await dialog.or(button(page, 'World Map')).waitFor();
+  assert.equal(await dialog.count(), 0);
+});
+
+test('switching a preset view and saving edits both allow loading a preset without a warning', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.view=1&e.type=stacked_hbar&e.x=lens&e.top=4');
+  const dialog = page.getByRole('dialog', { name: 'Replace unsaved chart?' });
+  const editor = page.getByRole('tablist', { name: 'Edit view' });
+  const selectedTab = name => editor.getByRole('tab', { name, selected: true, exact: true }).waitFor();
+  const preview = page.getByRole('group', { name: 'Chart view' });
+  const rate = page.getByRole('group', { name: 'Culling rate' });
+  const selectedPreset = page.locator('.preset-list').getByRole('button', {
+    name: 'Photo Locations', pressed: true, exact: true,
+  });
+
+  await selectPreset(page, 'Photo Locations');
+  await selectedTab('World Map');
+  await button(preview, 'Country Table').click();
+  await selectedTab('Country Table');
+  await page.getByRole('columnheader', { name: 'Country', exact: true }).waitFor();
+  await selectedPreset.waitFor();
+  await button(preview, 'City Treemap').click();
+  await selectedTab('City Treemap');
+  assert.equal(await button(page, 'Chart Type').innerText(), 'Treemap');
+  await selectPreset(page, 'Pick Rate by Lens');
+  await selectedTab('View 1');
+  await preview.waitFor({ state: 'hidden' });
+  assert.equal(await dialog.count(), 0);
+  await rate.getByRole('button', { name: 'Picks', pressed: true, exact: true }).waitFor();
+
+  await button(rate, '3★+').click();
+  await button(page, 'Add view').click();
+  await selectedTab('View 2');
+  await button(preview, 'View 1').click();
+  await selectedTab('View 1');
+  const title = 'Saved lens ratings';
+  await page.getByRole('textbox', { name: 'Card title' }).fill(title);
+  await button(page, 'Saved card width').click();
+  await page.getByRole('option', { name: '2/3 Width', exact: true }).click();
+  await saveFirstChart(page, title);
+  await page.goBack();
+  await selectedTab('View 2');
+  await selectPreset(page, 'Photo Locations');
+  await selectedTab('World Map');
+  assert.equal(await dialog.count(), 0);
+  await openDashboard(page, 'My charts');
+  await page.getByRole('heading', { name: title, exact: true }).waitFor();
+});
+
+test('Back restores the preset warning only for entries with unsaved changes', async t => {
+  const page = await start(t, '#/explorer?sample=1');
+  const draft = page.getByRole('group', { name: 'Stack scale' });
+  const dialog = page.getByRole('dialog', { name: 'Replace unsaved chart?' });
+  await button(draft, 'Count').click();
+  const edited = hash(page);
+  await link(page, 'Overview').click();
+  await link(page, 'Chart Explorer').click();
+  await selectPreset(page, 'Photo Locations');
+  await button(dialog, 'Load preset').click();
+  await button(page, 'World Map').waitFor();
+  await page.goBack();
+  await draft.waitFor();
+  assert.equal(hash(page), edited);
+  await selectPreset(page, 'Photo Locations');
+  await dialog.waitFor();
+  assert.equal(await button(dialog, 'Keep editing').and(page.locator(':focus')).count(), 1);
+  await page.goForward();
+  await dialog.waitFor({ state: 'hidden' });
+  await button(page, 'World Map').waitFor();
+  await selectPreset(page, 'Shooting Rhythm');
+  await button(page, 'Day × Hour').waitFor();
+  await page.goBack();
+  await button(page, 'World Map').waitFor();
+  await selectPreset(page, 'Pick Rate by Lens');
+  await page.getByRole('group', { name: 'Culling rate' }).waitFor();
+});
+
+test('Forward to a saved panel stays clean after visiting an earlier draft', async t => {
+  const page = await start(t, '#/explorer?sample=1');
+  const editor = page.getByRole('tablist', { name: 'Edit view' });
+  const selectedTab = name => editor.getByRole('tab', { name, selected: true, exact: true });
+  await button(page.getByRole('group', { name: 'Stack scale' }), 'Count').click();
+  const earlierDraft = hash(page);
+  await button(page, 'Add view').click();
+  await selectedTab('View 2').waitFor();
+  const savedPanel = hash(page);
+  await editor.getByRole('tab', { name: 'View 1', exact: true }).click();
+  await saveFirstChart(page);
+  await page.getByText(/Saved .* to My charts/).waitFor();
+
+  // Saved tabs remain clean across a reload, even if an older entry
+  // still carries the draft comparison from before the save.
+  await page.reload();
+  await selectedTab('View 1').waitFor();
+  await page.goBack();
+  await selectedTab('View 2').waitFor();
+  assert.equal(hash(page), savedPanel);
+  await page.goBack();
+  await selectedTab('View 1').waitFor();
+  assert.equal(hash(page), earlierDraft);
+  await selectPreset(page, 'Photo Locations');
+  const dialog = page.getByRole('dialog', { name: 'Replace unsaved chart?' });
+  await button(dialog, 'Keep editing').click();
+  // Native close hides the dialog before React clears the pending preset.
+  await page.locator('dialog.preset-confirm').waitFor({ state: 'detached' });
+  await page.goForward();
+  await selectedTab('View 2').waitFor();
+  assert.equal(hash(page), savedPanel);
+
+  await selectPreset(page, 'Photo Locations');
+  const worldMap = selectedTab('World Map');
+  await worldMap.or(dialog).waitFor();
+  assert.equal(await dialog.count(), 0, 'Forward treated a saved panel as an unsaved draft');
+  assert.ok(await worldMap.isVisible(), 'Photo Locations selects the World Map view');
+});
+
+for (const [description, edit] of [
+  ['a chart setting', page => button(page.getByRole('group', { name: 'Stack scale' }), 'Count').click()],
+  ['a view name', page => page.getByRole('textbox', { name: 'View name' }).fill('Renamed view')],
+  ['the card title', page => page.getByRole('textbox', { name: 'Card title' }).fill('My draft')],
+  ['the saved card size', async page => {
+    await button(page, 'Saved card width').click();
+    await page.getByRole('option', { name: '2/3 Width', exact: true }).click();
+  }],
+]) {
+  test(`a Quick Preset warns when only ${description} has changed`, async t => {
+    const page = await start(t, '#/explorer?sample=1&e.view=1');
+    await edit(page);
+    await selectPreset(page, 'Photo Locations');
+    const dialog = page.getByRole('dialog', { name: 'Replace unsaved chart?' });
+    await dialog.waitFor();
+    await button(dialog, 'Keep editing').click();
+    await dialog.waitFor({ state: 'hidden' });
+  });
+}
+
+test('Most frequent first ranks cameras by volume and leaves focal ranges in ascending order', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=stacked_hbar_100&e.x=camera' +
+    '&e.by=focal_length_35mm_bucket&e.m=pct&e.top=8&e.xtop=10&e.view=1&e.n=1&e.label1=Line');
+  const order = button(page, 'Sort Order');
+  const series = button(page, 'Series Order');
+  await order.waitFor();
+  assert.equal(await order.innerText(), 'Alphabetic A–Z');
+  await order.click();
+  await page.getByRole('option', { name: 'Most frequent first', exact: true }).click();
+  assert.match(hash(page), /e\.sort=metric_desc/);
+  // This sample has seven camera models. Select three to check which
+  // ones make the cutoff, even though every stack adds up to 100%.
+  const limit = page.getByRole('slider', { name: 'Top categories' });
+  await limit.press('Home');
+  await limit.press('ArrowRight');
+  await limit.press('ArrowRight');
+  await page.reload();
+  const core = await page.evaluateHandle(() => import('/src/lib/echartsCore.ts'));
+  const result = await page.waitForFunction(({ echarts }) => {
+    const host = document.querySelector('.explorer-preview .chart-host');
+    const opt = host && echarts.getInstanceByDom(host)?.getOption();
+    if (opt?.yAxis?.[0]?.data?.length !== 3 || !opt.series?.length) return false;
+    // Horizontal bar labels run bottom to top in ECharts' option.
+    return { cameras: [...opt.yAxis[0].data].reverse(), bands: opt.series.map(s => s.name) };
+  }, core);
+  const { cameras, bands } = await result.jsonValue();
+  assert.deepEqual(cameras, ['Canon EOS 5D Mark IV', 'Sony α7R III', 'Fujifilm X100F']);
+  assert.equal(await order.innerText(), 'Most frequent first');
+  assert.equal(await series.innerText(), 'Ascending');
+  assert.deepEqual(bands, [...bands].sort((a, b) => parseInt(a, 10) - parseInt(b, 10)));
+  await series.click();
+  await page.getByRole('option', { name: 'Descending', exact: true }).click();
+  assert.equal(await order.innerText(), 'Most frequent first');
+  await order.click();
+  await page.getByRole('option', { name: 'Alphabetic Z–A', exact: true }).click();
+  assert.equal(await series.innerText(), 'Descending');
+  await core.dispose();
+});
+
+test('Changing Metric keeps the most frequent cameras until the sort changes', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=hbar&e.x=camera&e.by=none&e.top=3&e.sort=metric_desc');
+  const choose = async (control, option) => {
+    await button(page, control).click();
+    await page.getByRole('option', { name: option, exact: true }).click();
+  };
+  await button(page, 'Show underlying data table').click();
+  const table = page.getByRole('region', { name: 'Underlying data' });
+  const cameras = table.locator('tbody td:first-child');
+  await cameras.first().waitFor();
+  const frequent = await cameras.allTextContents();
+  assert.deepEqual(frequent, ['Canon EOS 5D Mark IV', 'Sony α7R III', 'Fujifilm X100F']);
+  await choose('Metric', 'Pick Rate (%)');
+  assert.equal(await button(page, 'Sort Order').innerText(), 'Most frequent first');
+  assert.match(hash(page), /e\.sort=frequency_desc/);
+  await table.getByRole('columnheader', { name: 'Pick Rate (%)', exact: true }).waitFor();
+  await cameras.first().waitFor();
+  assert.deepEqual(await cameras.allTextContents(), frequent);
+  await choose('Sort Order', 'Metric Descending');
+  await cameras.first().waitFor();
+  assert.notDeepEqual(await cameras.allTextContents(), frequent);
+});
+
+test('Series Order rearranges focal ranges without changing cameras, percentages or queries', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=stacked_hbar_100&e.x=camera' +
+    '&e.by=focal_length_35mm_bucket&e.m=pct&e.top=8&e.xtop=25&e.view=1&e.n=1&e.label1=Line');
+  const order = button(page, 'Series Order');
+  const choose = async label => {
+    await order.click();
+    await page.getByRole('option', { name: label, exact: true }).click();
+  };
+  const stack = async (host, first) => {
+    const core = await page.evaluateHandle(() => import('/src/lib/echartsCore.ts'));
+    const chart = await page.waitForFunction(({ el, first, core: { echarts } }) => {
+      const option = echarts.getInstanceByDom(el)?.getOption();
+      if (option?.series?.[0]?.name !== first) return false;
+      return {
+        cameras: option.yAxis[0].data,
+        bands: option.series.map(s => s.name),
+        values: Object.fromEntries(option.series.map(s => [s.name, s.data])),
+      };
+    }, { el: await host.elementHandle(), first, core });
+    await core.dispose();
+    return chart.jsonValue();
+  };
+  const plot = page.locator('.explorer-preview .chart-host').first();
+  const original = await stack(plot, '0–14 mm');
+  assert.deepEqual(original.bands, [
+    '0–14 mm', '15–24 mm', '25–34 mm', '35–49 mm', '50–69 mm', '70–99 mm', '100–150 mm', '151–200 mm',
+  ]);
+  assert.equal(await order.innerText(), 'Ascending');
+  const queryCount = await trackExplorerQueries(page);
+  await choose('Most frequent first');
+  const frequent = await stack(plot, '25–34 mm');
+  assert.deepEqual(frequent.cameras, original.cameras);
+  assert.deepEqual(frequent.values, original.values);
+  await choose('Descending');
+  const reversed = await stack(plot, '151–200 mm');
+  assert.deepEqual(reversed.bands, [...original.bands].reverse());
+  assert.deepEqual(reversed.cameras, original.cameras);
+  assert.deepEqual(reversed.values, original.values);
+  assert.equal(await queryCount(), 0);
+  assert.match(hash(page), /e\.series=dim_desc/);
+  await page.reload();
+  assert.deepEqual(await stack(plot, '151–200 mm'), reversed);
+  await page.locator('#exp-save-title').fill('Focal ranges');
+  await saveFirstChart(page, 'Focal ranges');
+  await openDashboard(page, 'My charts');
+  const card = page.locator('section.card').filter({ has: page.getByRole('heading', { name: 'Focal ranges' }) });
+  assert.deepEqual(await stack(card.locator('.chart-host'), '151–200 mm'), reversed);
+  await button(card, 'Open Focal ranges in Chart Explorer').click();
+  await choose('Ascending');
+  assert.deepEqual(await stack(plot, '0–14 mm'), original);
+  assert.doesNotMatch(hash(page), /e\.series=/);
+});
+
+test('focal coverage names the overlapping unit in the chart, table and CSV', async t => {
+  const page = await start(t, '#/explorer?sample=1');
+  await selectPreset(page, 'Focal Coverage by Camera');
+  await page.getByText(/Each bar shows the share of focal band memberships/).waitFor();
+  await button(page, 'Show underlying data table').click();
+  await page.getByRole('columnheader', { name: 'Focal band memberships' }).waitFor();
+  const [download] = await Promise.all([
+    page.waitForEvent('download'), button(page, 'Download underlying data as CSV').first().click(),
+  ]);
+  const [, ...lines] = (await readFile(await download.path(), 'utf8')).trim().split(/\r?\n/);
+  const cameras = new Map();
+  for (const line of lines) {
+    const [camera, , metric, count, unit, , denominator, scope] = line.split(',');
+    assert.equal(unit, 'focal band memberships');
+    assert.equal(scope, 'within_camera');
+    assert.ok(Math.abs(Number(metric) - 100 * Number(count) / Number(denominator)) < 0.006);
+    const current = cameras.get(camera) ?? { total: 0, denominator: Number(denominator) };
+    current.total += Number(count);
+    cameras.set(camera, current);
+  }
+  assert.ok(cameras.size > 1);
+  for (const { total, denominator } of cameras.values()) assert.equal(total, denominator);
+  assert.ok([...cameras.values()].reduce((sum, c) => sum + c.total, 0) > 3415);
+});
