@@ -1291,4 +1291,38 @@ test('dashboard names distinguish existing custom collisions and repeated icons'
   await dialog.getByLabel('Dashboard name').fill('Travel & Map');
   await dialog.getByRole('alert').filter({ hasText: 'A built-in dashboard uses this name.' }).waitFor();
   assert.equal(await button(dialog, 'Create dashboard').isDisabled(), true);
+  await dialog.getByLabel('Dashboard name').fill('  wildlife ');
+  await dialog.getByRole('alert').filter({ hasText: 'A dashboard with this name already exists.' }).waitFor();
+  assert.equal(await button(dialog, 'Create dashboard').isDisabled(), true);
+  await dialog.getByLabel('Dashboard name').fill('Chart Explorer');
+  await dialog.getByRole('alert').filter({ hasText: 'An app view uses this name.' }).waitFor();
+  assert.equal(await button(dialog, 'Create dashboard').isDisabled(), true);
+});
+
+test('visible dashboard icons stay distinct when other dashboards overflow', async t => {
+  const workspace = pickerWorkspace(14);
+  const { order } = workspace.dashboardNavigation;
+  workspace.dashboardNavigation.order = ['overview', 'gear', 'board-photo-1',
+    ...order.filter(id => !['overview', 'gear', 'board-photo-1'].includes(id))];
+  const { page } = await session(t, { width: 390, touch: true, workspace });
+  const nav = page.getByRole('navigation', { name: 'Primary views' });
+  await button(nav, 'More dashboards').waitFor();
+  const overview = link(nav, 'Overview').locator('.nav-tab-label-text');
+  const custom = link(nav, 'Photo dashboard 1').locator('.nav-tab-label');
+  assert.ok(await custom.evaluate(label => label.clientWidth > 40));
+  assert.ok(await overview.evaluate(label => label.scrollWidth <= label.clientWidth + 1));
+});
+
+test('hiding Home names the new destination in the Dashboard Manager status', async t => {
+  const { page } = await session(t, { workspace: pickerWorkspace(14) });
+  const dialog = await manager(page);
+  await button(dialog, 'Hide Overview').click();
+  await dialog.getByRole('status').filter({ hasText: 'Hidden Overview. Gear & Optics is Home.' }).waitFor();
+  assert.equal((await storedWorkspace(page)).dashboardNavigation.home, 'gear');
+  const close = button(dialog, 'Close dialog');
+  await dialog.evaluate(el => { el.scrollTop = el.scrollHeight; });
+  assert.ok(await close.evaluate(el => {
+    const { left, right, top, bottom } = el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2));
+  }));
 });

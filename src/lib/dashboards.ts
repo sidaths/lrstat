@@ -9,11 +9,19 @@ export const BUILT_IN_DASHBOARDS = {
   culling: { label: 'Culling', title: 'Culling & Tags', icon: 'tags' },
   develop: { label: 'Develop', title: 'Develop & AI', icon: 'wand-2' },
 } as const;
+export const DASHBOARD_UTILITY_TITLES = { explorer: 'Chart Explorer', cleanup: 'Cleanup Rules' } as const;
+export const DASHBOARD_MANAGER_TITLE = 'Dashboards';
 
 export function isBuiltInDashboardName(name: string) {
   const key = name.trim().toLowerCase();
   return Object.values(BUILT_IN_DASHBOARDS).some(page =>
     key === page.label.toLowerCase() || key === page.title.toLowerCase());
+}
+
+export function isDashboardUtilityName(name: string) {
+  const key = name.trim().toLowerCase();
+  return [DASHBOARD_MANAGER_TITLE, ...Object.values(DASHBOARD_UTILITY_TITLES)]
+    .some(title => title.toLowerCase() === key);
 }
 
 export const CUSTOM_DASHBOARD_ID = 'custom';
@@ -130,17 +138,21 @@ function checkNewCards(boards: Dashboard[], newCards: SavedChart[]) {
   }
 }
 
-function checkName(name: string, dashboards: Dashboard[], ownId?: string): string {
+export function dashboardNameError(name: string, dashboards: readonly Dashboard[], ownId?: string): string | undefined {
   const trimmed = name.trim();
-  if (!isDashboardName(trimmed)) throw new Error(`Enter a dashboard name of 1 to ${DASHBOARD_NAME_LENGTH} characters.`);
-  const oldName = dashboards.find(board => board.id === ownId)?.name;
-  if (trimmed !== oldName && isBuiltInDashboardName(trimmed)) {
-    throw new Error('A built-in dashboard uses this name. Choose a different name.');
-  }
+  if (!isDashboardName(trimmed)) return `Enter a dashboard name of 1 to ${DASHBOARD_NAME_LENGTH} characters.`;
+  if (dashboards.find(board => board.id === ownId)?.name === trimmed) return undefined;
+  if (isBuiltInDashboardName(trimmed)) return 'A built-in dashboard uses this name.';
+  if (isDashboardUtilityName(trimmed)) return 'An app view uses this name.';
   if (dashboards.some(board => board.id !== ownId && board.name.toLowerCase() === trimmed.toLowerCase())) {
-    throw new Error('A dashboard already uses this name. Choose a different name.');
+    return 'A dashboard with this name already exists.';
   }
-  return trimmed;
+}
+
+function checkName(name: string, dashboards: Dashboard[], ownId?: string): string {
+  const error = dashboardNameError(name, dashboards, ownId);
+  if (error) throw new Error(error);
+  return name.trim();
 }
 
 export function applyDashboardAction(

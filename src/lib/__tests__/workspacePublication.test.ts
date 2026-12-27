@@ -288,7 +288,7 @@ it('protects the original Explorer draft, manager confirmation and draft destina
   }, initial, afterDelete)).toThrow(/no longer available/);
   expect(() => preferencePatch({
     dashboard: { type: 'create', board: createDashboard(' custom board ') },
-  }, initial, remote)).toThrow(/already uses/);
+  }, initial, remote)).toThrow('A dashboard with this name already exists.');
 });
 
 it('normalizes explicit action receipts before comparing them to the saved board', () => {

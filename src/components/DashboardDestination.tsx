@@ -3,7 +3,7 @@ import { CardFilters, useCardFilters } from './CardFilters';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { X } from 'lucide-react';
 import { DashboardSelect } from './DashboardSelect';
-import { DASHBOARD_NAME_LENGTH, isBuiltInDashboardName, isDashboardName } from '../lib/dashboards';
+import { DASHBOARD_NAME_LENGTH, dashboardNameError } from '../lib/dashboards';
 import type { Dashboard, ExplorerChartConfig, GlobalFilters, SavedChart } from '../types/photo';
 
 const CREATE = '@create';
@@ -38,12 +38,7 @@ export function useDashboardDestination(dashboards: readonly Dashboard[], prefer
   const create = boardId === CREATE;
   const missing = !create && !board;
   const trimmedName = name.trim();
-  const duplicate = create && dashboards.some(board => board.name.toLowerCase() === trimmedName.toLowerCase());
-  const nameError = create && name.length > 0
-    ? duplicate ? 'A dashboard with this name already exists.'
-      : isBuiltInDashboardName(trimmedName) ? 'A built-in dashboard uses this name.'
-      : !isDashboardName(trimmedName) ? 'Enter a dashboard name.' : undefined
-    : undefined;
+  const nameError = create && name.length > 0 ? dashboardNameError(name, dashboards) : undefined;
   const destination: DashboardDestination | undefined = create
     ? trimmedName && !nameError ? { name: trimmedName } : undefined
     : board ? { boardId } : undefined;

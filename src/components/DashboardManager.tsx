@@ -7,7 +7,7 @@ import {
 } from 'lucide-react';
 import {
   copiedDashboardName, createDashboard, createDashboardId, createDashboardNavigation, DASHBOARD_NAME_LENGTH,
-  DEFAULT_DASHBOARD_ICON, isBuiltInDashboardName, isDashboardName, type DashboardAction,
+  DEFAULT_DASHBOARD_ICON, dashboardNameError, type DashboardAction,
 } from '../lib/dashboards';
 import { createTemplateCards, DASHBOARD_TEMPLATES } from '../lib/dashboardTemplates';
 import type { DashboardPage } from '../lib/dashboardRoutes';
@@ -172,7 +172,7 @@ export function DashboardManager({ pages, dashboards, navigation, onUpdate, onOp
   const [name, setName] = useState('');
   const [icon, setIcon] = useState<string>(DEFAULT_DASHBOARD_ICON);
   const [deleting, setDeleting] = useState<Dashboard | null>(null);
-  const [status, setStatus] = useState<{ message: string; error?: boolean; announceOnly?: boolean }>();
+  const [status, setStatus] = useState<{ message: string; error?: boolean; announceOnly?: boolean; previousHome?: string }>();
   const pending = useRef(false);
   const [busy, setBusy] = useState(false);
   const template = editor?.type === 'create' && DASHBOARD_TEMPLATES.find(item => item.id === editor.templateId);
@@ -197,7 +197,11 @@ export function DashboardManager({ pages, dashboards, navigation, onUpdate, onOp
     setStatus(action.type === 'delete' ? { message: `Deleting “${action.expected?.name ?? 'dashboard'}”…` } : undefined);
     try {
       const saved = await onUpdate(action, error => setStatus({ message: error, error: true }));
-      if (saved) setStatus({ message, announceOnly });
+      if (saved) {
+        const previousHome = action.type === 'visibility' && action.hidden && action.boardId === navigation.home
+          ? navigation.home : undefined;
+        setStatus({ message, announceOnly, previousHome });
+      }
       return saved;
     } finally {
       pending.current = false;
@@ -228,7 +232,7 @@ export function DashboardManager({ pages, dashboards, navigation, onUpdate, onOp
 
   async function saveEditor() {
     const title = name.trim();
-    if (!editor || !isDashboardName(title) || builtInName || pending.current) return;
+    if (!editor || nameError || pending.current) return;
     if (editor.type === 'edit') {
       const { board } = editor;
       if (await save({ type: 'edit', boardId: board.id, name: title, icon, expected: board }, `Updated ${title}.`)) {
@@ -268,7 +272,8 @@ export function DashboardManager({ pages, dashboards, navigation, onUpdate, onOp
   const gripTitle = busy ? 'Wait for the current change to save'
     : gripDisabled ? 'Add another dashboard to reorder' : 'Drag to reorder';
 
-  const builtInName = name.trim() !== (editor?.type === 'edit' ? editor.board.name : undefined) && isBuiltInDashboardName(name);
+  const nameError = dashboardNameError(name, dashboards, editor?.type === 'edit' ? editor.board.id : undefined);
+  const displayNameError = name.length > 0 ? nameError : undefined;
   const actionLabel = firstChart ? 'Create dashboard and save chart' : editor?.type === 'create' ? 'Create dashboard' : 'Save changes';
   const visibleActionLabel = firstChart ? 'Create & save' : actionLabel;
   const shortActionLabel = !firstChart && editor?.type === 'create' ? 'Create' : 'Save';
@@ -292,9 +297,9 @@ export function DashboardManager({ pages, dashboards, navigation, onUpdate, onOp
             <label htmlFor={formId + '-name'}>Dashboard name</label>
             <input ref={nameInput} id={formId + '-name'} type="text" required maxLength={DASHBOARD_NAME_LENGTH}
               value={name} disabled={busy} onChange={event => setName(event.target.value)}
-              aria-invalid={builtInName || undefined} aria-describedby={builtInName ? formId + '-name-error' : undefined} />
-            {builtInName && (
-              <small role="alert" id={formId + '-name-error'}>A built-in dashboard uses this name.</small>
+              aria-invalid={Boolean(displayNameError) || undefined} aria-describedby={displayNameError ? formId + '-name-error' : undefined} />
+            {displayNameError && (
+              <small role="alert" id={formId + '-name-error'}>{displayNameError}</small>
             )}
           </div>
         </div>
@@ -302,7 +307,7 @@ export function DashboardManager({ pages, dashboards, navigation, onUpdate, onOp
           <button type="button" className="btn btn-sm" onClick={firstChart ? onClose : closeEditor} disabled={busy}>
             Cancel
           </button>
-          <button type="submit" className="btn btn-primary btn-sm" disabled={!isDashboardName(name.trim()) || builtInName || busy}
+          <button type="submit" className="btn btn-primary btn-sm" disabled={Boolean(nameError) || busy}
             aria-label={actionLabel}>
             <span className="dashboard-editor-action-label">{visibleActionLabel}</span>
             <span className="dashboard-editor-action-short">{shortActionLabel}</span>
@@ -311,9 +316,11 @@ export function DashboardManager({ pages, dashboards, navigation, onUpdate, onOp
       </div>
     </form>
   );
+  const newHome = status?.previousHome && status.previousHome !== navigation.home
+    ? pages.find(page => page.id === navigation.home)?.title : undefined;
   const feedback = (
     <p className={!status || status.announceOnly ? 'visually-hidden' : 'dashboard-manager-status'}
-      role={status?.error ? 'alert' : 'status'}>{status?.message}</p>
+      role={status?.error ? 'alert' : 'status'}>{status?.message}{newHome && ` ${newHome} is Home.`}</p>
   );
 
   if (firstChart) {

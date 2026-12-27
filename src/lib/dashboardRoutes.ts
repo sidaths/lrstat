@@ -1,5 +1,7 @@
 import type { Dashboard, DashboardNavigation as NavigationPreferences } from '../types/photo';
-import { BUILT_IN_DASHBOARD_IDS, BUILT_IN_DASHBOARDS, isBuiltInDashboardName, isNamedDashboardId } from './dashboards';
+import {
+  BUILT_IN_DASHBOARD_IDS, BUILT_IN_DASHBOARDS, isBuiltInDashboardName, isDashboardUtilityName, isNamedDashboardId,
+} from './dashboards';
 import { TAB_TITLES, type ActiveTab } from './urlState';
 
 export interface DashboardPage {
@@ -17,7 +19,8 @@ export function dashboardPages(dashboards: readonly Dashboard[], preferences: Na
   }
   for (const board of dashboards) {
     if (board.id !== 'custom' && !isNamedDashboardId(board.id)) continue;
-    const label = isBuiltInDashboardName(board.name) ? `${board.name} (custom)` : board.name;
+    const label = isBuiltInDashboardName(board.name) || isDashboardUtilityName(board.name)
+      ? `${board.name} (custom)` : board.name;
     pages.set(board.id, { id: board.id, title: board.name, label, icon: board.icon, board });
   }
   return preferences.order.flatMap(id => pages.get(id) ?? []);

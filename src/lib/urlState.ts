@@ -5,7 +5,7 @@ import { ACTIVITY_TYPES, CALENDAR_OPENINGS } from '../types/photo';
 import { DEFAULT_VIEW_LABELS, MAX_CHART_VIEWS, selectChartView, validViewLabels } from './chartViews';
 import { canFilterClockResets, createDefaultFilters } from './catalogFilters';
 import { DEVELOP_KPI_KEYS } from './developKpis';
-import { BUILT_IN_DASHBOARDS, isNamedDashboardId } from './dashboards';
+import { BUILT_IN_DASHBOARDS, DASHBOARD_UTILITY_TITLES, isNamedDashboardId } from './dashboards';
 import { EDIT_FEATURE_DEFS } from './editFeatures';
 import { DEFAULT_CALENDAR_BREAKDOWNS, validCalendarPeriod } from './activityCalendar';
 import {
@@ -26,8 +26,8 @@ import { isActivityMetric, type CullingRate } from './metrics';
 
 export const TAB_TITLES = {
   overview: BUILT_IN_DASHBOARDS.overview.title, gear: BUILT_IN_DASHBOARDS.gear.title, travel: BUILT_IN_DASHBOARDS.travel.title,
-  culling: BUILT_IN_DASHBOARDS.culling.title, develop: BUILT_IN_DASHBOARDS.develop.title, explorer: 'Chart Explorer',
-  custom: 'Custom Board', cleanup: 'Cleanup Rules',
+  culling: BUILT_IN_DASHBOARDS.culling.title, develop: BUILT_IN_DASHBOARDS.develop.title,
+  custom: 'Custom Board', ...DASHBOARD_UTILITY_TITLES,
 };
 export type ActiveTab = keyof typeof TAB_TITLES | `board-${string}`;
 
