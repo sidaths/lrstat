@@ -1506,6 +1506,30 @@ function denominatorSql(metric: MetricKey, total: string): string {
   return METRIC_DEFINITIONS[metric].kind === 'share' ? `, ${total} AS denominator_count` : '';
 }
 
+function singleAxisFileSizeGroups(metric: MetricKey, category: string, fromSql: string): string | undefined {
+  if (metric !== 'total_file_size_mb' && metric !== 'median_file_size_mb') return;
+  const total = metric === 'total_file_size_mb';
+  const reduction = total ? 'SUM(bytes) / 1000000.0'
+    : `ROUND(MEDIAN(bytes) / 1000000.0, ${METRIC_DEFINITIONS[metric].decimalPlaces})`;
+  const counts = total
+    ? 'SUM(entry_count)::BIGINT AS row_count, SUM(measured_entries)::BIGINT AS eligible_count'
+    : 'COUNT(source_file_id) AS row_count, COUNT(bytes) AS eligible_count';
+  // Reduce to one reading per file within each displayed group. Keep
+  // unmeasured rows so they still contribute to the original population.
+  return `
+WITH files AS (
+  SELECT ${category} AS x_val, source_file_id, MAX(file_size_bytes) AS bytes
+    ${total ? ', COUNT(*) AS entry_count, COUNT(file_size_bytes) AS measured_entries' : ''}
+  ${fromSql}
+  GROUP BY 1, 2
+),
+agg AS (
+  SELECT x_val, ${reduction} AS metric_val, ${counts}
+  FROM files
+  GROUP BY x_val
+)`;
+}
+
 export const EXPLORER_PAGE_SIZE = 200;
 
 // A scatter row is one group, even when one or both readings are missing.
@@ -1649,7 +1673,7 @@ export function buildExplorerQuery(
 ),
 ` : '';
     // Keep counts integral so the percentile cutoff uses exact decimal arithmetic.
-    const groups = `
+    const groups = singleAxisFileSizeGroups(config.metric, xSpec.selectExpr, fromSql) ?? `
 WITH ${readings}agg AS (
   SELECT
     ${readings ? 'x_val' : xSpec.selectExpr} AS x_val,

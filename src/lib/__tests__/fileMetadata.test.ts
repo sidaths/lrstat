@@ -260,6 +260,43 @@ it('includes an exact storage rounding tie and excludes the next tie in both tab
   }
 });
 
+it('keeps single-axis file groups, ranks and coverage aligned with the breakdown query', async () => {
+  const encoder = createPhotoArrowAccumulator();
+  const [photo] = createAnalyticsCatalog();
+  const files = [
+    { file_extension: 'A', source_file_id: 1n, file_size_bytes: 10_000_000n },
+    { file_extension: 'A', source_file_id: 1n, file_size_bytes: 40_010_000n, is_virtual_copy: true },
+    { file_extension: 'A', source_file_id: 2n, file_size_bytes: 20_010_000n },
+    { file_extension: 'A', source_file_id: 3n, file_size_bytes: null },
+    { file_extension: 'B', source_file_id: 1n, file_size_bytes: 60_000_000n },
+    { file_extension: 'C', source_file_id: 4n, file_size_bytes: null },
+    { file_extension: 'D', source_file_id: null, file_size_bytes: null },
+  ];
+  files.forEach((file, index) => encoder.append({ ...photo, ...file, id: index + 1 }));
+  const { engine, close } = await openAnalyticsCatalog(encoder.finish());
+  try {
+    for (const metric of ['total_file_size_mb', 'median_file_size_mb'] as const) {
+      const config = { ...storage, metric, topMode: 'all' } as const;
+      const single = await engine.queryExplorer(config, filters);
+      const breakdown = await engine.queryExplorer({ ...config, breakdownDim: 'year' }, filters);
+      expect(single).toEqual(breakdown.map(row => ({ ...row, series_val: 'Total' })));
+      const total = metric === 'total_file_size_mb';
+      expect(single).toMatchObject([
+        { x_val: 'A', metric_val: total ? 60.02 : 30.01, row_count: total ? 4 : 3, eligible_count: total ? 3 : 2 },
+        { x_val: 'B', metric_val: 60, row_count: 1, eligible_count: 1 },
+        { x_val: 'C', metric_val: null, row_count: 1, eligible_count: 0 },
+        { x_val: 'D', metric_val: null, row_count: total ? 1 : 0, eligible_count: 0 },
+      ]);
+      expect(await engine.queryExplorerPage(config, filters, 0)).toEqual({ rows: single, totalRows: 4 });
+      expect(explorerCsv(config, single, 'photos')).toContain(total ? '"A","Total",60.02,4' : '"A","Total",30.01,3');
+      const top = { ...config, chartType: 'hbar', topMode: 'count', topN: 1, sortOrder: 'metric_desc' } as const;
+      expect(await engine.queryExplorer(top, filters)).toEqual([single[total ? 0 : 1]]);
+    }
+  } finally {
+    close();
+  }
+});
+
 it('totals original pixel dimensions, recorded video seconds and Develop evidence across the entire catalog', async () => {
   const encoder = createPhotoArrowAccumulator();
   const [photo] = createAnalyticsCatalog();
