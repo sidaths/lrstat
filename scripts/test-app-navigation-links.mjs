@@ -1179,7 +1179,8 @@ test('compact headers keep the menu, navigation and catalog actions reachable', 
     };
   });
   await resize(320);
-  assert.ok(await page.locator('html').evaluate(el => el.scrollWidth === el.clientWidth));
+  // A reserved scrollbar gutter can leave less usable width than clientWidth.
+  assert.ok(await page.locator('html').evaluate(el => el.scrollWidth <= Math.min(el.clientWidth, el.offsetWidth)));
   assert.deepEqual(await resizeWarnings.evaluate(read => read()), []);
   await resizeWarnings.dispose();
 

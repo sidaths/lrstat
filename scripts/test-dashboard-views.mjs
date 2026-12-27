@@ -54,7 +54,7 @@ async function waitForPressed(choice) {
 
 // Built-in labels can fit beside the title in a half-width panel. The
 // compass belongs with the corner actions even when a table replaces a plot.
-async function checkHeader(owner, { inline = true, scale = false } = {}) {
+async function checkHeader(owner, { placement = 'inline', scale = false } = {}) {
   const layout = await owner.locator('.card-header').evaluate(header => {
     const rect = selector => header.querySelector(selector).getBoundingClientRect();
     const mode = header.querySelector('.explorer-mode');
@@ -71,11 +71,13 @@ async function checkHeader(owner, { inline = true, scale = false } = {}) {
   const { title, views, subtitle, compass, mode, fits } = layout;
   assert.ok(fits && views.bottom <= subtitle.top);
   assert.ok(compass.top < title.bottom && title.right <= compass.left);
+  const inline = views.top < title.bottom;
+  if (placement !== 'auto') assert.equal(inline, placement === 'inline');
   if (inline) {
     assert.ok(title.right <= views.left && views.right <= compass.left);
     assert.ok(views.top < compass.bottom && views.bottom > compass.top);
   } else {
-    assert.ok(views.top >= title.bottom && views.top >= compass.bottom);
+    assert.ok(views.top >= compass.bottom);
   }
   if (scale) assert.ok(mode.right <= views.left && mode.bottom > views.top);
 }
@@ -408,10 +410,11 @@ test('dashboard controls wrap before a title is squeezed and stay above the subt
   const title = 'Shots per Year by Camera Model';
   await waitForChart(page, title);
   const years = card(page, title);
-  for (const width of [768, 615, 390, 320]) {
+  // At 768px the title and toolbar can fit on either one or two rows depending on the system font.
+  for (const [width, placement] of [[840, 'inline'], [768, 'auto'], [615, 'wrapped'], [390, 'wrapped'], [320, 'wrapped']]) {
     await page.setViewportSize({ width, height: 840 });
-    await checkHeader(years, { inline: width === 768, scale: width >= 390 });
-    await checkHeader(card(page, 'Shooting Activity: Year × Month'), { inline: width === 768 });
+    await checkHeader(years, { placement, scale: width >= 390 });
+    await checkHeader(card(page, 'Shooting Activity: Year × Month'), { placement });
   }
 });
 

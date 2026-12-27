@@ -379,6 +379,7 @@ test('dashboard icons compress before wrapping onto a second header row', async 
       const catalog = brandElement.querySelector('.brand-catalog-name');
       const actions = element.parentElement.querySelector('.header-actions').getBoundingClientRect();
       const header = element.parentElement.getBoundingClientRect();
+      const root = document.documentElement;
       const controls = [...element.querySelectorAll('a.nav-tab, button.dashboard-overflow-trigger, button.dashboard-manager-trigger')];
       const stripLeft = controls[0].getBoundingClientRect().left;
       const stripRight = controls.at(-1).getBoundingClientRect().right;
@@ -389,7 +390,8 @@ test('dashboard icons compress before wrapping onto a second header row', async 
         inPage: rect.left >= 0 && rect.right <= document.documentElement.clientWidth + 1,
         apart: wrapped || (rect.left >= brand.right - 1 && rect.right <= actions.left + 1),
         catalogHasRoom: wrapped || catalog.clientWidth * 2 >= catalog.scrollWidth,
-        fullWidth: document.documentElement.scrollWidth === document.documentElement.clientWidth,
+        // The stable scrollbar gutter can count toward clientWidth but not the usable page width.
+        fullWidth: root.scrollWidth <= Math.min(root.clientWidth, root.offsetWidth),
         childrenFit: Array.from(element.children)
           .filter(child => !child.classList.contains('dashboard-nav-sizer'))
           .every(child => {
