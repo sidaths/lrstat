@@ -283,6 +283,7 @@ function CardActionDialog({
         )}
         {failed && <small role="alert">Couldn’t update the card. Check that the card and dashboard are available.</small>}
         <div className="dashboard-save-actions">
+          <button type="button" className="btn" onClick={onDismiss} disabled={busy}>Cancel</button>
           {rename ? (
             <button type="submit" className="btn btn-primary" disabled={busy || !title.trim()}>Rename card</button>
           ) : (

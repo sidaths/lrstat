@@ -632,7 +632,11 @@ test('Built-in add and layout actions fit a phone and preserve the source card o
   await heading(page, 'Travel season').waitFor();
   const tools = page.getByRole('group', { name: 'Layout for Travel season' });
   await button(tools, 'Move or copy').click();
-  await button(page.getByRole('dialog', { name: 'Move or copy card' }), 'Copy card').click();
+  const transfer = page.getByRole('dialog', { name: 'Move or copy card' });
+  await button(transfer, 'Cancel').click();
+  await button(tools, 'Move or copy').and(page.locator(':focus')).waitFor();
+  await button(tools, 'Move or copy').click();
+  await button(transfer, 'Copy card').click();
   await page.getByText('Card copied', { exact: true }).waitFor();
   const source = (await dashboard(page, id)).charts[0];
   assert.equal(source.config.chartType, 'stacked_bar_100');
