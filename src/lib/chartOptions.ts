@@ -1151,10 +1151,12 @@ function escapeHtml(text: string): string {
     .replace(/'/g, '&#39;');
 }
 
-function populationNote(detail: string): string {
-  return detail
-    ? `<div style="font-size:12px;line-height:1.4;opacity:0.8;text-align:right">${escapeHtml(detail)}</div>`
-    : '';
+function populationNote(detail: string, inline = false): string {
+  if (!detail) return '';
+  const style = 'font-size:12px;line-height:1.4;opacity:0.8';
+  return inline
+    ? `<span style="${style};font-weight:400;margin-right:4px">${escapeHtml(detail)}</span> `
+    : `<div style="${style};text-align:right">${escapeHtml(detail)}</div>`;
 }
 
 function formatTooltipNumber(val: number): string {
@@ -1195,6 +1197,7 @@ export interface StackedTooltipOptions {
   ySuffix?: string;
   formatValue?: (value: number) => string;
   singleSeriesLabel?: string;
+  inlineDetails?: boolean;
   percentStack?: {
     values: ReadonlyMap<string, number>;
     totals: ReadonlyMap<string, number>;
@@ -1309,7 +1312,7 @@ function createAxisTooltipFormatter(
   count = false
 ): (params: unknown) => string {
   const ySuffix = opts.ySuffix ?? '';
-  const { percentStack } = opts;
+  const { percentStack, inlineDetails } = opts;
 
   return (params: unknown) => {
     const list = (Array.isArray(params) ? params : params ? [params] : []) as Array<{
@@ -1378,6 +1381,7 @@ function createAxisTooltipFormatter(
             : opts.formatValue ? escapeHtml(opts.formatValue(entry.val)) : formatTooltipNumber(entry.val) + ySuffix;
         }
         const isActive = hasActive && entry.seriesName === opts.activeSeriesName;
+        const note = count ? '' : populationNote(detail, inlineDetails);
         const baseRowStyle =
           'display:flex;align-items:center;justify-content:space-between;gap:16px;line-height:1.5;border-radius:4px;padding:1px 6px;margin:0 -6px';
         const rowStyle = isActive
@@ -1388,8 +1392,8 @@ function createAxisTooltipFormatter(
         return (
           `<div style="${rowStyle}">` +
           `<span${isActive ? ' data-active-series' : ''}>${entry.marker}${escapeHtml(opts.singleSeriesLabel ?? entry.seriesName)}</span>` +
-          `<span style="font-variant-numeric:tabular-nums;font-weight:500">${formattedVal}</span>` +
-          '</div>' + (count ? '' : populationNote(detail))
+          `<span style="font-variant-numeric:tabular-nums;font-weight:500">${inlineDetails ? note : ''}${formattedVal}</span>` +
+          '</div>' + (inlineDetails ? '' : note)
         );
       });
 
@@ -2504,6 +2508,7 @@ export function buildSeriesOption(
   const isStacked = isStacked100 || config.chartType === 'stacked_bar' || config.chartType === 'stacked_hbar';
   const metric = METRIC_DEFINITIONS[config.metric];
   const rateStack = isCullingRateStack(config);
+  const inlinePickDetails = rateStack && config.metric === 'pick_rate';
   const { kind, unit } = metric;
   const editTime = isEditTimeMetric(config.metric);
   const countShares = isStacked100 && (kind === 'count' || kind === 'share');
@@ -2526,7 +2531,8 @@ export function buildSeriesOption(
   const exactMedianBySeries = new Map<string, number | null>();
   for (const r of rows) {
     const key = seriesCellKey(r.x_val, r.series_val);
-    const detail = countShares ? '' : populationDetail(config, r, config.media);
+    const detail = inlinePickDetails ? `${populationValue(r)} picked`
+      : countShares ? '' : populationDetail(config, r, config.media);
     if (detail) details.set(key, detail);
     if (r.metric_val !== null) lookup.set(key, r.metric_val);
     rowCountLookup.set(key, (rowCountLookup.get(key) ?? 0) + r.row_count);
@@ -2880,6 +2886,7 @@ export function buildSeriesOption(
     formatValue: formatAmount,
     ySuffix: memberships && !isStacked100 ? ` ${memberships}` : ySuffix,
     singleSeriesLabel: seriesNames.length === 1 && seriesNames[0] === 'Total' ? tooltipLabel : undefined,
+    inlineDetails: inlinePickDetails,
     percentStack: isStacked100 ? {
       values: countShares ? rowCountLookup : lookup,
       totals: colSums,

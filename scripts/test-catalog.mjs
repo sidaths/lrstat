@@ -237,7 +237,7 @@ test('dashboard counts follow the media filter after reload', async t => {
     const tooltip = plot.locator('.chart-axis-tooltip');
     const population = `${picked} of ${count} ${noun.toLowerCase()}`;
     await tooltip.getByText('2024', { exact: true }).waitFor();
-    await tooltip.getByText(`${population} picked`, { exact: true }).waitFor();
+    await tooltip.getByText(`${picked} of ${count} picked`, { exact: true }).waitFor();
     await tooltip.getByText(`${percent} (${population})`, { exact: true }).waitFor();
 
     await page.goto(app.origin + '/#/overview' + query);
