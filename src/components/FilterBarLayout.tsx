@@ -98,6 +98,7 @@ function FilterResult({ counts, media }: Pick<FilterBarLayoutProps, 'counts' | '
 interface LayoutSnapshot {
   fields: Map<HTMLElement, { x: number; y: number }>;
   focused: Element | null;
+  inlineEditorHeight?: number;
   returningMarker?: number;
 }
 
@@ -108,7 +109,7 @@ interface FilterBarLayoutState {
   pinned: boolean;
   docked: { inlineHeight: number } | null;
   dockExpansion: 'hover' | 'explicit' | null;
-  animateDock: boolean;
+  animateLayout: boolean;
 }
 
 const PHONE_FILTER_QUERY = '(max-width: 760px)';
@@ -151,14 +152,16 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
     pinned: true,
     docked: null,
     dockExpansion: null,
-    animateDock: false,
+    animateLayout: false,
   };
 
   private readonly bar = createRef<HTMLElement>();
   private readonly controls = createRef<HTMLDivElement>();
+  private readonly editorSlot = createRef<HTMLDivElement>();
   private readonly disclosure = createRef<HTMLButtonElement>();
   private readonly pinMarker = createRef<HTMLSpanElement>();
   private pinObserver?: IntersectionObserver;
+  private inlineEditorAnimation?: Animation;
   private hoverTimer?: number;
   private hoverSuppressed = false;
 
@@ -180,6 +183,7 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
     window.clearTimeout(this.hoverTimer);
     this.pinObserver?.disconnect();
     this.phoneMedia?.removeEventListener('change', this.handlePhoneMediaChange);
+    this.inlineEditorAnimation?.cancel();
   }
 
   // The picker is portalled outside the bar. Follow the trigger's ownership
@@ -195,7 +199,7 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
       this.pinObserver?.disconnect();
       window.clearTimeout(this.hoverTimer);
       const keyboardUnpin = detail === 0 && !!this.state.docked;
-      this.setState({ pinned: false, docked: null, dockExpansion: null, animateDock: false }, () => {
+      this.setState({ pinned: false, docked: null, dockExpansion: null, animateLayout: false }, () => {
         const bar = this.bar.current;
         if (keyboardUnpin && bar && document.activeElement === pin && pin.getBoundingClientRect().top < 0) {
           focusVisibleContent(bar);
@@ -224,7 +228,7 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
         this.setState(state => ({
           docked: docked ? { inlineHeight } : null,
           dockExpansion: null,
-          animateDock: false,
+          animateLayout: false,
           phoneExpanded: state.phoneExpanded || (state.isPhone && editing),
           desktopExpanded: state.desktopExpanded || (!state.isPhone && editing),
         }));
@@ -240,6 +244,7 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
       isPhone: matches,
       phoneExpanded: state.phoneExpanded || (matches && editing),
       desktopExpanded: state.desktopExpanded || (!matches && editing),
+      animateLayout: false,
     }));
   };
 
@@ -247,19 +252,19 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
     if (this.state.docked) {
       const closing = this.state.dockExpansion !== null;
       this.hoverSuppressed = closing && !!currentTarget.closest('.filter-surface')?.matches(':hover');
-      this.setDockExpansion(closing ? null : 'explicit');
+      this.setDockExpansion(closing ? null : 'explicit', true);
       return;
     }
     if (this.state.isPhone) {
-      this.setState(state => ({ phoneExpanded: !state.phoneExpanded }));
+      this.setState(state => ({ phoneExpanded: !state.phoneExpanded, animateLayout: true }));
     } else {
-      this.setState(state => ({ desktopExpanded: !state.desktopExpanded }));
+      this.setState(state => ({ desktopExpanded: !state.desktopExpanded, animateLayout: true }));
     }
   };
 
-  private setDockExpansion(dockExpansion: FilterBarLayoutState['dockExpansion'], animateDock = false) {
+  private setDockExpansion(dockExpansion: FilterBarLayoutState['dockExpansion'], animateLayout = false) {
     window.clearTimeout(this.hoverTimer);
-    this.setState({ dockExpansion, animateDock });
+    this.setState({ dockExpansion, animateLayout });
   }
 
   private canRevealOnHover() {
@@ -353,15 +358,42 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
     const returningMarker = previousState.docked && !this.state.docked && this.state.pinned && window.scrollY > 0
       ? this.pinMarker.current?.getBoundingClientRect().bottom
       : undefined;
-    return { fields: animate ? this.fieldPositions() : new Map(), focused, returningMarker };
+    const resizingPhoneEditor = animate && this.state.animateLayout &&
+      previousState.phoneExpanded !== this.state.phoneExpanded;
+    return {
+      fields: animate ? this.fieldPositions() : new Map(),
+      focused,
+      inlineEditorHeight: resizingPhoneEditor ? this.editorSlot.current?.getBoundingClientRect().height : undefined,
+      returningMarker,
+    };
   }
 
   componentDidUpdate(
     previousProps: FilterBarLayoutProps,
-    _state: FilterBarLayoutState,
+    previousState: FilterBarLayoutState,
     snapshot: LayoutSnapshot
   ) {
-    const { fields: before, focused, returningMarker } = snapshot;
+    const { fields: before, focused, inlineEditorHeight, returningMarker } = snapshot;
+    if (inlineEditorHeight !== undefined || this.state.docked || previousState.isPhone !== this.state.isPhone) {
+      this.inlineEditorAnimation?.cancel();
+      this.inlineEditorAnimation = undefined;
+    }
+    const slot = this.editorSlot.current;
+    if (slot && inlineEditorHeight !== undefined) {
+      // A compact phone grid keeps its applied groups. Animate between its
+      // measured heights while the fields move to their new positions.
+      const height = slot.getBoundingClientRect().height;
+      if (height !== inlineEditorHeight) {
+        const style = getComputedStyle(slot);
+        this.inlineEditorAnimation = slot.animate([
+          { blockSize: `${inlineEditorHeight}px`, overflow: 'clip' },
+          { blockSize: `${height}px`, overflow: 'clip' },
+        ], {
+          duration: Number(style.getPropertyValue('--filter-slide-duration')),
+          easing: style.getPropertyValue('--filter-slide-easing').trim(),
+        });
+      }
+    }
     // Only on the scroll back into the page. A changed row count can
     // otherwise move the marker above the viewport and pin the bar again.
     if (returningMarker !== undefined && this.pinMarker.current) {
@@ -420,7 +452,7 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
 
   render() {
     const { selections, counts, media, controlsId, onReset, children, extras } = this.props;
-    const { isPhone, phoneExpanded, desktopExpanded, pinned, docked, dockExpansion, animateDock } = this.state;
+    const { isPhone, phoneExpanded, desktopExpanded, pinned, docked, dockExpansion, animateLayout } = this.state;
     const expanded = isPhone ? phoneExpanded : desktopExpanded;
     const mode = expanded ? 'expanded' : isPhone ? 'compact' : 'collapsed';
     const showGrid = docked ? dockExpansion !== null : expanded;
@@ -443,7 +475,7 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
           className="filter-surface"
           data-docked={!!docked}
           data-open={dockExpansion !== null}
-          data-animate={animateDock}
+          data-animate={animateLayout}
           onPointerOver={this.revealOnHover}
           onPointerLeave={this.endHover}
         >
@@ -517,7 +549,7 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
               </button>
             </div>
           </div>
-          <div className="filter-editor-slot">
+          <div ref={this.editorSlot} className="filter-editor-slot">
             <div
               ref={this.controls}
               className="filter-editor"
@@ -530,7 +562,8 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
                 }
               }}
             >
-              <div id={controlsId} className="filter-controls" data-mode={docked ? 'expanded' : mode}>
+              <div id={controlsId} className="filter-controls" data-mode={docked ? 'expanded' : mode}
+                inert={!docked && mode === 'collapsed'}>
                 <FilterControlsContext.Provider value={{
                   fallbackFocus: this.disclosure, controlLocation, countsReady: typeof counts === 'object',
                 }}>

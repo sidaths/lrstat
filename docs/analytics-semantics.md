@@ -564,6 +564,8 @@ available as the pointer crosses the gap. On Apply or Cancel, close the
 preview if the pointer is already outside. A change made inside the bar
 leaves it open until the pointer moves away.
 
+**Show filters** and **Hide filters** use the same slide as the hover preview, including at the top of the page. The pinned summary stays in place. The inline summary moves with the grid, and phones keep their compact set of pickers when closed. With reduced motion enabled, the layout changes immediately.
+
 Unpinning keeps the current chart in place. If keyboard activation moves
 the Pin button offscreen, move focus to the first visible content control.
 When a plot fills the viewport, focus its section without adding a tab stop.

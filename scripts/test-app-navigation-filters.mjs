@@ -401,6 +401,8 @@ test('checkbox search applies bulk actions only to the shown ranges or formats',
     assert.equal(await all.getAttribute('aria-pressed'), 'true');
     await button(picker, 'Cancel').click();
     await picker.waitFor({ state: 'hidden' });
+    // Cancel restores focus on the next frame, before Enter opens the next picker.
+    await button(page, trigger).and(page.locator(':focus')).waitFor();
     assert.equal(hash(page), '#/overview?sample=1');
   }
 });
@@ -1250,6 +1252,12 @@ test('pinned filters animate a shared surface and cancel closing when the pointe
   assert.ok(closing.end.height < closingHeight && closingHeight < opening.end.height, 'the editor closes through a partial height');
   assert.deepEqual(closing.end, closed);
 
+  await disclosure.press('Enter');
+  assert.deepEqual(await measure(), opening, 'Show uses the hover opening animation');
+  await disclosure.press('Enter');
+  assert.deepEqual(await measure(), closing, 'Hide uses the hover closing animation');
+  await disclosure.and(page.locator(':focus')).waitFor();
+
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await row.hover();
   await page.clock.fastForward(400);
@@ -1262,6 +1270,78 @@ test('pinned filters animate a shared surface and cancel closing when the pointe
   assert.equal(await surface.evaluate(el => el.getAnimations({ subtree: true }).length), 0);
   assert.deepEqual(await readLayout(), closed);
 });
+
+for (const width of [1440, 390]) {
+  test(`inline filter disclosure animates both ways at ${width}px`, async t => {
+    const page = await start(t, '#/overview?sample=1&cam.exclude=MissingCamera', { hasTouch: width === 390 });
+    await page.setViewportSize({ width, height: 800 });
+    const bar = page.getByRole('search', { name: 'Catalog filters' });
+    await bar.getByText(/These camera exclusions have no effect/).waitFor();
+    const toggle = () => bar.evaluate(async el => {
+      const disclosure = el.querySelector('.filter-disclosure');
+      const summary = el.querySelector('.filter-summary');
+      const surface = el.querySelector('.filter-surface');
+      const slot = el.querySelector('.filter-editor-slot');
+      const editor = el.querySelector('.filter-editor');
+      const controls = el.querySelector('.filter-controls');
+      const read = () => ({
+        height: el.getBoundingClientRect().height,
+        summaryTop: summary.getBoundingClientRect().top,
+      });
+      const start = read();
+      disclosure.focus({ preventScroll: true });
+      disclosure.click();
+      await Promise.resolve();
+      const available = !controls.inert && getComputedStyle(controls).visibility === 'visible';
+      await new Promise(requestAnimationFrame);
+      const animations = surface.getAnimations({ subtree: true });
+      const slide = animations.find(animation => animation.effect.target === slot ||
+        (animation.effect.target === editor && animation.transitionProperty === 'grid-template-rows'));
+      let middle;
+      if (slide) {
+        for (const animation of animations) animation.pause();
+        await Promise.all(animations.map(animation => animation.ready));
+        for (const animation of animations) animation.currentTime = animation.effect.getTiming().duration / 2;
+        middle = read();
+        for (const animation of animations) animation.finish();
+        await new Promise(requestAnimationFrame);
+      }
+      return {
+        start,
+        middle,
+        end: read(),
+        available,
+        expanded: disclosure.getAttribute('aria-expanded') === 'true',
+        focused: document.activeElement === disclosure,
+        visible: [...controls.querySelectorAll('.sfd-field')].filter(field =>
+          field.getClientRects().length && getComputedStyle(field).visibility === 'visible'
+        ).length,
+        scrollY: window.scrollY,
+      };
+    });
+    const initialExpanded = width !== 390;
+    for (const expanded of [!initialExpanded, initialExpanded]) {
+      const { start, middle, end, visible, scrollY, ...state } = await toggle();
+      assert.ok(middle, 'the inline picker track animates');
+      for (const key of ['height', 'summaryTop']) {
+        assert.ok(expanded ? start[key] < middle[key] && middle[key] < end[key]
+          : end[key] < middle[key] && middle[key] < start[key], JSON.stringify({ key, start, middle, end }));
+      }
+      assert.deepEqual(state, { expanded, focused: true, available: expanded || width === 390 });
+      assert.equal(visible, expanded ? 10 : width === 390 ? 1 : 0);
+      assert.equal(scrollY, 0);
+    }
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    for (const expanded of [!initialExpanded, initialExpanded]) {
+      const result = await toggle();
+      assert.equal(result.middle, undefined);
+      assert.equal(result.expanded, expanded);
+      assert.equal(result.focused, true);
+      assert.equal(result.visible, expanded ? 10 : width === 390 ? 1 : 0);
+    }
+    await bar.getByText(/These camera exclusions have no effect/).waitFor();
+  });
+}
 
 test('pinned filters open on hover and let the pointer reach the picker without losing the chart', async t => {
   const page = await start(t, '#/overview?sample=1&fl35=50%E2%80%9369+mm&pick=picked');
@@ -1593,6 +1673,8 @@ test('phone filters keep a draft anchored when resizing to a collapsed desktop',
   const applied = hash(page);
   await button(bar, 'Hide filters').click();
   await page.setViewportSize({ width: 390, height: 844 });
+  // The desktop controls may still be fading out while the phone layout loads.
+  await bar.locator('.filter-controls[data-mode="compact"]').waitFor();
   await button(bar, 'Show filters').waitFor();
   await media.press('Enter');
   await picker.locator(':focus').waitFor();

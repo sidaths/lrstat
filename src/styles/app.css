@@ -445,8 +445,18 @@ html:has(.filter-pin[aria-pressed='true']) {
 }
 
 .filter-surface {
+  --filter-slide-duration: 190;
+  --filter-slide-time: calc(var(--filter-slide-duration) * 1ms);
+  --filter-slide-easing: cubic-bezier(.3,0,.2,1);
   display: flex;
   flex-direction: column;
+}
+
+/* Cancel transitions when the editor moves between inline and pinned layout. */
+.filter-surface,
+.filter-editor,
+.filter-controls {
+  transition: none;
 }
 
 /* Give each visible row its gap before the summary. When every row is
@@ -461,12 +471,34 @@ html:has(.filter-pin[aria-pressed='true']) {
   margin-block-end: 8px;
 }
 
+/* Only the picker track retracts inline. Warnings keep their own rows. */
+.filter-editor[data-location='inline'] {
+  grid-template-rows: 1fr;
+}
+
+.filter-editor[data-location='inline']:has(> .filter-controls[data-mode='collapsed']) {
+  grid-template-rows: 0fr;
+}
+
+.filter-editor[data-location='inline'] > .filter-controls[data-mode='collapsed'] {
+  margin-block-end: 0;
+}
+
 .filter-controls {
   --filter-cols: 5;
   --filter-col-gap: 12px;
   display: grid;
   grid-template-columns: repeat(var(--filter-cols), minmax(0, 1fr));
   gap: 10px var(--filter-col-gap);
+}
+
+@media (width > 760px) {
+  .filter-editor[data-location='inline'] > .filter-controls {
+    min-block-size: 0;
+    grid-auto-rows: max-content;
+    overflow: clip;
+    overflow-clip-margin: 4px;
+  }
 }
 
 .filter-controls .sfd-field {
@@ -480,11 +512,15 @@ html:has(.filter-pin[aria-pressed='true']) {
   }
 }
 
-/* Collapsed desktop keeps the applied values in the summary. Catalog
-   warnings still need to be visible even when their pickers are hidden. */
-.filter-controls[data-mode='collapsed'],
 .filter-bar-heading {
   display: none;
+}
+
+/* Keep the pickers available for the closing fade and let the summary and
+   catalog warnings remain visible when their track is closed. */
+.filter-controls[data-mode='collapsed'] {
+  visibility: hidden;
+  opacity: 0;
 }
 
 /* Keep the disclosure first in tab order while the inline grid sits above it. */
@@ -673,12 +709,22 @@ html:has(.filter-pin[aria-pressed='true']) {
     transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
   }
 
-  .filter-surface[data-docked='true'][data-animate='true'] {
-    transition: grid-template-rows 190ms cubic-bezier(.3,0,.2,1);
+  .filter-surface[data-docked='true'][data-animate='true'],
+  .filter-surface[data-docked='false'][data-animate='true'] .filter-editor {
+    transition: grid-template-rows var(--filter-slide-time) var(--filter-slide-easing);
   }
 
-  .filter-surface[data-docked='true'][data-animate='true'] .filter-editor {
-    transition: opacity 160ms ease, visibility 190ms;
+  /* The first Tab after Show must reach the pickers immediately. Only
+     delay hiding them on the way out, when they are already inert. */
+  .filter-editor[inert],
+  .filter-controls[inert] {
+    --filter-hide-delay: var(--filter-slide-time);
+  }
+
+  .filter-surface[data-docked='true'][data-animate='true'] .filter-editor,
+  .filter-surface[data-docked='false'][data-animate='true'] .filter-controls {
+    transition: opacity 160ms ease, visibility 0s var(--filter-hide-delay, 0s),
+      margin-block-end var(--filter-slide-time) var(--filter-slide-easing);
   }
 
   .filter-bar-actions button {
