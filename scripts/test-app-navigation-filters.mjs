@@ -2219,12 +2219,14 @@ test('Explorer keeps views aligned as scale, rate and action controls change', a
   const views = chartViews(preview);
   const scale = group('Stack scale');
   const rate = group('Culling rate');
+  const settleHeader = () => page.evaluate(() => new Promise(resolve =>
+    requestAnimationFrame(() => requestAnimationFrame(resolve))));
   await button(scale, '100%').click();
   await page.evaluate(() => document.fonts.ready);
 
   for (const width of [1440, 1200, 768, 390, 320]) {
     await page.setViewportSize({ width, height: 800 });
-    await page.locator('.main-nav').evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await settleHeader();
     await preview.evaluate(el => window.scrollBy(0, el.getBoundingClientRect().top - 120));
     const widths = new Map();
     const positions = new Map();
@@ -2232,7 +2234,8 @@ test('Explorer keeps views aligned as scale, rate and action controls change', a
       if (!await selectedChartView(preview, label).isVisible()) await chooseChartView(preview, label);
       await selectedChartView(preview, label).waitFor();
       const context = `${label} at ${width}px`;
-      const box = await views.boundingBox();
+      // A new title can change the action strip. Measure both controls in the same layout.
+      await settleHeader();
       const layout = await views.evaluate(el => {
         const header = el.closest('.card-header');
         const toolbar = el.closest('.card-toolbar');
@@ -2241,6 +2244,8 @@ test('Explorer keeps views aligned as scale, rate and action controls change', a
         const actionWidth = header.querySelector('.card-actions').getBoundingClientRect().width;
         const alignment = (below ? header : toolbar).getBoundingClientRect();
         return {
+          box: bounds.toJSON(),
+          mode: toolbar.querySelector('.explorer-mode')?.getBoundingClientRect().toJSON(),
           picker: el.matches('.chart-view-picker'),
           below,
           actionWidth,
@@ -2248,6 +2253,7 @@ test('Explorer keeps views aligned as scale, rate and action controls change', a
           fits: header.scrollWidth <= header.clientWidth + 1,
         };
       });
+      const { box, mode } = layout;
       assert.ok(layout.fits && Math.abs(layout.gap) <= 1, `Views align to the right of their row at ${context}`);
       if (!widths.has(layout.picker)) widths.set(layout.picker, box.width);
       assert.ok(Math.abs(box.width - widths.get(layout.picker)) <= 1, `View control width stays stable at ${context}`);
@@ -2256,8 +2262,8 @@ test('Explorer keeps views aligned as scale, rate and action controls change', a
       assert.ok(Math.abs(box.x - positions.get(arrangement)) <= 1,
         `The view control stays anchored at ${context} when the row and actions are unchanged`);
       if (control) {
-        const mode = await control.boundingBox();
-        assert.ok(mode.x + mode.width <= box.x + 1 || mode.y + mode.height <= box.y + 1);
+        assert.ok(mode && (mode.right <= box.left + 1 || mode.bottom <= box.top + 1),
+          `Chart options precede the views at ${context}`);
         assert.ok(await control.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
       } else {
         assert.equal(await scale.count() + await rate.count(), 0);

@@ -58,7 +58,12 @@ function measureHeader(header: HTMLDivElement, actionCount: number): HeaderLayou
   if (picker && picker < views && firstRow(collapsedActions, toolsWidth(picker)) <= available) {
     return { below: false, compactActions, compactViews: true };
   }
-  return { below: true, compactActions, compactViews: views > 0 && directTools > available };
+  // Once the tools move below the subtitle, only the title competes with the actions.
+  return {
+    below: true,
+    compactActions: compactActions && firstRow(directActions, 0) > available,
+    compactViews: views > 0 && directTools > available,
+  };
 }
 
 export function ChartCardHeader({ title, subtitle, scope, toolbar, viewControl, optionReserve, actions, fullscreen }: ChartCardHeaderProps) {

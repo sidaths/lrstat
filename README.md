@@ -176,7 +176,7 @@ you finish.
 
 ### Use the chart toolbar
 
-On narrow cards, open **Chart actions** beside the full screen button to find commands such as **Open in Chart Explorer**, **Add to dashboard** and **Save chart as PNG**. The available commands depend on the chart. Press Escape to close a menu, then Escape again to leave full screen.
+When space is tight, open **Chart actions** beside the full screen button to find commands such as **Open in Chart Explorer**, **Add to dashboard** and **Save chart as PNG**. If the chart options move below the description, the action buttons reappear whenever they fit beside the title. The available commands depend on the chart. Press Escape to close a menu, then Escape again to leave full screen.
 
 Choose a view by name. Where there is less room, the current view opens a list of all the views. The chart options and views stay together below the description when they need more room. **Min** on a chart is the **Threshold** setting in Explorer. For example, **Min: 50+** includes groups with at least 50 observations. Choose **None** to remove the minimum.
 

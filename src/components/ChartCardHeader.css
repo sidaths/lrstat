@@ -77,9 +77,8 @@
 
 .chart-header-options:empty { display: none; }
 
-/* In Explorer a rate switch and minimum can use nearly the entire row.
-   Keep them together and give the picker a new line before its label
-   shrinks to just a couple of letters. */
+/* Keep the view labels readable in a narrow controls row. Let the picker
+   wrap when its reserved label width and the options cannot fit together. */
 .chart-card-header[data-tools-below] > .card-toolbar:has(.chart-view-picker) {
   flex-wrap: wrap;
   inline-size: 100%;
@@ -88,7 +87,7 @@
 .chart-card-header[data-tools-below] .chart-view-control:has(.chart-view-picker) {
   display: flex;
   justify-content: end;
-  flex: 1 1 100px;
+  flex: 0 1 auto;
   max-inline-size: max-content;
 }
 

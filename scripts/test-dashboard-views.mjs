@@ -304,6 +304,7 @@ test('Overview Calendar fits the active captures and keeps the panel, export and
   assert.equal((await saved.boundingBox()).height, panelHeight);
   const dayHeight = (await savedBody.boundingBox()).height;
   await chooseChartView(saved, 'Photos');
+  await viewButton(saved, 'Photos').waitFor();
   await waitForChart(page, title);
   assert.equal((await saved.locator('.chart-host').boundingBox()).height, dayHeight);
 });
