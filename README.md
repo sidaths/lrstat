@@ -372,9 +372,7 @@ custom mapping, including after a reload.
 
 Four other categories have the same list, rule steps and full-screen editor.
 
-- **Countries** previews all spellings that share the exact match after
-  replacements. Confirm a merge before saving. The map needs a recognized
-  country name for shading. GPS coordinates stay unchanged.
+- **Countries** shows each recorded spelling and its displayed name. **Maps to** identifies the region shaded for an alternate name such as Cape Verde. Select the name source to see the match, or open **Country rules → Map regions** to search all recognized names. Automatic matches keep the displayed spelling and stay out of **Needs review**. You can still rename a country across the workspace. Confirm any merge before saving. GPS coordinates stay unchanged.
 - **Camera Brands** maps every camera sharing the displayed name.
 - **Crop Factors** starts with the recorded camera. Choose the displayed
   name to target a shared label. Check the preview if another override

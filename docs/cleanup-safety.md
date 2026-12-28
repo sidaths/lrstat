@@ -185,10 +185,7 @@ The indicators suggest edits for inspection. They never modify metadata.
   maker. A saved identification can still need a rating. A single fixed
   lens report needs review for an incomplete rating, even if its name
   is consistent. Omit placeholders and deliberate unresolved decisions.
-- **Countries** flags recorded names that can be renamed and whose final
-  label has no matching region for shading. The small country index is
-  checked against the tile names in `worldMapTiles.test.ts`. Refresh it
-  from the sorted unique tile names if the atlas or normalization changes.
+- **Countries** flags editable names whose final label has no matching region for shading. [Country preview](../src/lib/countryPreview.ts) uses the same region lookup for findings, the **Maps to** detail and the automatic **Map regions** step. Look up the displayed name after replacements and exact aliases. List each recorded name separately even when several names shade one region. Automatic matches leave global rules, edit timestamps, Undo and GPS coordinates untouched. **Country rules → Map regions** lists all supported regions and alternate names, including those absent from the snapshot.
 
 Build the sets from the resolved lookups and distinct country labels.
 Publish them together with the brand index after the transaction commits.

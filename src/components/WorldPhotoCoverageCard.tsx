@@ -32,6 +32,7 @@ import {
   unprojectMercatorY,
 } from '../lib/gpsMapUtils';
 import { WORLD_PHOTO_MAP } from '../lib/mapConfig';
+import { atlasCountry, mapCountrySelection } from '../lib/atlasCountry';
 import { EDIT_TIME_UNAVAILABLE, editTimeNote, metricLabel } from '../lib/metricPresentation';
 import type { ExplorerChartConfig, GlobalFilters, ResolvedTheme } from '../types/photo';
 import { EChartCard } from './EChart';
@@ -341,9 +342,13 @@ export function WorldPhotoCoverageCard({
   }, [filters, mapMode, useCanvas, activeMapBounds, gpsZoom]);
 
   const soleCountry = filters.countries.length === 1 ? filters.countries[0] : null;
+  const oneRegion = new Set(filters.countries.map(atlasCountry)).size === 1;
   const handleCountryClick = (country: string) => {
     if (!country || country === 'Unknown') return;
-    onCrossFilter?.({ countries: country === soleCountry ? [] : [country] });
+    const countries = mapMode === 'choropleth'
+      ? mapCountrySelection(country, filters.countries, duckdbEngine.catalogCountries)
+      : country === soleCountry ? [] : [country];
+    onCrossFilter?.({ countries });
   };
 
   const handleDownloadMapPng = async () => {
@@ -507,11 +512,12 @@ export function WorldPhotoCoverageCard({
   const countryMetric = countryConfig.metric === 'count' ? ''
     : `${metricLabel(countryConfig, filters.media, true)} · `;
   const timeNote = editTimeNote(countryConfig);
+  const regionCount = countryData.labelByCountry.size;
   const countrySubtitle = countryIssue ?? (countryLoading ? 'Loading countries…'
     : countryRows.length === 0 ? 'No matching items with country names'
     : timeNote && countryData.entries.length === 0 ? EDIT_TIME_UNAVAILABLE
-    : `${countryMetric}${countryRows.length.toLocaleString()} ${countryRows.length === 1 ? 'country' : 'countries'}` +
-      (onCrossFilter ? (soleCountry ? ' · click again to clear' : ' · click a country to filter') : '') +
+    : `${countryMetric}${regionCount.toLocaleString()} ${regionCount === 1 ? 'country' : 'countries'}` +
+      (onCrossFilter ? (oneRegion ? ' · click again to clear' : ' · click a country to filter') : '') +
       (timeNote ? ` · ${timeNote}` : ''));
   const worldSubtitle: ReactNode =
     mapMode === 'choropleth' ? (

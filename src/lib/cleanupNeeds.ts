@@ -1,21 +1,15 @@
 import type { CleanupRules } from '../types/photo';
 import type { CameraValue } from './cameraPreview';
-import { canRenameCountry, type CountryValue } from './countryPreview';
+import { canRenameCountry, countryMapRegion, type CountryValue } from './countryPreview';
 import { isPlaceholderLensLabel } from './lensEvidence';
 import { lensGroupId, pendingLenses } from './lensQueue';
 import type { LensReviewRow } from './lensReview';
-import atlasCountryNames from './atlasCountryNames.json';
 
 // These are review row IDs, not photo counts. A lens can appear in two
 // categories and a single global mapping can resolve several rows.
 export type CleanupNeeds = Record<keyof CleanupRules, ReadonlySet<string>>;
 type Lens = Pick<LensReviewRow, 'cameraRaw' | 'lensRaw' | 'decisionId' | 'model' | 'modelSource'
   | 'brandSource' | 'maker' | 'specs'>;
-
-// The renderer matches these exact labels. Keep the small list in sync
-// with buildWorldGeoJson via worldMapTiles.test without loading geometry
-// on catalog open.
-const mappedCountries = new Set(atlasCountryNames);
 
 export function buildCleanupNeeds(
   cameras: readonly CameraValue[] = [],
@@ -65,7 +59,7 @@ export function buildCleanupNeeds(
     }
   }
   for (const { raw, name } of countries) {
-    if (canRenameCountry({ raw, key: name }) && !mappedCountries.has(name)) needs.country.add(raw);
+    if (canRenameCountry({ raw, key: name }) && !countryMapRegion(name)) needs.country.add(raw);
   }
   return needs;
 }

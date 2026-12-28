@@ -27,6 +27,7 @@ import type {
 } from '../types/photo';
 import { LOCATION_SOURCE_LABELS, OFFLINE_GPS_SOURCES } from '../types/photo';
 import { buildActivityEventSource } from './activityEventQuery';
+import { atlasNames } from './atlasCountry';
 import { DEVELOP_TOOL_LABELS } from './developToolLabels';
 import { selectedDevelopTools } from './developToolSelection';
 import { AI_MASK_BITS, SAVED_MASK_TYPES } from './savedMaskTypes';
@@ -1506,7 +1507,10 @@ function denominatorSql(metric: MetricKey, total: string): string {
   return METRIC_DEFINITIONS[metric].kind === 'share' ? `, ${total} AS denominator_count` : '';
 }
 
-function singleAxisFileSizeGroups(metric: MetricKey, category: string, fromSql: string): string | undefined {
+const atlasRegionSql = `CASE country ${[...atlasNames]
+  .map(([alias, name]) => `WHEN ${sqlQuote(alias)} THEN ${sqlQuote(name)}`).join(' ')} ELSE country END`;
+
+function singleAxisFileSizeGroups(metric: MetricKey, category: string, fromSql: string, region?: string): string | undefined {
   if (metric !== 'total_file_size_mb' && metric !== 'median_file_size_mb') return;
   const total = metric === 'total_file_size_mb';
   const reduction = total ? 'SUM(bytes) / 1000000.0'
@@ -1518,13 +1522,14 @@ function singleAxisFileSizeGroups(metric: MetricKey, category: string, fromSql: 
   // unmeasured rows so they still contribute to the original population.
   return `
 WITH files AS (
-  SELECT ${category} AS x_val, source_file_id, MAX(file_size_bytes) AS bytes
+  SELECT ${region ?? category} AS x_val, source_file_id, MAX(file_size_bytes) AS bytes
+    ${region ? ', MIN(country) AS country' : ''}
     ${total ? ', COUNT(*) AS entry_count, COUNT(file_size_bytes) AS measured_entries' : ''}
   ${fromSql}
   GROUP BY 1, 2
 ),
 agg AS (
-  SELECT x_val, ${reduction} AS metric_val, ${counts}
+  SELECT ${region ? 'MIN(country) AS x_val' : 'x_val'}, ${reduction} AS metric_val, ${counts}
   FROM files
   GROUP BY x_val
 )`;
@@ -1672,15 +1677,20 @@ export function buildExplorerQuery(
   ${fromSql}
 ),
 ` : '';
+    // Counts double as Travel's rankings, so the renderer sums those by
+    // region. Other map metrics need the original readings grouped together
+    // before calculating rates, medians or distinct files. Retain an actual
+    // catalog label for the tooltip and table even when it differs from the atlas.
+    const region = config.chartType === 'world_map' && config.metric !== 'count' ? atlasRegionSql : undefined;
     // Keep counts integral so the percentile cutoff uses exact decimal arithmetic.
-    const groups = singleAxisFileSizeGroups(config.metric, xSpec.selectExpr, fromSql) ?? `
+    const groups = singleAxisFileSizeGroups(config.metric, xSpec.selectExpr, fromSql, region) ?? `
 WITH ${readings}agg AS (
   SELECT
-    ${readings ? 'x_val' : xSpec.selectExpr} AS x_val,
+    ${region ? 'MIN(country)' : readings ? 'x_val' : xSpec.selectExpr} AS x_val,
     ${usePieRemainder ? METRIC_DEFINITIONS[config.metric].aggregateSql : metricExpr} AS metric_val,
     ${rowCountSql} AS row_count${eligibleCount}
   ${readings ? 'FROM readings' : fromSql}
-  GROUP BY 1${minimum ? `\n  HAVING ${rateSampleSql} >= ${minimum}` : ''}
+  GROUP BY ${region ?? '1'}${minimum ? `\n  HAVING ${rateSampleSql} >= ${minimum}` : ''}
 )`;
     const percentile = usePercentile ? `,
 ranked AS (

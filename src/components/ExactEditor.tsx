@@ -169,7 +169,7 @@ export function ExactEditor({ field, rules, decisions, values, row, selectionFil
           {existing.enabled ? 'Updates the existing rule' : 'Re-enables and updates the disabled rule'} for {existing.to}.
         </p>}
         {field === 'lens' && <p className="card-subtitle">Includes every camera with this match. Snapshot decisions keep their assigned fields.</p>}
-        {field === 'country' && <p className="card-subtitle">Use a map country name to keep its shading. GPS coordinates stay unchanged.</p>}
+        {field === 'country' && <p className="card-subtitle">Recognized names shade their map region automatically. GPS coordinates stay unchanged.</p>}
         {field === 'lensBrand' && <p className="card-subtitle">
           {rules.lensBrand.postRegexes?.some(rx => rx.enabled) && 'Final formatting runs after this mapping. '}
           Snapshot decisions keep their assigned brands.

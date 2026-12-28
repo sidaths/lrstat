@@ -1,4 +1,5 @@
 import { feature } from 'topojson-client';
+import { atlasCountry } from './atlasCountry';
 import type { Topology, GeometryCollection } from 'topojson-specification';
 import atlas10mUrl from 'world-atlas/countries-10m.json?url';
 
@@ -18,22 +19,6 @@ export interface WorldGeoJson {
   type: 'FeatureCollection';
   features: CountryFeature[];
 }
-
-const ATLAS_NAME_NORMALIZATION: Record<string, string> = {
-  'United States of America': 'United States',
-  'Bosnia and Herz.': 'Bosnia and Herzegovina',
-  'Dominican Rep.': 'Dominican Republic',
-  'Central African Rep.': 'Central African Republic',
-  'Dem. Rep. Congo': 'Democratic Republic of the Congo',
-  'S. Sudan': 'South Sudan',
-  'Eq. Guinea': 'Equatorial Guinea',
-  Czechia: 'Czech Republic',
-  'eSwatini': 'Eswatini',
-  'Faeroe Is.': 'Faroe Islands',
-  'Macedonia': 'North Macedonia',
-  'Turkey': 'Turkey',
-  'Türkiye': 'Turkey',
-};
 
 interface RingBBox {
   minLon: number;
@@ -266,7 +251,7 @@ export function buildWorldGeoJson(
       continue;
     }
     const rawName = f.properties?.name ?? 'Unknown';
-    const name = ATLAS_NAME_NORMALIZATION[rawName] ?? rawName;
+    const name = atlasCountry(rawName);
     if (name === 'Antarctica') continue;
     features.push({
       type: 'Feature',

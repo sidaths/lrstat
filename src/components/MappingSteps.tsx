@@ -1,5 +1,5 @@
 import { ChevronDown } from 'lucide-react';
-import { canRenameCountry } from '../lib/countryPreview';
+import { canRenameCountry, countryMapRows } from '../lib/countryPreview';
 import { reviewCrop, type ReviewField, type ReviewRow } from '../lib/cleanupReview';
 import { applyExactAlias, createDefaultCleanupRules } from '../lib/defaultCleanupRules';
 import { isMissingLens } from '../lib/lensEvidence';
@@ -27,6 +27,8 @@ const stages: Record<Field, ReviewStage[]> = {
       help: 'Apply enabled patterns in order to the stored country. The snapshot can include countries inferred from GPS.' },
     { id: 'aliases', name: 'Exact aliases',
       help: 'Use the first enabled alias after replacements. Missing countries are excluded. Renaming leaves GPS coordinates intact.' },
+    { id: 'database', name: 'Map regions',
+      help: 'The map shades one region for all its names. Lists and filters keep the displayed names.' },
   ],
   cameraBrand: [
     { id: 'aliases', name: 'Exact mappings',
@@ -74,7 +76,8 @@ function explain(field: Field, row: ReviewRow, rules: FieldCleanupRules): Explan
         : canRenameCountry(row) ? 'As recorded' : 'Missing country',
       global, aliasId: alias ? alias.id : undefined,
       aliases: alias ? { text: name, status: name !== key ? 'Changed' : undefined } : noMatch,
-      regexes: { text: key, status: replaced ? 'Changed' : undefined }, database: noMatch, postRegexes: noMatch,
+      regexes: { text: key, status: replaced ? 'Changed' : undefined },
+      database: row.mapRegion ? { text: row.mapRegion } : noMatch, postRegexes: noMatch,
     };
   }
 
@@ -159,6 +162,7 @@ export function MappingRow({ field, rules, row, before, editing, disabled, open,
       aria-label={`Why this ${labels.label.toLowerCase()} for ${row.raw || title}?`}>
       {sourceLabel(details)}<ChevronDown size={13} aria-hidden="true" />
     </button>
+    {row.mapRegion && row.mapRegion !== current && <span> · Maps to {row.mapRegion}</span>}
   </small>;
   const displayed = <>
     {old && (old !== current || oldSource) &&
@@ -207,7 +211,7 @@ export function MappingRules({ field, rules, step, select, editors, rows, inspec
   const active = stages[field].find(s => s.id === step)!;
   const details = inspected && explain(field, inspected, rules);
   const panel = useRevealRule(step, inspected);
-  const matches = step === 'database' && rows?.map(row => {
+  const matches = step === 'database' && field !== 'country' && rows?.map(row => {
     const info = explain(field, row, rules);
     return { row, source: sourceLabel(info), evidence: row.lens?.reason ?? info.database.text, displayed: result(field, row) };
   });
@@ -216,13 +220,23 @@ export function MappingRules({ field, rules, step, select, editors, rows, inspec
       step={step} inspected={!!inspected} rules={rules} select={select} />
     <div className="camera-step-help">
       {inspected && details && <p>
-        <strong>{inspected.raw || 'Unknown'} → {details[step].text}</strong>
+        <strong>{field === 'country' && step === 'database' ? inspected.name : inspected.raw || 'Unknown'} → {details[step].text}</strong>
         {details[step].status === 'Overridden' && <> · Overridden by {details.source.toLowerCase()}</>}
       </p>}
       {active.help}
     </div>
     {step === 'aliases' ? editors.aliases(details?.aliasId) : step === 'regexes' ? editors.regexes(details?.patternId)
       : step === 'postRegexes' ? editors.postRegexes
+      : field === 'country' ? <div className="table-wrap country-map-regions">
+        <ReviewTable ariaLabel="Country map regions" rows={countryMapRows()} columns={[
+          { label: 'Map region', value: r => r.region },
+          { label: 'Alternate names', value: r => r.names },
+        ]}>
+          {({ region, names }) => <tr key={region} className={region === inspected?.mapRegion ? 'camera-match' : undefined}>
+            <td>{region}</td><td>{names || '—'}</td>
+          </tr>}
+        </ReviewTable>
+      </div>
       : matches && <div className="table-wrap camera-database">
         <ReviewTable rows={matches} columns={[
           { label: 'Recorded', value: v => v.row.raw || 'Unknown', search: v => lensScope(v.row) },

@@ -107,7 +107,9 @@ export function registerTableTests({ test, openSampleCameras, readWorkspace, ope
 
   test('pending rows match the badge and resolving the last one clears the header indicator', async t => {
     const page = await openApp(t);
-    const file = snapshot('Places.lrstat', 3, { country_raw: ['Türkiye', 'Türkiye', 'United Kingdom'] });
+    const file = snapshot('Places.lrstat', 5, {
+      country_raw: ['Türkiye', 'Vatican City', 'Frnce', 'Frnce', 'United Kingdom'],
+    });
     await selectFile(page, file);
     const link = page.getByRole('link', { name: 'Cleanup Rules', exact: true });
     await link.locator('.cleanup-dot').waitFor();
@@ -119,18 +121,58 @@ export function registerTableTests({ test, openSampleCameras, readWorkspace, ope
     const queueBadge = button(panel, 'Needs review (1)').locator('.cleanup-badge');
     assert.equal(await queueBadge.innerText(), '1');
     await button(panel, 'Needs review (1)').click();
-    await button(panel, 'Rename Türkiye').waitFor();
+    await button(panel, 'Rename Frnce').waitFor();
     assert.equal(await panel.locator('tbody tr[aria-current]').count(), 1);
-    await button(panel, 'Rename Türkiye').click();
-    await panel.getByLabel('Display name', { exact: true }).fill('Turkey');
+    await button(panel, 'Rename Frnce').click();
+    await panel.getByLabel('Display name', { exact: true }).fill('France');
     await button(panel, 'Save global rename').click();
     await link.locator('.cleanup-dot').waitFor({ state: 'detached' });
     assert.equal(await category.locator('.cleanup-badge').count(), 0);
     await queueBadge.waitFor({ state: 'detached' });
     await button(panel, 'Rename United Kingdom').waitFor();
+    await button(panel, 'Rename Türkiye').waitFor();
+    await button(panel, 'Rename Vatican City').waitFor();
     await button(panel, 'Undo').click();
     await link.locator('.cleanup-dot').waitFor();
     assert.equal(await queueBadge.innerText(), '1');
+  });
+
+  test('Countries shows automatic region matches without adding findings or saved rules', async t => {
+    const page = await openApp(t);
+    const raw = ['Cape Verde', 'Cabo Verde', 'Côte d’Ivoire', 'French Polynesia', 'Cayman Islands', 'Türkiye', 'Vatican City'];
+    await selectFile(page, snapshot('Countries.lrstat', raw.length, { country_raw: raw }));
+    await page.getByRole('link', { name: 'Cleanup Rules', exact: true }).click();
+    const category = button(page.getByRole('group', { name: 'Rule category' }), 'Countries');
+    await category.click();
+    const panel = page.getByRole('region', { name: 'Countries', exact: true });
+    const row = name => panel.getByRole('row').filter({ has: button(page, 'Rename ' + name) });
+    await row('Cape Verde').waitFor();
+    assert.equal(await panel.locator('tr[aria-current]').count(), raw.length);
+    assert.equal(await category.locator('.cleanup-badge').count(), 0);
+    assert.equal(await button(panel, /Needs review/).count(), 0);
+    const original = await readWorkspace(page);
+    const search = panel.getByRole('searchbox', { name: 'Search countries' });
+    await search.fill('Cabo Verde');
+    assert.equal(await panel.locator('tr[aria-current]').count(), 2);
+    assert.match(await row('Cape Verde').innerText(), /Maps to Cabo Verde/);
+    assert.doesNotMatch(await row('Cabo Verde').innerText(), /Maps to/);
+    await search.press('Escape');
+
+    await page.setViewportSize({ width: 390, height: 850 });
+    assert.match(await row('Côte d’Ivoire').innerText(), /Maps to Côte d'Ivoire/);
+    await button(row('French Polynesia'), 'Why this display name for French Polynesia?').click();
+    await button(panel, /3\. Map regions.*Fr\. Polynesia/).click();
+    const regions = panel.getByRole('table', { name: 'Country map regions' });
+    const match = regions.locator('.camera-match');
+    await match.waitFor();
+    assert.deepEqual(await match.getByRole('cell').allTextContents(), ['Fr. Polynesia', 'French Polynesia']);
+    await button(regions, 'Filter Alternate names').click();
+    await filter(regions, 'Alternate names').fill('East Timor');
+    assert.deepEqual(await regions.locator('tbody td').allTextContents(), ['Timor-Leste', 'East Timor']);
+    assert.ok(await regions.evaluate(el => el.scrollWidth <= el.parentElement.clientWidth + 1));
+    await button(panel, 'Country list').click();
+    await row('Vatican City').waitFor();
+    assert.deepEqual(await readWorkspace(page), original);
   });
 
   test('lens column filters compose with the queue and badges follow the saved snapshot, including Undo', async t => {

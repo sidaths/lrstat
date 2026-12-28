@@ -1604,11 +1604,9 @@ check projected marker positions after a pan across the date line.
 
 ### Country values and the map camera
 
-Countries groups the current population by its cleaned country name,
-including Lightroom labels on photos without GPS. Clusters requires GPS.
-Switching views preserves the camera within the new mode's zoom range
-and keeps any explicit location filter.
-Their totals can differ because a country label alone has no coordinates.
+Countries uses cleaned country names, including Lightroom labels on photos without GPS. [Atlas spellings](../src/lib/atlasCountry.ts) connect alternate names such as Türkiye, Vatican City, Cape Verde and French Polynesia to their shapes. Preserve the displayed labels in Cleanup, rankings and filters. Clusters requires GPS, so its total can differ. Switching views preserves the camera within the new mode's zoom range and keeps any explicit location filter.
+
+The [country name fixture](../src/lib/__tests__/fixtures/auditedCountryNames.ts) pins 86 additional spellings for 46 regions from English locale labels (en, en-GB, en-AU and en-CA) and the time zone database. Use exact names so results are independent of the browser's locale data. Check the intended region against the numeric atlas ID in `worldMapTiles.test.ts`. Several shapes have no ID and Australia shares an ID with Ashmore and Cartier Islands. Review those shapes individually. Leave missing regions unmatched. Refresh the small country index from sorted unique tile names when changing the atlas or its normalized keys.
 
 The [map card](../src/components/WorldPhotoCoverageCard.tsx) owns the
 live viewport for Travel, Explorer and custom dashboards. Travel also records
@@ -1618,19 +1616,12 @@ Moving a board card keeps its camera by card ID until the board closes.
 Only an explicit area filter affects other cards. Default shared links
 omit that filter, Travel's bounds and custom view names.
 
-Country tables and CSV use the same rows as the colors. Clusters have
-no stable row unit for export because their grid depends on the zoom
-and extends beyond the visible area. Use the exact viewport query for
-the count and date span. Both modes support PNG.
+When two spellings share a region, the map adds their counts before calculating the color scale. The count table, CSV and Travel rankings keep the individual spellings. For other map metrics, DuckDB groups the underlying readings by region before calculating the value and uses one of the catalog labels for that region. This keeps rates, medians and distinct file sizes accurate. Clusters have no stable row unit for export because their grid depends on the zoom and extends beyond the visible area. Use the exact viewport query for the count and date span. Both modes support PNG.
 Embedded maps on primary-touch devices allow a single-finger page scroll.
 MapLibre uses cooperative gestures. The ECharts fallback allows pinch zoom
 and the zoom controls while embedded, with drag panning in full screen.
 
-Selecting a country on a map, a single-country cluster or a
-**Top Countries** bar narrows the country filter to that name. Selecting
-it again clears just that filter. Test the actual filter state here.
-The map can show a single country because of a date or area selection
-even when the country filter is empty or includes several names.
+Selecting a shaded region filters to all its catalog spellings. A single-country cluster or a **Top Countries** bar selects that exact name. Selecting it again clears just the country filter. Test the actual filter state here. A date or area selection can leave a single region visible even when the country filter is empty or includes several names.
 
 Use the normalized Natural Earth 1:10 million atlas for all catalogue
 country maps and the local cluster basemap. The extra detail matters for

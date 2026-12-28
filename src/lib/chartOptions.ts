@@ -25,6 +25,7 @@ import {
   SHUTTER_BUCKET_ORDER,
 } from './exifFormat';
 import { UNKNOWN_VIDEO_FORMAT } from './catalogFilters';
+import { atlasCountry } from './atlasCountry';
 import { isCullingRateStack, metricIssue } from './explorerRules';
 import { dimensionLabel, hasAlphabeticOrder } from './explorerOptions';
 import { formatActivityMedianDate } from './dateFilters';
@@ -2049,16 +2050,26 @@ export function buildCountryMapData(
   rows: ExplorerRow[],
   theme: 'dark' | 'light'
 ) {
-  // Keep coverage even for countries without a plotted reading. A
-  // missing measurement has a population, an absent country does not.
-  const detailByCountry = new Map(rows.map(row =>
-    [row.x_val, populationDetail(config, row, config.media)]
-  ));
-  const rawEntries = rows.flatMap(({ x_val, metric_val }) =>
-    metric_val === null || !Number.isFinite(metric_val)
-      ? []
-      : [{ name: x_val, rawValue: metric_val }]
-  );
+  // Travel also uses the original count rows for its rankings. Combine
+  // spellings for the map only. Other metrics already group by region in SQL.
+  const byRegion = new Map<string, ExplorerRow>();
+  for (const row of rows) {
+    const region = atlasCountry(row.x_val);
+    const previous = byRegion.get(region);
+    byRegion.set(region, previous && config.metric === 'count' ? {
+      ...row, x_val: region, metric_val: (previous.metric_val ?? 0) + (row.metric_val ?? 0),
+      row_count: previous.row_count + row.row_count,
+    } : row);
+  }
+  // A missing measurement still has a population and a label.
+  const detailByCountry = new Map<string, string>();
+  const labelByCountry = new Map<string, string>();
+  const rawEntries: { name: string; rawValue: number }[] = [];
+  for (const [name, row] of byRegion) {
+    labelByCountry.set(name, row.x_val);
+    detailByCountry.set(name, populationDetail(config, row, config.media));
+    if (row.metric_val !== null && Number.isFinite(row.metric_val)) rawEntries.push({ name, rawValue: row.metric_val });
+  }
   const values = rawEntries.map((entry) => entry.rawValue);
   const { scale, unscale } = config.colorScale === 'log'
     ? buildLogCountryScale(values) : buildHeatmapScale(values, config.colorScale);
@@ -2092,7 +2103,7 @@ export function buildCountryMapData(
     const b = formatValue(max);
     return a === b ? a : `${a} – ${b}`;
   };
-  return { entries, formatValue, formatScale, formatBand, detailByCountry, logScale: config.colorScale === 'log' };
+  return { entries, formatValue, formatScale, formatBand, detailByCountry, labelByCountry, logScale: config.colorScale === 'log' };
 }
 
 function buildLogCountryScale(values: readonly number[]) {
@@ -2137,14 +2148,15 @@ export function buildCountryMapOption(
           data?: { rawValue?: number };
           value?: unknown;
         };
-        const label = escapeHtml(p.name || 'Unknown');
+        const name = p.name || 'Unknown';
+        const label = escapeHtml(data.labelByCountry.get(name) ?? name);
         const raw = p.data?.rawValue;
         const value = typeof raw === 'number' && Number.isFinite(raw)
           ? `<b>${escapeHtml(formatValue(raw))}</b>`
           : typeof p.value === 'number' && Number.isFinite(p.value)
             ? `<b>${escapeHtml(formatScale(p.value))}</b>`
             : 'No data';
-        return `${label}: ${value}${populationNote(data.detailByCountry.get(p.name ?? '') ?? '')}`;
+        return `${label}: ${value}${populationNote(data.detailByCountry.get(name) ?? '')}`;
       },
     },
     visualMap: {
@@ -2181,6 +2193,7 @@ export function buildCountryMapOption(
         emphasis: {
           label: {
             show: true,
+            formatter: ({ name }: { name: string }) => data.labelByCountry.get(name) ?? name,
             color: tc.mapEmphasisLabel,
             textBorderColor: tc.mapEmphasisLabelBorder,
             textBorderWidth: 2,
