@@ -435,8 +435,10 @@ export function registerLensTests({
     await button(panel, /^Specifications for .*Studio 8/).waitFor();
     const saved = await readWorkspace(page);
     assert.deepEqual(saved.lensProfiles, before.lensProfiles);
+    const { updatedAt } = saved.lensSpecs[0];
+    assert.equal(updatedAt, new Date(updatedAt).toISOString());
     assert.deepEqual(saved.lensSpecs, [
-      { maker: 'Canon', model: 'Canon EF Studio 7', focal: [20, 35], maxAp: [3.2, 4.5] },
+      { maker: 'Canon', model: 'Canon EF Studio 7', focal: [20, 35], maxAp: [3.2, 4.5], updatedAt },
     ]);
     await button(panel, /^Undo$/).click();
     await pending(3);
@@ -534,13 +536,17 @@ export function registerLensTests({
     await form.getByLabel('Focal length (mm)').fill('50');
     await button(form, /^Save specifications$/).click();
     await panel.getByText(/^Missing maximum aperture$/).waitFor();
+    const previous = (await readWorkspace(page)).lensSpecs[0].updatedAt;
     await edit.click();
     await form.getByLabel('Rated maximum aperture mode').selectOption('single');
     await form.getByLabel('Rated maximum aperture (f-number)').fill('1.8');
     await button(form, /^Save specifications$/).click();
     await button(panel, /^Needs review \(0\)$/).waitFor();
-    assert.deepEqual((await readWorkspace(page)).lensSpecs, [
-      { maker: 'Acme', model: 'Studio Series 7', focal: [50, 50], maxAp: [1.8, 1.8] },
+    const { lensSpecs } = await readWorkspace(page);
+    const { updatedAt } = lensSpecs[0];
+    assert.ok(updatedAt > previous);
+    assert.deepEqual(lensSpecs, [
+      { maker: 'Acme', model: 'Studio Series 7', focal: [50, 50], maxAp: [1.8, 1.8], updatedAt },
     ]);
   });
 
@@ -589,6 +595,7 @@ export function registerLensTests({
     assert.equal(profile.decisions.length, 1);
     const [choice] = profile.decisions;
     assert.ok(choice.id && choice.enabled);
+    assert.equal(choice.updatedAt, new Date(choice.updatedAt).toISOString());
     assert.equal(choice.lensRaw, reported);
     assert.equal(choice.cameraRaw, camera);
     assert.equal(choice.model, model);

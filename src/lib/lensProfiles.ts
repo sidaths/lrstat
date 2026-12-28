@@ -1,6 +1,7 @@
 import type { LensDecision, LensProfile } from '../types/photo';
 import { isMissingLens } from './lensEvidence';
 import { isFingerprint } from './catalogIdentity';
+import { isCleanupTimestamp } from './cleanupTimestamps';
 
 // Navigation and exact restores still identify the original snapshot bytes.
 export { digestHex as snapshotFingerprint } from './catalogIdentity';
@@ -16,7 +17,7 @@ function isCalendarDate(value: unknown): boolean {
 }
 
 const decisionFields = new Set([
-  'id', 'cameraRaw', 'lensRaw', 'body', 'from', 'to', 'model', 'brand', 'unresolved', 'enabled',
+  'id', 'cameraRaw', 'lensRaw', 'body', 'from', 'to', 'model', 'brand', 'unresolved', 'enabled', 'updatedAt',
 ]);
 
 // Keep validation, inline warnings and the reuse comparison in agreement.
@@ -36,6 +37,7 @@ export function validateLensDecisions(decisions: readonly LensDecision[]): void 
   const active = new Map<string, LensDecision[]>();
   for (const d of decisions) {
     if (!d || !hasText(d.id) || typeof d.enabled !== 'boolean'
+      || (d.updatedAt !== undefined && !isCleanupTimestamp(d.updatedAt))
       || (d.unresolved !== undefined && typeof d.unresolved !== 'boolean')
       || Object.keys(d).some(k => !decisionFields.has(k))) {
       throw new Error('Invalid lens decision.');
@@ -88,12 +90,18 @@ export function normalizeLensProfiles(raw: unknown, mode: 'import' | 'restore' =
         || !hasText(profile.name)) {
         throw new Error('Invalid lens profile name or snapshot fingerprint.');
       }
-      const { snapshotId, name, scanAt, itemCount, decisions } = profile;
+      const { snapshotId, name, scanAt, itemCount } = profile;
       if (seen.has(snapshotId)) {
         profiles.delete(snapshotId);
         throw new Error('Duplicate lens profiles for one snapshot.');
       }
       seen.add(snapshotId);
+      const decisions = mode === 'restore' && Array.isArray(profile.decisions)
+        ? profile.decisions.map((d: LensDecision) => {
+          if (d?.updatedAt === undefined || isCleanupTimestamp(d.updatedAt)) return d;
+          const { updatedAt: _ignored, ...undated } = d;
+          return undated;
+        }) : profile.decisions;
       validateLensDecisions(decisions);
       const normalized: LensProfile = { snapshotId, name, decisions };
       // Optional display information must not invalidate a saved decision.

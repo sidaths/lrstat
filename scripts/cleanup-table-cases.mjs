@@ -48,8 +48,10 @@ export function registerTableTests({ test, openSampleCameras, readWorkspace, ope
     await cameras.getByRole('button', { name: 'Undo', exact: true, disabled: false }).waitFor();
     assert.equal(await alias.isChecked(), false);
     const changed = await readWorkspace(page);
+    const { updatedAt } = changed.cleanupRules.camera.aliases.find(a => a.from === 'FC7303');
+    assert.equal(updatedAt, new Date(updatedAt).toISOString());
     assert.deepEqual(changed.cleanupRules.camera.aliases, before.cleanupRules.camera.aliases.map(a =>
-      a.from === 'FC7303' ? { ...a, enabled: false } : a));
+      a.from === 'FC7303' ? { ...a, enabled: false, updatedAt } : a));
   });
 
   test('cleanup controls match their row layout and fit at phone and tablet widths', async t => {

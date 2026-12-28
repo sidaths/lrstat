@@ -36,10 +36,14 @@ export function registerRuleEditTests({ test, openSampleCameras, readWorkspace, 
     await updated.waitFor();
     assert.equal(await search.inputValue(), 'FC7303');
     assert.equal(await toggles.isChecked(), false);
+    const saved = await readWorkspace(page);
+    const { updatedAt } = saved.cleanupRules.camera.aliases.find(rule => rule.from === 'FC7303-Alternate');
+    assert.equal(updatedAt, new Date(updatedAt).toISOString());
+    assert.ok(updatedAt > before.cleanupRules.camera.aliases.find(rule => rule.from === 'FC7303').updatedAt);
     const expected = structuredClone(before);
     expected.cleanupRules.camera.aliases = before.cleanupRules.camera.aliases.map(rule =>
-      rule.from === 'FC7303' ? { ...rule, from: 'FC7303-Alternate', to: 'Studio Drone' } : rule);
-    assert.deepEqual(await readWorkspace(page), expected);
+      rule.from === 'FC7303' ? { ...rule, from: 'FC7303-Alternate', to: 'Studio Drone', updatedAt } : rule);
+    assert.deepEqual(saved, expected);
 
     await undo.click();
     await current.waitFor();
@@ -170,10 +174,13 @@ export function registerRuleEditTests({ test, openSampleCameras, readWorkspace, 
     // Playwright trims trailing whitespace in accessible names.
     const edit = button(cameras, `Edit post-regex ${updated.trimEnd()}`);
     await edit.waitFor();
+    const saved = await readWorkspace(page);
+    const { updatedAt } = saved.cleanupRules.camera.postRegexes.find(rule => rule.pattern === updated);
+    assert.equal(updatedAt, new Date(updatedAt).toISOString());
     const expected = structuredClone(before);
     expected.cleanupRules.camera.postRegexes = before.cleanupRules.camera.postRegexes.map(rule =>
-      rule.pattern === original ? { ...rule, pattern: updated, replacement: 'Studio ' } : rule);
-    assert.deepEqual(await readWorkspace(page), expected);
+      rule.pattern === original ? { ...rule, pattern: updated, replacement: 'Studio ', updatedAt } : rule);
+    assert.deepEqual(saved, expected);
 
     await edit.click();
     await pattern.fill('(?=Sony)');

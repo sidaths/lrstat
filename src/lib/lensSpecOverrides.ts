@@ -1,3 +1,4 @@
+import { isCleanupTimestamp } from './cleanupTimestamps';
 import { isPlaceholderLensLabel } from './lensEvidence';
 import type { LensSource } from './lensReview';
 
@@ -7,6 +8,7 @@ export interface LensSpecOverride {
   type?: 'Prime' | 'Zoom';
   focal?: [number, number];
   maxAp?: [number, number];
+  updatedAt?: string;
 }
 
 interface LensSpecKeyInput {
@@ -60,7 +62,7 @@ export function lensSpecKey(row: LensSpecKeyInput): string | null {
   return hasModelDetail(model) ? JSON.stringify([brand, model]) : null;
 }
 
-const fields = new Set(['model', 'maker', 'type', 'focal', 'maxAp']);
+const fields = new Set(['model', 'maker', 'type', 'focal', 'maxAp', 'updatedAt']);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   if (typeof value !== 'object' || value === null) return false;
@@ -79,6 +81,9 @@ function validateRange(value: unknown, max: number, label: string): asserts valu
 export function validateLensSpecOverride(input: unknown): asserts input is LensSpecOverride {
   if (!isRecord(input) || Object.keys(input).some(key => !fields.has(key))) {
     throw new Error('Invalid lens specification fields.');
+  }
+  if (input.updatedAt !== undefined && !isCleanupTimestamp(input.updatedAt)) {
+    throw new Error('Invalid lens specification timestamp.');
   }
   const { model, maker, type, focal, maxAp } = input;
   if (typeof model !== 'string' || typeof maker !== 'string' || !lensSpecKey({ model, maker })) {
@@ -118,8 +123,10 @@ export function normalizeLensSpecOverrides(
   }
   const overrides = new Map<string, LensSpecOverride>();
   const seen = new Set<string>();
-  for (const value of input) {
+  for (const raw of input) {
     try {
+      const value = mode === 'restore' && isRecord(raw) && !isCleanupTimestamp(raw.updatedAt)
+        ? { ...raw, updatedAt: undefined } : raw;
       validateLensSpecOverride(value);
       const key = lensSpecKey(value)!;
       if (seen.has(key)) {
@@ -133,10 +140,26 @@ export function normalizeLensSpecOverrides(
       if (value.type) override.type = value.type;
       if (value.focal) override.focal = [...value.focal];
       if (value.maxAp) override.maxAp = [...value.maxAp];
+      if (value.updatedAt) override.updatedAt = value.updatedAt;
       overrides.set(key, override);
     } catch (error) {
       if (mode === 'import') throw error;
     }
   }
   return [...overrides.values()];
+}
+
+export function updateLensSpecOverride(
+  overrides: readonly LensSpecOverride[] = [], key: string, value: LensSpecOverride | null,
+  updatedAt = new Date().toISOString(),
+): LensSpecOverride[] {
+  const previous = overrides.find(spec => lensSpecKey(spec) === key);
+  const others = overrides.filter(spec => spec !== previous);
+  if (!value) return others;
+  const [next] = normalizeLensSpecOverrides([value]);
+  if (lensSpecKey(next) !== key) throw new Error('The lens model has changed.');
+  // Different reports of the same lens can vary in case or repeat the maker.
+  const ratings = (spec: LensSpecOverride) => JSON.stringify([spec.type, spec.focal, spec.maxAp]);
+  if (previous && ratings(previous) === ratings(next)) return [...overrides];
+  return [...others, { ...next, updatedAt }];
 }

@@ -21,6 +21,7 @@ export interface RegexRule {
   pattern: string;
   replacement: string;
   enabled: boolean;
+  updatedAt?: string;
 }
 
 export interface AliasRule {
@@ -28,6 +29,7 @@ export interface AliasRule {
   from: string;
   to: string;
   enabled: boolean;
+  updatedAt?: string;
 }
 
 export interface FieldCleanupRules {
@@ -376,6 +378,7 @@ export type ResolvedTheme = 'dark' | 'light';
 
 export interface LensDecision {
   id: string;
+  updatedAt?: string;
   cameraRaw: string;
   lensRaw: string;
   body?: string;

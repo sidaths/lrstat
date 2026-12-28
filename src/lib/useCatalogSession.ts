@@ -11,8 +11,10 @@ import { InvalidCleanupRules, needsCleanupPreflight } from './cleanupValidation'
 import type { DuckDbEngine, ParquetLoadStage } from './duckdbEngine';
 import { loadCatalogEngine } from './catalogAnalytics';
 import { recordCardRemoval, type RemovedDashboardCard } from './customBoardLayout';
-import { lensSpecKey, normalizeLensSpecOverrides, type LensSpecOverride } from './lensSpecOverrides';
+import { lensSpecKey, updateLensSpecOverride, type LensSpecOverride } from './lensSpecOverrides';
 import { normalizeLensProfiles } from './lensProfiles';
+import { stampLensDecisions } from './lensReuse';
+import { stampCleanupEdit } from './cleanupTimestamps';
 import { perfMonitor } from './perfMonitor';
 import { localSnapshotStore, type PublicationGuard, type SnapshotLoadProgress } from './snapshotStore';
 import { parseThemePreference, WORKSPACE_STORAGE_KEY } from './theme';
@@ -562,19 +564,22 @@ export function useCatalogSession(
       return Promise.reject(new Error('Choose an identified lens before editing specifications.'));
     }
     return changeWorkspace(() => {
-      const others = (workspace.lensSpecs ?? []).filter(spec => lensSpecKey(spec) !== specKey);
-      return { ...workspace, lensSpecs: normalizeLensSpecOverrides(value ? [...others, value] : others) };
+      return { ...workspace, lensSpecs: updateLensSpecOverride(workspace.lensSpecs, specKey, value) };
     }, { specKey, snapshotId: catalog?.id ?? '', label: 'Lens specifications · ' + model });
   }
 
   function changeLensProfile(profile: LensProfile, label = 'Lens decision') {
-    return changeWorkspace(() => ({
-      ...workspace,
-      lensProfiles: normalizeLensProfiles([
-        ...(workspace.lensProfiles ?? []).filter(p => p.snapshotId !== profile.snapshotId),
-        ...(profile.decisions.length ? [profile] : []),
-      ]),
-    }), { snapshotId: profile.snapshotId, label });
+    return changeWorkspace(() => {
+      const current = workspace.lensProfiles?.find(p => p.snapshotId === profile.snapshotId);
+      const decisions = stampLensDecisions(current?.decisions ?? [], profile.decisions);
+      return {
+        ...workspace,
+        lensProfiles: normalizeLensProfiles([
+          ...(workspace.lensProfiles ?? []).filter(p => p !== current),
+          ...(decisions.length ? [{ ...profile, decisions }] : []),
+        ]),
+      };
+    }, { snapshotId: profile.snapshotId, label });
   }
 
   useEffect(() => {
@@ -674,7 +679,9 @@ export function useCatalogSession(
     importWorkspace: (preview: WorkspaceImportPreview, guard?: PublicationGuard) =>
       changeWorkspace(() => preview.next, undefined, 'undo', guard, preview),
     changeRules: (cleanupRules: CleanupRules, edit?: CleanupEdit, repair?: FilterRepair) =>
-      changeWorkspace(() => ({ ...workspace, cleanupRules }), edit, 'undo', undefined, undefined, repair),
+      changeWorkspace(() => ({
+        ...workspace, cleanupRules: edit ? stampCleanupEdit(workspace.cleanupRules, cleanupRules, edit.field, edit.kind) : cleanupRules,
+      }), edit, 'undo', undefined, undefined, repair),
     checkFilterMatches, staleSavedFilters, filterUrlUpdateFailed,
     dismissFilterUrlNotice: () => setFilterUrlUpdateFailed(false),
     cleanupReceipt, lensReceipt, cleanupMergeImpact, reverseCleanupEdit,

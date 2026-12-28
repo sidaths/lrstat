@@ -207,11 +207,14 @@ export function registerWorkspaceRecoveryTests({
     const save = button(page, 'Save recovered workspace');
     await save.click();
     await save.waitFor({ state: 'hidden' });
+    const saved = await readWorkspace(page);
+    const { updatedAt } = saved.cleanupRules.camera.regexes[1];
+    assert.equal(updatedAt, new Date(updatedAt).toISOString());
     const expected = structuredClone(original);
     Object.assign(expected.cleanupRules.camera.regexes[1], {
-      pattern: '^Single model$', replacement: 'Recovered camera',
+      pattern: '^Single model$', replacement: 'Recovered camera', updatedAt,
     });
-    assert.deepEqual(await readWorkspace(page), expected);
+    assert.deepEqual(saved, expected);
   });
 
   test('workspace recovery on Try Sample handles a pattern unsupported only in DuckDB', async t => {

@@ -1,3 +1,4 @@
+import { CleanupUpdated } from './CleanupUpdated';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Pencil, Plus, Trash2 } from 'lucide-react';
 import type { AliasRule, CleanupRules, FieldCleanupRules, RegexRule } from '../types/photo';
@@ -132,6 +133,7 @@ export function CleanupRuleEditor({
 
   return <div className="cleanup-rule-editor">
     {error && <div className="error-banner" role="alert">{error}</div>}
+    <CleanupUpdated at={edit?.original.updatedAt} />
     <form aria-label={edit ? 'Edit rule' : 'Add rule'} onSubmit={submit}
       onKeyDown={event => {
         if (edit && event.key === 'Escape' && !event.nativeEvent.isComposing) {

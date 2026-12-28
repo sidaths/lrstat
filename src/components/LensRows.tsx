@@ -1,3 +1,4 @@
+import { CleanupUpdated } from './CleanupUpdated';
 import type { ReviewRow } from '../lib/cleanupReview';
 import { isMissingLens } from '../lib/lensEvidence';
 import { canReview } from '../lib/lensQueue';
@@ -23,7 +24,8 @@ export function DecisionRow({ decision, count, changed, selected, disabled, edit
     <td>{changed && <span className="camera-change-label">Last edit</span>}
       <strong>{decision.lensRaw}</strong><small>{decision.cameraRaw}</small></td>
     <td>{!decision.enabled && <strong>Disabled · </strong>}{outcome(decision)}
-      <small>{decisionScope(decision)}</small></td>
+      <small>{decisionScope(decision)}</small>
+      <CleanupUpdated at={decision.updatedAt} /></td>
     <td className="num" data-unit={count === 1 ? 'item' : 'items'}>{count.toLocaleString()}</td>
     <td className="num">
       <button className="btn btn-sm" type="button" aria-label={'Edit ' + decision.lensRaw + ' · ' + decisionScope(decision)}

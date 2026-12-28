@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import type { LensDecision, LensProfile } from '../../types/photo';
 import { normalizeLensProfiles, snapshotFingerprint, validateLensDecisions } from '../lensProfiles';
+import { stampLensDecisions } from '../lensReuse';
 import { loadWorkspace, saveWorkspace } from '../workspaceStore';
 import { workspaceWithLegacyDashboard } from './fixtures/legacyWorkspace';
 
@@ -96,4 +97,22 @@ it('ignores invalid scan details while keeping valid legacy decisions', () => {
   expect(normalizeLensProfiles([damaged])).toEqual([profile]);
   expect(normalizeLensProfiles([damaged], 'restore')).toEqual([profile]);
   expect(normalizeLensProfiles([{ ...profile, itemCount: 0 }])).toEqual([{ ...profile, itemCount: 0 }]);
+});
+
+it('dates new, changed and disabled decisions without refreshing old choices on a save', () => {
+  const time = '2026-12-22T12:10:03.000Z';
+  const later = '2026-12-22T12:10:04.000Z';
+  const [saved] = stampLensDecisions([], [decision], time);
+  expect(saved.updatedAt).toBe(time);
+  const copy = { ...saved, id: 'new', cameraRaw: 'Second' };
+  const legacy = { ...decision, id: 'undated', cameraRaw: 'Third' };
+  const batch = stampLensDecisions([saved, legacy], [{ ...decision }, copy, legacy], later);
+  expect(batch).toEqual([saved, copy, legacy]);
+  expect(batch[0]).toBe(saved);
+  for (const change of [{ model: 'Revised' }, { body: 'A' }, { enabled: false }]) {
+    expect(stampLensDecisions(batch, [{ ...saved, ...change }], later)[0].updatedAt).toBe(later);
+  }
+  const damaged = [{ ...profile, decisions: [{ ...saved, updatedAt: '2025-02-30T12:10:04.000Z' }] }];
+  expect(() => normalizeLensProfiles(damaged)).toThrow();
+  expect(normalizeLensProfiles(damaged, 'restore')).toEqual([profile]);
 });

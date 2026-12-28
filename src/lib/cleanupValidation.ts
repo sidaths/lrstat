@@ -1,4 +1,5 @@
 import type { AliasRule, CleanupRules, FieldCleanupRules, RegexRule } from '../types/photo';
+import { isCleanupTimestamp } from './cleanupTimestamps';
 import { createDefaultCleanupRules, parseCropFactorValue } from './defaultCleanupRules';
 import { sqlQuote } from './sqlQuote';
 
@@ -82,6 +83,9 @@ export function checkCleanupInput(rules: Partial<CleanupRules>, problems?: RuleP
         if (!text(rule?.id) || !rule.id || typeof rule.enabled !== 'boolean'
           || !text(from) || !from.trim() || !text(to) || (alias && !to.trim())) {
           throw new Error(`${fields[key]} has an invalid ${alias ? 'alias' : 'pattern'}.`);
+        }
+        if (rule.updatedAt !== undefined && !isCleanupTimestamp(rule.updatedAt)) {
+          throw new Error(`${fields[key]} has an invalid rule timestamp.`);
         }
         if (key === 'cropFactor' && rule.enabled && parseCropFactorValue(to) === null) {
           const reason = `Invalid crop factor for "${from}".`;
