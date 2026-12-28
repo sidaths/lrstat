@@ -104,8 +104,3 @@
   .chart-picker { min-block-size: 36px; }
   .chart-popup > button { min-block-size: 44px; }
 }
-
-@container (max-width: 366px) {
-  .chart-picker { min-block-size: 36px; }
-  .chart-popup > button { min-block-size: 44px; }
-}

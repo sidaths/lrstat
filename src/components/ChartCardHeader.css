@@ -175,17 +175,8 @@
   white-space: nowrap;
 }
 
+/* Adjacent cards can have different widths but share the same input device. */
 @media (pointer: coarse) {
-  .card-header.chart-card-header {
-    --chart-action-size: 44px;
-    --chart-header-gap: 8px;
-    --chart-action-inset: 4px;
-    --chart-block-gap: 4px;
-    --chart-view-height: 36px;
-  }
-}
-
-@container (max-width: 366px) {
   .card-header.chart-card-header {
     --chart-action-size: 44px;
     --chart-header-gap: 8px;

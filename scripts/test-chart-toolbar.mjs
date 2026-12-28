@@ -248,3 +248,34 @@ test('saved four-view card keeps a compact Min label, selection and one popup at
   await frames(page);
   await assertToolbarGeometry(owner, { below: true, collapsed: true });
 });
+
+test('Overview action spacing follows the pointer across the dashboard column breakpoint', async t => {
+  const titles = ['Color Labels', 'Shooting Cadence by Hour of Day'];
+  for (const hasTouch of [false, true]) {
+    const page = await start(t, '#/overview?sample=1', { hasTouch });
+    const panels = titles.map(title => card(page, title));
+    for (const panel of panels) await panel.locator('[data-fullscreen-toggle]').waitFor();
+
+    // Compare the third-width and half-width panels before and after they stack.
+    for (const width of hasTouch ? [1130, 390] : [1130, 1100, 1101]) {
+      await page.setViewportSize({ width, height: 844 });
+      await frames(page);
+      const [third, half] = await Promise.all(panels.map(panel => panel.boundingBox()));
+      assert.equal(third.width < half.width, width > 1100, `Overview columns at ${width}px`);
+
+      for (const [index, panel] of panels.entries()) {
+        const buttons = await panel.locator('.chart-actions > button:visible').evaluateAll(nodes =>
+          nodes.map(node => node.getBoundingClientRect().toJSON()));
+        const context = `${titles[index]} at ${width}px with ${hasTouch ? 'touch' : 'mouse'}`;
+        const size = hasTouch ? 44 : 30;
+        assert.ok(hasTouch ? buttons.length >= 2 : buttons.length === 4, context);
+        for (const [i, rect] of buttons.entries()) {
+          assert.equal(rect.width, size, context);
+          assert.equal(rect.height, size, context);
+          assert.equal(rect.top, buttons[0].top, context);
+          if (i) assert.equal(rect.left - buttons[i - 1].right, 4, context);
+        }
+      }
+    }
+  }
+});
