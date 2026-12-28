@@ -438,6 +438,7 @@ export interface EmbeddedSnapshotMetadata {
   lightroomLocationCount?: number;
   offlineGpsFilled?: number;
   catalogDbVersion?: string;
+  catalogId?: string;
 }
 
 export interface SnapshotMetadata {
@@ -456,6 +457,7 @@ export interface SnapshotMetadata {
   offlineGpsFilled?: number;
   parquetBytes: number;
   catalogDbVersion?: string;
+  catalogId?: string;
 }
 
 export interface IngestProgress {

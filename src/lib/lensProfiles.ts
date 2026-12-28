@@ -1,20 +1,9 @@
 import type { LensDecision, LensProfile } from '../types/photo';
 import { isMissingLens } from './lensEvidence';
+import { isFingerprint } from './catalogIdentity';
 
-// A filename and even a body serial can recur across different catalogues.
-// Hash exactly the saved bytes. Without Web Crypto, leave profiles detached.
-export async function snapshotFingerprint(bytes: Uint8Array): Promise<string> {
-  if (!globalThis.crypto?.subtle) return '';
-  try {
-    const view = bytes.buffer instanceof ArrayBuffer
-      ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-      : bytes.slice();
-    const digest = await crypto.subtle.digest('SHA-256', view);
-    return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
-  } catch {
-    return '';
-  }
-}
+// Navigation and exact restores still identify the original snapshot bytes.
+export { digestHex as snapshotFingerprint } from './catalogIdentity';
 
 function hasText(value: unknown): value is string {
   return typeof value === 'string' && value.trim() !== '' && !value.includes('\0');
@@ -95,7 +84,7 @@ export function normalizeLensProfiles(raw: unknown, mode: 'import' | 'restore' =
   const seen = new Set<string>();
   for (const profile of raw) {
     try {
-      if (!profile || !hasText(profile.snapshotId) || !/^[a-f0-9]{64}$/.test(profile.snapshotId)
+      if (!profile || !isFingerprint(profile.snapshotId)
         || !hasText(profile.name)) {
         throw new Error('Invalid lens profile name or snapshot fingerprint.');
       }

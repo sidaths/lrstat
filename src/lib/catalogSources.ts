@@ -60,6 +60,7 @@ async function fromLightroom(
     bytesReadFromDisk: result.bytesReadFromDisk, withGpsCount: result.withGpsCount,
     withoutGpsCount: result.withoutGpsCount, lightroomLocationCount: result.lightroomLocationCount,
     offlineGpsFilled: result.offlineGpsFilled, catalogDbVersion: result.catalogDbVersion,
+    catalogId: result.catalogId,
   };
   reportBuilding('Building analytics tables and applying cleanup rules…');
   await engine.loadFromArrowIPC(
@@ -118,6 +119,8 @@ export async function prepareCatalog(
   const metadata = {
     schemaVersion: 2, sourceFileName: name, ingestedAt: new Date().toISOString(),
     ...restore?.cached.metadata, ...embeddedMetadata, ...counts, parquetBytes: bytes.byteLength,
+    // Only the actual snapshot can establish its catalog identity.
+    catalogId: source.kind === 'sample' ? undefined : embeddedMetadata?.catalogId,
   };
   return {
     bytes, metadata, id, sample: source.kind === 'sample',

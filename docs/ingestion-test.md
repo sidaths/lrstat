@@ -96,6 +96,10 @@ and after opening the renamed snapshot in a fresh browser context.
 - Snapshot bytes should remain identical. A changed download would also
   change the fingerprint used for personal lens decisions.
 
+## Catalog identity
+
+When Lightroom provides a single valid provider UUID in `Adobe_variablesTable`, the reader hashes its lowercase text with a fixed LRStat prefix. Only that digest leaves the worker. It is optional metadata in the version 2 snapshot. The digest makes related snapshots linkable. It does not prove who produced a file. Missing or ambiguous identifiers, invalid values and unavailable Web Crypto leave it unset. A copied catalog can retain its provider ID.
+
 ## Progress and parallel reads
 
 The held import in the Chrome test checks progress, an estimated scan

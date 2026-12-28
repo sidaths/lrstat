@@ -99,6 +99,15 @@ describe('snapshotMeta', () => {
     expect(formatted.length).toBeGreaterThan(4);
   });
 
+  it('keeps old snapshots readable and ignores malformed catalog identities', () => {
+    const metadata = { sourceFileName: 'Studio.lrcat', ingestedAt: '2026-01-02T00:00:00Z' };
+    for (const catalogId of [undefined, null, 123, 'a'.repeat(63), 'b'.repeat(65), 'A'.repeat(64), 'g'.repeat(64)]) {
+      const parsed = parseEmbeddedSnapshotMetadata(JSON.stringify({ ...metadata, catalogId }));
+      expect(parsed).toMatchObject(metadata);
+      expect(parsed?.catalogId).toBeUndefined();
+    }
+  });
+
   it('parses valid embedded snapshot metadata and rejects malformed JSON', () => {
     expect(parseEmbeddedSnapshotMetadata('not json')).toBeNull();
     expect(parseEmbeddedSnapshotMetadata('{"sourceFileName":""}')).toBeNull();
@@ -116,6 +125,7 @@ describe('snapshotMeta', () => {
           lightroomLocationCount: 68,
           offlineGpsFilled: 12,
           catalogDbVersion: '1300000',
+          catalogId: 'abc12345'.repeat(8),
         })
       )
     ).toEqual({
@@ -130,6 +140,7 @@ describe('snapshotMeta', () => {
       lightroomLocationCount: 68,
       offlineGpsFilled: 12,
       catalogDbVersion: '1300000',
+      catalogId: 'abc12345'.repeat(8),
     });
   });
 });
