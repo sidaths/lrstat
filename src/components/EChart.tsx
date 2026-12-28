@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { echarts, type ECharts, type EChartsOption, type XAXisComponentOption, type YAXisComponentOption } from '../lib/echartsCore';
 import { Camera, ChevronLeft, ChevronRight } from 'lucide-react';
-import type { TooltipComponentOption } from 'echarts';
 import {
   applyResponsiveHeatmapGrid,
   applyResponsiveHorizontalGrid,
@@ -100,31 +99,11 @@ function withClickableLabels(option: EChartsOption): EChartsOption {
   function axisWithEvents<T extends XAXisComponentOption | YAXisComponentOption>(axis: T): T {
     return axis.type === 'category' ? { ...axis, triggerEvent: true } : axis;
   }
-  const { xAxis, yAxis, tooltip } = option;
-  const positionScrollableTooltip = (item: TooltipComponentOption): TooltipComponentOption => {
-    if (!item.enterable) return item;
-    return {
-      ...item,
-      position: ([x, y], _params, element, _rect, { contentSize, viewSize }) => {
-        const gap = 12;
-        const aboveSpace = y - gap;
-        const belowSpace = viewSize[1] - y - gap;
-        const above = aboveSpace > belowSpace;
-        const available = Math.max(aboveSpace, belowSpace);
-        // A confined tooltip can otherwise sit on top of the bar. Keep
-        // its scrolling region available on the other side of the pointer.
-        if (element instanceof HTMLElement) element.style.maxHeight = `${Math.min(360, available)}px`;
-        const height = element instanceof HTMLElement ? element.offsetHeight : Math.min(contentSize[1], available);
-        return [Math.max(0, Math.min(x + gap, viewSize[0] - contentSize[0])), above ? y - gap - height : y + gap];
-      },
-    };
-  };
+  const { xAxis, yAxis } = option;
   return {
     ...option,
     xAxis: Array.isArray(xAxis) ? xAxis.map(axisWithEvents) : xAxis && axisWithEvents(xAxis),
     yAxis: Array.isArray(yAxis) ? yAxis.map(axisWithEvents) : yAxis && axisWithEvents(yAxis),
-    tooltip: Array.isArray(tooltip) ? tooltip.map(positionScrollableTooltip)
-      : tooltip && positionScrollableTooltip(tooltip),
   };
 }
 

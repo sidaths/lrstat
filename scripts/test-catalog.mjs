@@ -1196,10 +1196,17 @@ test('country, city, shoot and collection bars and labels toggle their filters',
       const seriesList = tooltip.getByRole('region', { name: 'Series values' });
       await seriesList.waitFor();
       const box = await tooltip.boundingBox();
-      assert.ok(y + bar.y < box.y || y + bar.y >= box.y + box.height, 'tooltip covers the hovered bar');
+      assert.ok(x + bar.x < box.x || x + bar.x >= box.x + box.width ||
+        y + bar.y < box.y || y + bar.y >= box.y + box.height, 'tooltip covers the hovered point');
       await seriesList.hover();
       await page.mouse.wheel(0, 80);
       await page.waitForFunction(el => el.scrollTop > 0, await seriesList.elementHandle());
+      const barReceivesPointer = await host.evaluate((plot, { x, y }) => {
+        const { left, top } = plot.getBoundingClientRect();
+        const hit = document.elementFromPoint(left + x, top + y);
+        return plot.contains(hit) && !hit?.closest('.chart-axis-tooltip');
+      }, bar);
+      assert.ok(barReceivesPointer, `The bar for ${label} must remain clickable after scrolling its tooltip`);
     }
     await host.click({ position: { x: bar.x, y: bar.y } });
     await page.waitForURL(url => !new URLSearchParams(url.hash.split('?')[1]).has(key));

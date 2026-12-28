@@ -92,6 +92,65 @@ const readMinimum = async scope => {
 };
 const titledCard = (page, title) => page.locator('section.card').filter({ has: heading(page, title) });
 
+for (const width of [1320, 320]) {
+  test(`Culling keeps lens counts inline and long tooltips reachable at ${width}px`, async t => {
+    const page = await start(t, 'culling?sample=1', { viewport: { width, height: 844 }, locale: 'en-US' });
+    const lens = 'Fujinon 23mm f/2';
+    const card = titledCard(page, 'Pick Rate by Lens');
+    const plot = card.locator('.chart-host');
+    await plot.locator('canvas').first().waitFor();
+    await waitForChartPng(card);
+    await plot.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    const tip = plot.locator('.chart-axis-tooltip');
+    const [x, y] = await plot.evaluate(async (host, label) => {
+      const { echarts } = await import('/src/lib/echartsCore.ts');
+      return echarts.getInstanceByDom(host).convertToPixel({ seriesIndex: 0 }, [20, label]);
+    }, lens);
+    const inspect = async () => {
+      const box = await plot.boundingBox();
+      const point = [Math.round(box.x + x), Math.round(box.y + y)];
+      await page.mouse.move(...point);
+      await tip.getByText(lens, { exact: true }).waitFor();
+      return point;
+    };
+
+    await inspect();
+    await tip.getByText('24.74% (144 of 582 photos)', { exact: true }).waitFor();
+    assert.equal(await tip.getByText(/^20\d\d$/).count(), 8);
+    assert.ok(await tip.evaluate(el => el.getBoundingClientRect().right <= innerWidth &&
+      [el, ...el.querySelectorAll('[data-tooltip-series]')].every(item =>
+        item.scrollHeight <= item.clientHeight + 1 && item.scrollWidth <= item.clientWidth + 1)));
+    const note = tip.getByText('10 of 582 picked', { exact: true });
+    assert.ok(await note.evaluate(el => {
+      const value = el.parentElement;
+      return value.innerText === '10 of 582 picked 1.72%' && Number(getComputedStyle(el).opacity) < 1 &&
+        value.offsetHeight <= parseFloat(getComputedStyle(value).lineHeight) + 1;
+    }));
+
+    // Scroll part of the same chart behind the pinned bar so the years
+    // now need to scroll while the heading and total stay in view.
+    await page.mouse.move(1, 1);
+    await tip.waitFor({ state: 'hidden' });
+    await plot.evaluate(el => scrollBy({ top: el.getBoundingClientRect().top + 60, behavior: 'instant' }));
+    const [startX, startY] = await inspect();
+    const list = tip.getByRole('region', { name: 'Series values' });
+    const box = await list.boundingBox();
+    const pageTop = await page.evaluate(() => scrollY);
+    // Approach a pixel at a time. A jump can land even in a moving tooltip.
+    const dx = box.x + box.width / 2 - startX;
+    const dy = box.y + box.height / 2 - startY;
+    const distance = Math.max(Math.abs(dx), Math.abs(dy));
+    await page.mouse.move(startX + 8 * dx / distance, startY + 8 * dy / distance, { steps: 8 });
+    assert.ok(await tip.evaluate(el => el.matches(':hover')));
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 16 });
+    assert.ok(await list.evaluate(el => el.matches(':hover') && el.scrollTop > 0));
+    await page.mouse.wheel(0, -500);
+    await page.waitForFunction(el => el.scrollTop === 0, await list.elementHandle());
+    assert.equal(await page.evaluate(() => scrollY), pageTop);
+    assert.ok(await tip.getByText(lens, { exact: true }).isVisible());
+  });
+}
+
 test('Culling rate floors carry into Explorer, exports, and saved cards', async t => {
   const page = await start(t, 'culling?sample=1', {
     emptyBoard: true, viewport: { width: 390, height: 844 }, locale: 'en-US',

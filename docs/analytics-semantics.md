@@ -702,10 +702,7 @@ The generated remainder always comes last, even when a real series
 is named Other. Changing the breakdown starts with its own default.
 Links and saved cards retain the override independently in each view.
 
-Hovering a bar or line highlights its series in the tooltip in chart order.
-When the highlighted row falls outside the visible list, the tooltip scrolls
-to it. The category heading and any stack total stay outside the scrolling
-list, which you can then scroll manually.
+Hovering a bar or line highlights its series in chart order and scrolls that row into view. On camera and lens pick-rate stacks, each year shows its pick count just before the percentage. If the list is too tall, move the pointer directly into the tooltip and scroll the rows. The category heading and stack total stay visible.
 
 Gear ranks known camera and lens names independently. Each top card shows
 the winner's share of all matching entries, including entries with missing

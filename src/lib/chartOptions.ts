@@ -5,6 +5,7 @@ import {
   type XAXisComponentOption,
   type YAXisComponentOption,
 } from './echartsCore';
+import type { TooltipComponentPositionCallback } from 'echarts';
 import type { ExplorerRow, GpsPointRow, HeatmapCell, HeatmapGrid } from './duckdbEngine';
 import {
   APERTURE_BUCKET_LIMITS,
@@ -1188,6 +1189,61 @@ export function editTimeAxis(maximum: number, minimum = 0) {
 
 const TOOLTIP_VISIBLE_ROWS = 8;
 
+function axisTooltipPosition(mayScroll: boolean, median: boolean): TooltipComponentPositionCallback {
+  let vertical: {
+    element: HTMLElement; x: number; y: number;
+    top: number; bottom: number; width: number;
+  } | null = null;
+  return ([x, y], _params, element, _rect, { contentSize, viewSize }) => {
+    const [viewWidth, viewHeight] = viewSize;
+    let [width, height] = contentSize;
+    // Keep the median badge clear when a tap leaves the tooltip open.
+    let top = median ? 32 : 0;
+    let bottom = viewHeight;
+    if (mayScroll && element instanceof HTMLElement && element.parentElement) {
+      const chartTop = element.parentElement.getBoundingClientRect().top;
+      const pinned = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
+      top = Math.max(top, pinned - chartTop);
+      bottom = Math.min(bottom, window.innerHeight - chartTop);
+      const maxHeight = Math.max(0, Math.min(360, viewHeight * 0.9, bottom - top));
+      element.style.maxHeight = `${maxHeight}px`;
+      width = element.offsetWidth;
+      height = element.offsetHeight;
+      const region = element.querySelector<HTMLElement>('[data-tooltip-series]');
+      const scrollable = !!region && region.scrollHeight > region.clientHeight;
+      element.style.pointerEvents = scrollable ? 'auto' : 'none';
+      if (region) region.tabIndex = scrollable ? 0 : -1;
+      if (scrollable) {
+        // Keep the inspected pixel clickable and put the list on the very
+        // next pixel. A gap would follow the mouse on a slow approach.
+        const right = x + 1 + width <= viewWidth;
+        if (right || width <= x) {
+          vertical = null;
+          return [right ? x + 1 : x - width, Math.max(top, Math.min(y - height / 2, bottom - height))];
+        }
+        // Leave room for rounding between the canvas and the HTML tooltip.
+        const gap = 2;
+        // Hold the placement while the pointer crosses that gap. Moving the
+        // tooltip on each pixel would prevent a gradual approach from entering.
+        if (vertical?.element !== element || vertical.top !== top || vertical.bottom !== bottom ||
+          vertical.width !== width || Math.abs(vertical.x - x) > gap || Math.abs(vertical.y - y) > gap) {
+          vertical = { element, x, y, top, bottom, width };
+        }
+        const above = vertical.y - top - gap;
+        const below = bottom - vertical.y - gap;
+        element.style.maxHeight = `${Math.max(0, Math.min(maxHeight, Math.max(above, below)))}px`;
+        return [vertical.x - width / 2,
+          above > below ? vertical.y - gap - element.offsetHeight : vertical.y + gap];
+      }
+    }
+    vertical = null;
+    const gap = median ? 12 : 20;
+    const left = x + width + gap <= viewWidth ? x + gap : x - width - gap;
+    const preferredTop = median ? y - height / 2 : y + height + gap <= bottom ? y + gap : y - height - gap;
+    return [left, Math.max(top, Math.min(preferredTop, bottom - height))];
+  };
+}
+
 function seriesCellKey(category: string, seriesName: string): string {
   return JSON.stringify([category, seriesName]);
 }
@@ -1397,9 +1453,10 @@ function createAxisTooltipFormatter(
         );
       });
 
-    const rowsHtml = entries.length > TOOLTIP_VISIBLE_ROWS
+    const limitRows = entries.length > TOOLTIP_VISIBLE_ROWS;
+    const rowsHtml = limitRows || (!count && details?.size)
       ? '<div data-tooltip-series role="region" tabindex="0" aria-label="Series values" ' +
-        'style="position: relative; max-height: 180px; overflow-y: auto; overscroll-behavior: contain; padding: 0 6px; margin: 0 -6px">' +
+        `style="position: relative; ${limitRows ? 'max-height: 180px; ' : ''}overflow-y: auto; overscroll-behavior: contain; padding: 0 6px; margin: 0 -6px">` +
         rows.join('') + '</div>'
       : rows.join('');
     const title = `<div style="font-weight:600;margin-bottom:4px">${escapeHtml(axisLabel)}</div>`;
@@ -1424,7 +1481,7 @@ function createAxisTooltipFormatter(
 
     return (
       title + rowsHtml +
-      `<div style="display:flex;align-items:center;justify-content:space-between;gap:16px;border-top:1px solid ${opts.tc.tooltipBorder};margin-top:6px;padding-top:6px;font-weight:700">` +
+      `<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0 16px;border-top:1px solid ${opts.tc.tooltipBorder};margin-top:6px;padding-top:6px;font-weight:700">` +
       `<span>${percentStack?.populationUnit ? 'Total shown' : 'Total'}</span>` +
       `<span style="font-variant-numeric:tabular-nums">${totalStr}</span>` +
       '</div>'
@@ -2899,7 +2956,7 @@ export function buildSeriesOption(
     seriesOrder: seriesNames.length > 1 ? new Map(seriesNames.map((name, index) => [name, index])) : undefined,
   };
   const useCustomTooltip = isStacked || details.size > 0 || seriesNames.length > 1 || Boolean(tooltipBaseOpts.singleSeriesLabel);
-  const mayScrollTooltip = seriesNames.length > TOOLTIP_VISIBLE_ROWS;
+  const mayScrollTooltip = seriesNames.length > TOOLTIP_VISIBLE_ROWS || (kind !== 'count' && details.size > 0);
   const palette = isStacked ? STACK_PALETTES[theme] : tc.palette;
 
   const option: EChartsOption = {
@@ -2920,16 +2977,11 @@ export function buildSeriesOption(
       confine: useCustomTooltip || markers.length ? true : undefined,
       className: 'chart-axis-tooltip',
       enterable: mayScrollTooltip,
-      // A tap can leave the tooltip open. Keep the vertical median's
-      // badge readable above the plot even on a narrow carousel card.
-      position: medianXAxis ? ([x, y], _params, _el, _rect, { contentSize, viewSize }) => {
-        const [w, h] = contentSize;
-        const left = x + w + 12 <= viewSize[0] ? x + 12 : x - w - 12;
-        return [left, Math.max(32, Math.min(y - h / 2, viewSize[1] - h))];
-      } : undefined,
+      transitionDuration: mayScrollTooltip ? 0 : undefined,
+      position: mayScrollTooltip || medianXAxis ? axisTooltipPosition(mayScrollTooltip, !!medianXAxis) : undefined,
       extraCssText: useCustomTooltip
         ? `${tc.tooltipShadow} max-height: min(360px, 90%); overflow-y: auto; overscroll-behavior: contain;`
-          + (mayScrollTooltip ? ' display: flex; flex-direction: column;' : '')
+          + (mayScrollTooltip ? ' display: flex; flex-direction: column; max-width: 100%; white-space: normal; overflow-wrap: anywhere;' : '')
         : tc.tooltipShadow,
       formatter: undefined,
     },
