@@ -1152,11 +1152,7 @@ be summed to recover a year's value.
 
 ### Metadata sources
 
-**Lens Brand Source** groups by the provenance of the cleaned brand.
-Confirmed and Inferred reflect the resolver's evidence. Saved Rule covers
-a cleanup rule and Snapshot Decision covers a scoped lens decision.
-Unresolved and Missing Lens Description are explicit resolution outcomes
-and stay visible with Hide Unknown enabled.
+**Lens Brand Source** groups by the provenance of the cleaned brand. Confirmed and Inferred reflect the resolver's evidence. Saved Rule covers a cleanup rule and Lens Decision covers a scoped identification. Unresolved and Missing Lens Description are explicit resolution outcomes and stay visible with Hide Unknown enabled.
 
 **Focal Length (35mm) Source** shows Native EXIF when the original
 equivalent is available. Camera Database and Crop Factor Override identify
@@ -1483,7 +1479,7 @@ application retries the reference request.
 including items outside dashboard filters. **Needs review** combines
 identification questions and incomplete ratings. Count each affected
 group once, even if both the focal range and maximum aperture are missing.
-A known model can still need specifications after a snapshot decision.
+A known model can still need specifications after a lens decision.
 A single consistent report from a fixed lens camera can lack a rating
 even though a missing brand alone would not prompt for identification.
 Omit missing descriptions and respect deliberate unresolved decisions.
@@ -1528,12 +1524,7 @@ unless the photographer supplies one. Leaving a group unresolved restores
 the raw label and blocks automatic identification. Disable or delete the
 decision to see the underlying rules again.
 
-The browser stores named profiles with the workspace. A local SHA-256 of
-the exact snapshot bytes reconnects a profile on reload, even after a file
-rename. A fresh export may have different bytes. Use **Reuse decisions**
-to compare and copy selected decisions explicitly. If Web Crypto is unavailable,
-leave profiles detached. Workspace JSON includes the decisions and any
-body serials used in them. A downloaded `.lrstat` contains no profile.
+The browser stores named profiles with the workspace. A [catalog identifier](ingestion-test.md) shared by scans selects one profile across Lightroom imports, cached snapshots and downloaded snapshots. The SHA-256 of the exact snapshot bytes still identifies that snapshot for history and connects older unlinked profiles. Without Web Crypto leave personal decisions detached. **Reuse decisions** compares other profiles for explicit copying. Workspace JSON includes the decisions and any body serials used in them. A downloaded `.lrstat` contains no profile.
 
 For a browser check, take a description shared by two cameras. Assign a
 model to one body for a single year. Compare the preview with All groups,

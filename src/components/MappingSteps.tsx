@@ -46,7 +46,7 @@ const stages: Record<Field, ReviewStage[]> = {
       help: 'Map a cleaned lens model to a brand across catalogs. A brand assigned in Lenses takes priority in this snapshot.' },
     patterns,
     { id: 'database', name: 'Lens identification',
-      help: 'LRStat also checks the lens description and camera. Use Lenses to edit decisions for one snapshot, body or date range.' },
+      help: 'LRStat also checks the lens description and camera. Use Lenses to edit decisions for a camera, body or date range.' },
     { id: 'postRegexes', name: 'Final formatting',
       help: 'Apply replacements in order to the identified brand. Skip unknown brands and brands assigned in Lenses.' },
   ],
@@ -94,7 +94,7 @@ function explain(field: Field, row: ReviewRow, rules: FieldCleanupRules): Explan
   const exactWins = !!alias && (!evidence || evidence.winner === 'alias');
   const patternWins = evidence ? evidence.winner === 'pattern' : !exactWins && pattern != null;
   const global = exactWins && applyExactAlias(alias.from, defaults[field].aliases) !== alias.to;
-  const source = personal ? 'Snapshot decision' : global ? (factor ? 'Global override' : 'Global mapping')
+  const source = personal ? 'Lens decision' : global ? (factor ? 'Global override' : 'Global mapping')
     : exactWins ? 'Exact mapping' : patternWins ? 'Fallback pattern' : evidence
       ? evidence.winner === 'unknown' ? 'Unresolved' : 'Lens identification'
       : fallback != null ? 'Sensor DB' : 'Unmatched';
@@ -136,7 +136,7 @@ function result(field: Field, row: ReviewRow) {
 
 function explanationText(field: Field, row: ReviewRow) {
   if (field === 'country') return 'Replacements run before exact aliases. Country names do not change GPS coordinates.';
-  if (field === 'lensBrand') return row.lens!.reason + '. Snapshot decisions take priority over global brand rules.';
+  if (field === 'lensBrand') return row.lens!.reason + '. Lens decisions take priority over global brand rules.';
   return stages[field][0].help;
 }
 
@@ -188,7 +188,7 @@ export function MappingRow({ field, rules, row, before, editing, disabled, open,
           data-review-id={row.id} disabled={disabled} onClick={rename}>
           {field === 'cropFactor' ? 'Override' : labels.action}
         </button> : row.lens?.evidence.winner === 'decision'
-          ? <span title="Edit this snapshot decision in Lenses">In Lenses</span> : '—'}</td>
+          ? <span title="Edit this lens decision in Lenses">In Lenses</span> : '—'}</td>
     </tr>
     {open && <tr><td colSpan={4}><div className="camera-explanation">
       <div>

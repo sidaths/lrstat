@@ -392,6 +392,7 @@ export interface LensDecision {
 
 export interface LensProfile {
   snapshotId: string;
+  catalogId?: string;
   name: string;
   scanAt?: string;
   itemCount?: number;

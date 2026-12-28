@@ -800,7 +800,7 @@ const LENS_BRAND_SOURCE_LABELS: Record<LensSource, string> = {
   confirmed: 'Confirmed',
   inferred: 'Inferred',
   saved: 'Saved Rule',
-  assigned: 'Snapshot Decision',
+  assigned: 'Lens Decision',
   unresolved: 'Unresolved',
   missing: 'Missing Lens Description',
 };

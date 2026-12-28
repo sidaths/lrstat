@@ -131,7 +131,7 @@ export function LensDecisionEditor({ target: { row, decision }, profile, choices
     if (problem) form.current?.querySelector('[role="alert"]')?.scrollIntoView({ block: 'nearest' });
   }, [problem]);
 
-  return <form className="camera-editor lens-assignment" ref={form} aria-label="Snapshot decision" onChange={clearError}
+  return <form className="camera-editor lens-assignment" ref={form} aria-label={profile.catalogId ? 'Catalog decision' : 'Snapshot decision'} onChange={clearError}
     onSubmit={e => {
       e.preventDefault();
       if (!canSave) return;

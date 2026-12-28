@@ -6,7 +6,7 @@ import { CleanupRuleEditor } from './CleanupRuleEditor';
 import type { RuleDraft } from '../lib/cleanupRuleDraft';
 import type { CleanupNeeds } from '../lib/cleanupNeeds';
 import { reviewLabels, reviewReasons } from './reviewLabels';
-import { decisionsFor } from '../lib/catalogSources';
+import { lensProfileFor } from '../lib/lensProfiles';
 import { LensReview, type LensReviewProps } from './LensReview';
 import { createDefaultCleanupRules, modifiedCleanupFields } from '../lib/defaultCleanupRules';
 import type { CleanupEdit, CleanupReceipt } from '../lib/useCatalogSession';
@@ -42,7 +42,7 @@ function ResetCleanupRules({ fields, disabled, reset }: {
           This restores the default rules for all catalogs in this workspace.
           You will lose your changes to <strong>{fields.map(f => categoryTitles[f]).join(', ')}</strong>.
         </p>
-        <p>Snapshot lens decisions and custom lens specifications stay in place. You cannot undo this reset.</p>
+        <p>Saved lens decisions and custom lens specifications stay in place. You cannot undo this reset.</p>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
           <button type="button" className="btn" onClick={() => dialog.current?.close()}>Cancel</button>
           <button type="button" className="btn btn-danger-ghost" disabled={disabled}
@@ -105,8 +105,8 @@ function CleanupFieldEditor({
   const [applying, setApplying] = useState(false);
   const selectedCategory = useRef<HTMLButtonElement>(null);
   const modified = useMemo(() => modifiedCleanupFields(rules), [rules]);
-  const decisions = useMemo(() => decisionsFor(lensReview.snapshotId, lensReview.profiles),
-    [lensReview.snapshotId, lensReview.profiles]);
+  const decisions = useMemo(() => lensProfileFor(lensReview.profiles, lensReview.snapshotId, lensReview.catalogId)?.decisions ?? [],
+    [lensReview.snapshotId, lensReview.catalogId, lensReview.profiles]);
 
   useLayoutEffect(() => {
     // The keyed editor remounts on a category change. Keep Tab anchored to
@@ -161,7 +161,9 @@ function CleanupFieldEditor({
       <section className="card cleanup-categories">
         <PanelHeader
           title="EXIF, Brand &amp; Location Cleanup Rules"
-          subtitle="Rules apply to all catalogs. Lens decisions override them in one snapshot."
+          subtitle={lensReview.catalogId
+            ? 'Rules apply to all catalogs. Lens decisions carry over when you reimport this catalog.'
+            : 'Rules apply to all catalogs. Lens decisions override them in one snapshot.'}
           cornerActions={<ResetCleanupRules fields={modified} disabled={applying}
             reset={() => void applyRules('reset', createDefaultCleanupRules, setResetError)} />}
         />

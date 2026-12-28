@@ -382,7 +382,7 @@ Four other categories have the same list, rule steps and full-screen editor.
   spelling after identification, for example `^Sigma$` to `SIGMA`. Lensfun
   suggestions still use the original maker. Unknown makers, assigned
   brands and deliberate unresolved decisions stay unchanged. Edit
-  snapshot decisions in **Lenses**.
+  lens decisions in **Lenses**.
 
 After a save, use **View changed** to clear search and isolate affected
 rows. **Last edit** shows the old and new values. **Undo** and **Redo**
@@ -392,7 +392,7 @@ replaces it, including a lens decision. Reloading, changing catalogs,
 importing a workspace or resetting rules clears this history.
 
 **Reset all cleanup rules** lists the categories it would restore to their
-defaults across every catalog in this workspace. The reset keeps snapshot
+defaults across every catalog in this workspace. The reset keeps saved
 lens decisions and custom lens specifications. It cannot be undone.
 See [cleanup safety](docs/cleanup-safety.md).
 
@@ -402,7 +402,7 @@ Open **Cleanup Rules → Lenses**. **Needs review** starts with the largest
 groups needing identification or specifications. If there are none, the
 panel opens **All groups**.
 
-- Choose **Review** to identify a lens in this snapshot. Compare evidence
+- Choose **Review** to identify a lens in this catalog. Compare evidence
   from the same body, inspect possible matches or search **All lenses**.
   Other mounts stay available for adapted lenses. Type your own model or
   assign just a brand if the reference is incomplete.
@@ -418,7 +418,7 @@ panel opens **All groups**.
   recorded focal lengths and apertures intact.
 - **Edit scope** limits the decision by body and inclusive dates. Check
   the item count before saving. **Already correct** keeps the reported
-  model immediately across the full report on that camera in this snapshot.
+  model immediately across the full report on that camera.
   **Apply match** previews a unique same-body model with its affected items.
   Choose **Save decision** to apply it.
 - **Skip for now** defers a group for this session. **Review skipped** opens
@@ -426,14 +426,16 @@ panel opens **All groups**.
   unknown brand.
   Use **Decisions** to edit, disable or delete a saved choice.
 - To change a spelling across catalogs, use **All groups → Rename**.
-  Select the name source to see how a snapshot decision can override
+  Select the name source to see how a lens decision can override
   a rule. **Lens rules** opens the global processing steps.
 
-A new export of a catalog may have a different fingerprint. Use **Reuse
-decisions** to review and copy selected choices into that snapshot. Export
-the workspace JSON to back up your decisions separately from the snapshot.
-See [lens identification](docs/analytics-semantics.md#lens-identification)
-for the evidence behind each match.
+### Reopening a catalog
+
+Import the updated `.lrcat` as usual. LRStat recognizes a catalog by a local hash of its Lightroom identifier. New photos pick up existing lens choices when their recorded camera, lens, body and dates match the saved scope. Renaming the file is fine. Copies that retain the same Lightroom identifier share decisions. Other cleanup rules and lens specifications already apply across the workspace.
+
+Workspace saves and exports automatically combine recognized versions into one profile per catalog. LRStat keeps compatible choices and drops ambiguous assignments. Cleanup shows the last edit time for rules, decisions and specifications changed here. Older entries can be undated.
+
+Keep your workspace JSON alongside your snapshots. A downloaded `.lrstat` carries the catalog identifier when available, while your decisions stay in the workspace. With no catalog identifier, an exact snapshot can still reconnect to its own profile. Use **Reuse decisions** to review choices from a different or unrecognized catalog. See [lens identification](docs/analytics-semantics.md#lens-identification) for the evidence behind each match.
 
 ---
 

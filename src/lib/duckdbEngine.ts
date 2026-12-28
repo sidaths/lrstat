@@ -781,7 +781,8 @@ export class DuckDbEngine {
     ipcBytes: Uint8Array,
     rules: CleanupRules,
     embeddedMeta?: EmbeddedSnapshotMetadata,
-    overrides?: readonly LensSpecOverride[]
+    overrides?: readonly LensSpecOverride[],
+    decisions: readonly LensDecision[] = []
   ): Promise<void> {
     const { conn } = await this.ensureConn();
     this.lensLookup = undefined;
@@ -792,7 +793,7 @@ export class DuckDbEngine {
     });
     this.hasData = true;
     this.lastEmbeddedMetadata = embeddedMeta ?? null;
-    await this.applyCleanupRules(rules, [], undefined, overrides);
+    await this.applyCleanupRules(rules, decisions, undefined, overrides);
   }
 
   /** Loads an existing `.parquet` snapshot directly into `photos_raw`. */
@@ -800,7 +801,7 @@ export class DuckDbEngine {
     parquetBytes: Uint8Array,
     rules: CleanupRules,
     onProgress?: (stage: ParquetLoadStage, percent: number, message: string) => void,
-    decisions: readonly LensDecision[] = [],
+    decisionsFor: (metadata: EmbeddedSnapshotMetadata | null) => readonly LensDecision[] = () => [],
     overrides?: readonly LensSpecOverride[]
   ): Promise<{
     totalRows: number;
@@ -851,7 +852,7 @@ export class DuckDbEngine {
       this.lastEmbeddedMetadata = embeddedMetadata;
       onProgress?.('applying_rules', 82, 'Applying cleanup rules & camera sensor database...');
       await perfMonitor.measureAsync('duckdb', 'parquet:applyCleanupRules', () =>
-        this.applyCleanupRules(rules, decisions, undefined, overrides)
+        this.applyCleanupRules(rules, decisionsFor(embeddedMetadata), undefined, overrides)
       );
 
       onProgress?.('finalizing', 94, 'Preparing catalog summary...');

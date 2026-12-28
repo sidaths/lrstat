@@ -186,7 +186,7 @@ export function registerLensTests({
     assert.equal(await panel.getAttribute('aria-modal'), 'true');
     await button(panel, 'Reuse decisions').click();
     const picker = panel.getByRole('button', { name: /^Copy from/ });
-    const search = page.getByPlaceholder('Search snapshots…');
+    const search = page.getByPlaceholder('Search profiles…');
     const options = page.getByRole('listbox', { name: /^Copy from/ }).getByRole('option');
     assert.equal(await picker.evaluate(el => el === document.activeElement), true);
     await page.keyboard.press('ArrowDown');
@@ -836,7 +836,7 @@ export function registerLensTests({
     await page.reload();
     await checkDecision(panel, '1');
     await button(panel, /^All groups \(2\)$/).click();
-    await lensRow(panel).getByText('Snapshot decision', { exact: true }).waitFor();
+    await lensRow(panel).getByText('Lens decision', { exact: true }).waitFor();
 
     await page.setViewportSize({ width: 1320, height: 900 });
     await button(page, /^More actions$/).click();
@@ -874,7 +874,7 @@ export function registerLensTests({
     await restored.reload();
     await checkDecision(restoredPanel, '2');
     await button(restoredPanel, /^All groups \(2\)$/).click();
-    await lensRow(restoredPanel).getByText('Snapshot decision', { exact: true }).waitFor();
+    await lensRow(restoredPanel).getByText('Lens decision', { exact: true }).waitFor();
     await button(restoredPanel, /^Needs review \(1\)$/).click();
     await lensRow(restoredPanel).getByRole('cell', { name: '1', exact: true }).waitFor();
     assert.equal(await button(lensRow(restoredPanel), /^Already correct$/).count(), 0);

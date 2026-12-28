@@ -6,6 +6,14 @@ import { isCleanupTimestamp } from './cleanupTimestamps';
 // Navigation and exact restores still identify the original snapshot bytes.
 export { digestHex as snapshotFingerprint } from './catalogIdentity';
 
+// A catalog profile is shared by its scans. A legacy profile can still be
+// opened by its exact bytes. Never identify a catalog by a display name.
+export function lensProfileFor(profiles: LensProfile[] | undefined, snapshotId: string, catalogId?: string) {
+  if (!snapshotId) return;
+  return (catalogId ? profiles?.find(p => p.catalogId === catalogId) : undefined)
+    ?? profiles?.find(p => !p.catalogId && p.snapshotId === snapshotId);
+}
+
 function hasText(value: unknown): value is string {
   return typeof value === 'string' && value.trim() !== '' && !value.includes('\0');
 }
@@ -90,7 +98,7 @@ export function normalizeLensProfiles(raw: unknown, mode: 'import' | 'restore' =
         || !hasText(profile.name)) {
         throw new Error('Invalid lens profile name or snapshot fingerprint.');
       }
-      const { snapshotId, name, scanAt, itemCount } = profile;
+      const { snapshotId, catalogId, name, scanAt, itemCount } = profile;
       if (seen.has(snapshotId)) {
         profiles.delete(snapshotId);
         throw new Error('Duplicate lens profiles for one snapshot.');
@@ -104,6 +112,8 @@ export function normalizeLensProfiles(raw: unknown, mode: 'import' | 'restore' =
         }) : profile.decisions;
       validateLensDecisions(decisions);
       const normalized: LensProfile = { snapshotId, name, decisions };
+      if (isFingerprint(catalogId)) normalized.catalogId = catalogId;
+      else if (catalogId !== undefined && mode === 'import') throw new Error('Invalid lens catalog identity.');
       // Optional display information must not invalidate a saved decision.
       if (hasText(scanAt) && Number.isFinite(Date.parse(scanAt))) normalized.scanAt = scanAt;
       if (Number.isSafeInteger(itemCount) && itemCount >= 0) normalized.itemCount = itemCount;

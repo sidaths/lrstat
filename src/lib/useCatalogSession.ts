@@ -12,7 +12,7 @@ import type { DuckDbEngine, ParquetLoadStage } from './duckdbEngine';
 import { loadCatalogEngine } from './catalogAnalytics';
 import { recordCardRemoval, type RemovedDashboardCard } from './customBoardLayout';
 import { lensSpecKey, updateLensSpecOverride, type LensSpecOverride } from './lensSpecOverrides';
-import { normalizeLensProfiles } from './lensProfiles';
+import { lensProfileFor, normalizeLensProfiles } from './lensProfiles';
 import { stampLensDecisions } from './lensReuse';
 import { stampCleanupEdit } from './cleanupTimestamps';
 import { perfMonitor } from './perfMonitor';
@@ -25,7 +25,7 @@ import {
 } from './workspacePublication';
 import {
   loadWorkspace, parseWorkspaceImport, parseWorkspaceJson, recoverySource, restoreWorkspace, saveWorkspace,
-  workspaceSourceVersion, WORKSPACE_VERSION,
+  workspaceForSave, workspaceSourceVersion, WORKSPACE_VERSION,
 } from './workspaceStore';
 
 export interface BootLoadState {
@@ -363,7 +363,7 @@ export function useCatalogSession(
         return { ...preview, blocked: error instanceof Error ? error.message : String(error) };
       }
       const engine = await loadCatalogEngine();
-      await engine.validateWorkspaceRules(next.cleanupRules, decisionsFor(catalog?.id ?? '', next.lensProfiles));
+      await engine.validateWorkspaceRules(next.cleanupRules, decisionsFor(catalog, next.lensProfiles));
       guard?.check();
       return preview;
     });
@@ -401,11 +401,11 @@ export function useCatalogSession(
     });
 
     async function commit(duckdbEngine: DuckDbEngine, next: WorkspaceConfig, write?: ReturnType<typeof workspaceWrite>) {
-      const catalogId = catalog?.id ?? '';
+      const snapshotId = catalog?.id ?? '';
       if (edit && revision !== committedRevision.current) {
         throw new Error('This cleanup change is no longer available.');
       }
-      if (edit && 'snapshotId' in edit && ((!catalogId && !edit.specKey) || edit.snapshotId !== catalogId)) {
+      if (edit && 'snapshotId' in edit && ((!snapshotId && !edit.specKey) || edit.snapshotId !== snapshotId)) {
         throw new Error('The active snapshot has changed.');
       }
       guard?.check();
@@ -452,7 +452,7 @@ export function useCatalogSession(
         ? ('snapshotId' in edit ? 'lens' : edit.field) : undefined;
       const beforeRows = edit && !('snapshotId' in edit) && editField
         ? await queryReviewValues(
-          duckdbEngine, editField, workspace.cleanupRules, decisionsFor(catalogId, workspace.lensProfiles),
+          duckdbEngine, editField, workspace.cleanupRules, decisionsFor(catalog, workspace.lensProfiles),
         )
         : undefined;
       const receipt: PendingReceipt | undefined = edit && ('snapshotId' in edit ? {
@@ -464,7 +464,7 @@ export function useCatalogSession(
         edit, action, previous: workspace.cleanupRules[edit.field],
         rows: beforeRows!,
       });
-      const decisions = decisionsFor(catalogId, next.lensProfiles);
+      const decisions = decisionsFor(catalog, next.lensProfiles);
       const apply = () => duckdbEngine.applyCleanupRules(next.cleanupRules, decisions, () => {
         guard?.check();
         repairedActive(getFilters());
@@ -546,7 +546,7 @@ export function useCatalogSession(
     if (pending.current || revision !== committedRevision.current || !catalog) {
       throw new Error('Cleanup changed. Open the editor again to check the filter matches.');
     }
-    const update = engine.checkRenameFilterMatches(rules, decisionsFor(catalog.id, workspace.lensProfiles),
+    const update = engine.checkRenameFilterMatches(rules, decisionsFor(catalog, workspace.lensProfiles),
       workspace.lensSpecs ?? [], plan);
     pendingFilterCheck.current = update;
     try {
@@ -570,7 +570,7 @@ export function useCatalogSession(
 
   function changeLensProfile(profile: LensProfile, label = 'Lens decision') {
     return changeWorkspace(() => {
-      const current = workspace.lensProfiles?.find(p => p.snapshotId === profile.snapshotId);
+      const current = lensProfileFor(workspace.lensProfiles, profile.snapshotId, profile.catalogId);
       const decisions = stampLensDecisions(current?.decisions ?? [], profile.decisions);
       return {
         ...workspace,
@@ -660,7 +660,7 @@ export function useCatalogSession(
   }
 
   async function readWorkspaceForExport(): Promise<WorkspaceConfig> {
-    return recovery && !recovery.source ? workspace : withWorkspaceLock(() => workspaceWrite().exportConfig());
+    return recovery && !recovery.source ? workspaceForSave(workspace) : withWorkspaceLock(() => workspaceWrite().exportConfig());
   }
 
   const cleanupMergeImpact = history?.impact && history.impact.selection === filterKey(state.filters)

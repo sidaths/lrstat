@@ -26,6 +26,7 @@ import {
   normalizeExplorerView, SERIES_ORDERS, supportsGroupSize, validCalendarBreakdown, validGroupSize, validHeatmapLimit,
 } from './explorerRules';
 import { normalizeLensSpecOverrides } from './lensSpecOverrides';
+import { compactLensProfiles } from './compactLensProfiles';
 import { normalizeLensProfiles } from './lensProfiles';
 import { isMedianChoice } from './medianRules';
 import { parseThemePreference, WORKSPACE_STORAGE_KEY } from './theme';
@@ -337,7 +338,7 @@ export function restoreWorkspace(parsed: StoredWorkspace): WorkspaceConfig {
   return {
     version: WORKSPACE_VERSION,
     theme: parseThemePreference(parsed.theme, 'system'),
-    lensProfiles: normalizeLensProfiles(parsed.lensProfiles, 'restore'),
+    lensProfiles: compactLensProfiles(normalizeLensProfiles(parsed.lensProfiles, 'restore')),
     lensSpecs: normalizeLensSpecOverrides(parsed.lensSpecs, 'restore'),
     cleanupRules:
       sourceVersion < CLEANUP_RULES_VERSION
@@ -387,7 +388,7 @@ export function parseWorkspaceImport(input: string | StoredWorkspace, current: W
     ...current,
     version: WORKSPACE_VERSION,
     lensProfiles: parsed.lensProfiles === undefined
-      ? current.lensProfiles : normalizeLensProfiles(parsed.lensProfiles),
+      ? current.lensProfiles : compactLensProfiles(normalizeLensProfiles(parsed.lensProfiles)),
     lensSpecs: parsed.lensSpecs === undefined
       ? current.lensSpecs : normalizeLensSpecOverrides(parsed.lensSpecs),
     theme: parseThemePreference(parsed.theme, current.theme),
@@ -399,9 +400,15 @@ export function parseWorkspaceImport(input: string | StoredWorkspace, current: W
   };
 }
 
+export function workspaceForSave(config: WorkspaceConfig): WorkspaceConfig {
+  if (!config.lensProfiles) return config;
+  const lensProfiles = compactLensProfiles(config.lensProfiles);
+  return lensProfiles === config.lensProfiles ? config : { ...config, lensProfiles };
+}
+
 export function saveWorkspace(config: WorkspaceConfig): boolean {
   try {
-    localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(config));
+    localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(workspaceForSave(config)));
     return true;
   } catch {
     return false;
@@ -430,7 +437,7 @@ export function recoverySource(rules: CleanupRules) {
 
 export function exportWorkspaceJson(config: WorkspaceConfig | string, filename?: string): void {
   const original = typeof config === 'string';
-  const blob = new Blob([original ? config : JSON.stringify(config, null, 2)], {
+  const blob = new Blob([original ? config : JSON.stringify(workspaceForSave(config), null, 2)], {
     type: 'application/json',
   });
   const url = URL.createObjectURL(blob);

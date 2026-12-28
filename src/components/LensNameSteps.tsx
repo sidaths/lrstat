@@ -10,7 +10,7 @@ const stages: ReviewStage[] = [
   { id: 'regexes', name: 'Initial replacements', help: 'Apply enabled patterns in order to the recorded lens description.' },
   { id: 'aliases', name: 'Exact aliases', help: 'Rename uses the text after initial replacements. Every camera with the same match uses this rule.' },
   { id: 'postRegexes', name: 'Final formatting', help: 'Apply patterns after the alias and before identifying the model and brand.' },
-  { id: 'database', name: 'Identification', help: 'Check model and brand evidence, then apply the snapshot decision. Matching chart names may include a brand suffix.' },
+  { id: 'database', name: 'Identification', help: 'Check model and brand evidence, then apply the lens decision. Matching chart names may include a brand suffix.' },
 ];
 const defaults = createDefaultCleanupRules().lens.aliases;
 
@@ -22,7 +22,7 @@ function explanation(row: ReviewRow, rules: FieldCleanupRules) {
   const protectedModel = !!(lens.choice?.model || lens.choice?.unresolved);
   const global = custom && !protectedModel;
   const overridden = protectedModel && model !== lens.model;
-  const source = protectedModel ? 'Snapshot decision' : global ? 'Global rename' : alias ? 'Exact alias'
+  const source = protectedModel ? 'Lens decision' : global ? 'Global rename' : alias ? 'Exact alias'
     : lens.model !== model ? 'Lens identification' : model !== mid ? 'Final formatting'
     : row.raw.trim() !== key ? 'Initial replacement' : 'As recorded';
   function result(step: ReviewStep): StepResult {
@@ -83,7 +83,7 @@ export function LensRules({ rules, editors, step, select, rows, inspected }: {
       inspected={!!inspected} rules={rules} select={select} />
     <div className="camera-step-help">
       {detail && inspected && <p><strong>{inspected.raw} → {detail.result(step).text}</strong>
-        {detail.result(step).status === 'Overridden' && ' · Overridden by a snapshot decision'}</p>}
+        {detail.result(step).status === 'Overridden' && ' · Overridden by a lens decision'}</p>}
       {stages.find(s => s.id === step)!.help}
     </div>
     {step === 'database' ? rows && <div className="table-wrap camera-database">

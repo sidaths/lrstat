@@ -24,8 +24,8 @@ This requires IndexedDB even when the bytes live in OPFS. An unavailable
 IndexedDB write rejects the import. Staging may temporarily require room
 for both catalogs. The cache layout is internal. Users of the previous
 two-file layout must reopen their source catalog or saved `.lrstat` once.
-The Parquet format and the exact bytes used to identify lens profiles are
-unchanged.
+
+The exact snapshot fingerprint identifies a history entry and can recover a legacy lens profile. A separate optional [catalog identifier](ingestion-test.md) in the Parquet metadata connects cleanup decisions across scans. Use only the identifier embedded in the payload when restoring the cache.
 
 Clear removes the active record before deleting files. Failed file removal
 can leave unused bytes, with no route to load them. When Web Locks are

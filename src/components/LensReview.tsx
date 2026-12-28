@@ -2,6 +2,7 @@ import { Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, Globe2, SlidersHorizontal } from 'lucide-react';
 import type { ReviewRow } from '../lib/cleanupReview';
 import { bodyOptions, canDecideNow, canReview, groupFocalReports, lensGroupId, sameReport } from '../lib/lensQueue';
+import { lensProfileFor } from '../lib/lensProfiles';
 import type { LensReviewRow } from '../lib/lensReview';
 import type { LensReviewState, LensReviewUpdate, LensReviewView } from '../lib/lensReviewState';
 import { lensSpecKey, type LensSpecOverride } from '../lib/lensSpecOverrides';
@@ -23,6 +24,7 @@ import './LensReview.css';
 
 export interface LensReviewProps {
   snapshotId: string;
+  catalogId?: string;
   state: LensReviewState;
   updateState: (patch: LensReviewUpdate) => void;
   defaultName: string;
@@ -46,14 +48,14 @@ const filters = {
 const noDecisions: LensDecision[] = [];
 
 export function LensReview({
-  snapshotId, defaultName, scanAt, itemCount, profiles, onChange, lensReceipt, review, specifications, onChangeSpecs,
+  snapshotId, catalogId, defaultName, scanAt, itemCount, profiles, onChange, lensReceipt, review, specifications, onChangeSpecs,
   state, updateState,
 }:
   LensReviewProps & { review: ReviewConfig }) {
   const { receipt, revision, rules, applying } = review;
-  const saved = profiles.find(p => p.snapshotId === snapshotId);
+  const saved = lensProfileFor(profiles, snapshotId, catalogId);
   const profile: LensProfile = {
-    snapshotId, name: saved?.name ?? defaultName, decisions: saved?.decisions ?? noDecisions,
+    snapshotId, catalogId, name: saved?.name ?? defaultName, decisions: saved?.decisions ?? noDecisions,
     scanAt: scanAt ?? saved?.scanAt, itemCount,
   };
   const { decisions } = profile;
@@ -98,7 +100,7 @@ export function LensReview({
   // Session receipts retain the original immutable decisions. A disabled
   // or deleted decision has no current group, so highlight it in Decisions
   // when still present and keep the history action visible either way.
-  const earlier = lensReceipt?.previousProfiles?.find(p => p.snapshotId === snapshotId);
+  const earlier = lensProfileFor(lensReceipt?.previousProfiles, snapshotId, catalogId);
   const recent = applied && lensReceipt ? decisions.filter(d => !earlier?.decisions.includes(d)) : [];
   const last = recent.length === 1 ? recent[0] : undefined;
   const query = search.trim().toLowerCase();
@@ -309,19 +311,20 @@ export function LensReview({
     decisions: { label: 'Decisions', count: decisions.length },
     rules: { label: 'Lens rules' },
   };
+  const scope = catalogId ? 'this catalog' : 'this snapshot';
   const summary = inRules ? 'Use the pencil to edit a rule. Toggles and deletions take effect immediately.'
     : specRow ? 'Specifications follow this lens model across camera bodies.'
     : rename ? 'Preview the effects of a global rename before saving.'
-    : selection === 'reuse' ? 'Choose which decisions to copy into this snapshot.'
+    : selection === 'reuse' ? `Choose which decisions to copy into ${scope}.`
     : target || reports ? 'Choose an identification and check which items it covers.'
-    : inDecisions ? 'Decisions for this snapshot · ' + profile.name
+    : inDecisions ? `Decisions for ${scope} · ${profile.name}`
     : !pending && values ? 'No lenses need review · Select a source to see each step'
-    : inReview ? 'Skip defers a group for this session. Already correct saves a decision for this snapshot.'
-    : 'Review for this snapshot or rename across all catalogs.';
+    : inReview ? `Skip defers a group for this session. Already correct saves a decision for ${scope}.`
+    : `Review for ${scope} or rename across all catalogs.`;
   return <PanelCard className="camera-review lens-review" title="Lenses" ariaLabel="Lenses"
     subtitle={summary} onEscape={selection && !busy ? cancel : undefined}
     headerRight={rename || inRules || specRow ? <span className="camera-scope"><Globe2 size={14} /> Applies to all catalogs</span>
-      : selection && !target ? <span className="camera-scope">This snapshot only</span>
+      : selection && !target ? <span className="camera-scope">{catalogId ? 'This catalog' : 'This snapshot only'}</span>
       : <ReviewSearch label={inDecisions ? 'Search decisions' : 'Search lenses'} value={search}
           input={searchBox} filtered={changesOnly} change={text => { updateState({ search: text }); setChangedRevision(undefined); }} />}>
     {!selection && <div className="camera-controls">
@@ -361,7 +364,7 @@ export function LensReview({
     {inRules ? <LensRules rules={rules.lens} editors={review.editors} step={step} select={step => update({ step })}
       rows={values} inspected={values?.find(r => r.id === expanded)} />
     : loading ? <p role="status">Loading lenses…</p>
-    : selection === 'reuse' ? <LensReuse profile={profile} sources={profiles} cancel={close}
+    : selection === 'reuse' ? <LensReuse profile={profile} sources={profiles.filter(p => p !== saved)} cancel={close}
         busy={busy} error={error} save={(next, label) => saveProfile(next, label, profile.name)} />
     : values && <>
       {(!selection || target) && <div className="lens-filters">
@@ -382,7 +385,7 @@ export function LensReview({
             : <button type="button" className="btn btn-sm" disabled={busy}
                 onClick={() => update({ filter: 'skipped', search: '' })}>Review skipped</button>}
         </>}
-        {!selection && personal && profiles.some(p => p.snapshotId !== snapshotId && p.decisions.some(d => d.enabled)) &&
+        {!selection && personal && profiles.some(p => p !== saved && p.decisions.some(d => d.enabled)) &&
           <button type="button" className="btn btn-sm" disabled={busy} onClick={() => open('reuse')}>Reuse decisions</button>}
       </div>}
       <div className={'camera-workspace lens-workspace' + (selection ? ' editing' : '')}>
@@ -439,7 +442,7 @@ export function LensReview({
               {!(inDecisions ? visibleDecisions : visible).length && <tr><td colSpan={4}>
                 {query || filter !== 'any' || tableView.filtered ? <>No matches. <button type="button" className="btn btn-sm"
                   onClick={() => changeView(view)}>Clear filters</button></> :
-                  inDecisions ? 'No decisions in this snapshot.' :
+                  inDecisions ? `No decisions in ${scope}.` :
                   inReview && remaining === 0 && deferred > 0
                     ? 'All remaining groups have been skipped for this session.'
                     : <>No more groups to review.{' '}

@@ -95,9 +95,9 @@ export function LensRow({ row, value, rules, shortcut, before, changed, selected
               title="Edit specifications for this model across all cameras">Specs</button>}
             {canReview(row) && <button type="button" className="btn btn-sm" data-lens-row={value.id}
               aria-label={action + ' ' + identity} disabled={disabled || !personal} onClick={edit}
-              title="Decide for this snapshot">{action}</button>}
+              title="Review this lens and scope">{action}</button>}
             {keepName && <button type="button" className="btn btn-sm" disabled={disabled}
-              title={'Keep the recorded name in this snapshot · ' + scope}
+              title={'Keep the recorded name · ' + scope}
               onClick={keepName}>Already correct</button>}
             {skip ? <button type="button" className="btn btn-sm btn-ghost" disabled={disabled} onClick={skip}>
               Skip for now

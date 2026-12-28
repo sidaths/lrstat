@@ -19,7 +19,7 @@ export interface ReviewRow {
   mapRegion?: string;
   camera?: CameraValue;
   lens?: LensBrandValue;
-  /** The global rule stages before lens identification and snapshot decisions. */
+  /** The global rule stages before lens identification and personal decisions. */
   lensName?: LensReviewInput;
 }
 

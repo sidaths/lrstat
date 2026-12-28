@@ -385,3 +385,27 @@ it('keeps the old bytes and prior backup if replacement cannot finish', () => {
   expect(records.get(WORKSPACE_STORAGE_KEY)).toBe(original);
   expect(records.get(WORKSPACE_REPLACEMENT_BACKUP_KEY)).toBe('prior backup');
 });
+
+it('saves and exports one catalog profile while preserving unrelated data and the recovery bytes', () => {
+  const { set, read } = storage();
+  const catalogId = 'd'.repeat(64);
+  const version = (key: string, body: string) => ({
+    name: 'Library.lrcat', snapshotId: key.repeat(64), catalogId,
+    decisions: [{ id: key, cameraRaw: 'Camera', lensRaw: '35 mm', model: 'My lens', body, enabled: true }],
+  });
+  const earlier = version('a', '1');
+  const later = version('b', '2');
+  const separate = { ...version('c', '1'), catalogId: 'e'.repeat(64) };
+  const config = { ...createDefaultWorkspace(), lensProfiles: [earlier, later, separate], extra: 42 };
+  const original = JSON.stringify(config);
+  set(original);
+  const write = workspaceWrite();
+  const exported = write.exportConfig();
+  expect(exported.lensProfiles).toEqual([{ ...earlier, decisions: [...earlier.decisions, ...later.decisions] }, separate]);
+  expect(parseWorkspaceImport(config, createDefaultWorkspace()).lensProfiles).toEqual(exported.lensProfiles);
+  expect(read()).toBe(original);
+  write.save({ ...write.current, theme: 'dark' });
+  expect(JSON.parse(read())).toEqual({ ...exported, theme: 'dark' });
+  write.rollback();
+  expect(read()).toBe(original);
+});

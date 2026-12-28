@@ -98,7 +98,7 @@ export function LensReuse({ profile, sources, cancel, save, busy, error }: LensR
         <label htmlFor={sourceLabelId}>Copy from</label>
         <SearchableSelectDropdown id={sourceLabelId} autoFocus value={source?.snapshotId ?? ''}
           ariaLabel={source ? 'Copy from ' + source.name : 'Copy from'} ariaDescribedBy={choice ? detailsId : undefined}
-          placeholder="Choose a snapshot" searchPlaceholder="Search snapshots…" groups={groups}
+          placeholder="Choose a profile" searchPlaceholder="Search profiles…" groups={groups}
           popoverClassName="lens-reuse-source-menu" popoverWidth={420} disabled={busy || !choices.length}
           onChange={id => { table.clear(); setSourceId(id); }} />
         {choice && <small id={detailsId}>{snapshotDetails(choice.profile, choice.active)}</small>}
@@ -106,8 +106,8 @@ export function LensReuse({ profile, sources, cancel, save, busy, error }: LensR
       <div>Copy into<strong>{profile.name}</strong><small>{snapshotDetails(profile)}</small></div>
     </div>
     <p className="card-subtitle">Compatible decisions match recorded items here without overlapping a saved choice.
-      Check the lens and body before copying. The source snapshot and existing decisions stay intact.</p>
-    {!choices.length && <p role="status">No other snapshot has active lens decisions.</p>}
+      Check the lens and body before copying. The source profile and existing decisions stay intact.</p>
+    {!choices.length && <p role="status">No other profile has active lens decisions.</p>}
     {source && !current && <p role="status">Checking bodies and dates in this snapshot…</p>}
     {current?.error && <div role="alert" className="error-banner">
       Could not compare decisions. {current.error}{' '}

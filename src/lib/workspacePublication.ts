@@ -1,9 +1,10 @@
 import type { CleanupRules, Dashboard, SavedSelection, WorkspaceConfig } from '../types/photo';
 import { applyDashboardAction, type DashboardAction } from './dashboards';
+import { normalizeLensProfiles } from './lensProfiles';
 import { WORKSPACE_STORAGE_KEY } from './theme';
 import {
   assertDashboardsReadable, CLEANUP_RULES_VERSION, parseWorkspaceJson, restoreDashboard, restoreSavedChart,
-  restoreWorkspace, workspaceSourceVersion, WORKSPACE_VERSION,
+  restoreWorkspace, workspaceForSave, workspaceSourceVersion, WORKSPACE_VERSION,
 } from './workspaceStore';
 
 const changed = 'The saved workspace changed in another tab. Keep a copy of your edits and reload before retrying.';
@@ -119,7 +120,7 @@ export function workspaceWrite() {
       const dashboardsChanged = next.dashboards !== current.dashboards;
       const navigationChanged = next.dashboardNavigation !== current.dashboardNavigation;
       const { savedCharts: _legacy, ...persisted } = parsed;
-      const output = { ...persisted, ...next };
+      const output = { ...persisted, ...workspaceForSave(next) };
       if (sourceVersion === WORKSPACE_VERSION) {
         Object.assign(output, {
           dashboards: dashboardsChanged
@@ -131,7 +132,17 @@ export function workspaceWrite() {
       }
       if (sourceVersion >= CLEANUP_RULES_VERSION) {
         if (next.savedSelections === current.savedSelections) output.savedSelections = parsed.savedSelections;
-        if (next.lensProfiles === current.lensProfiles) output.lensProfiles = parsed.lensProfiles;
+        if (next.lensProfiles === current.lensProfiles) {
+          // Preserve unknown fields on unrelated edits, except for validated
+          // duplicate catalog versions that restore already consolidated.
+          output.lensProfiles = parsed.lensProfiles;
+          if (Array.isArray(parsed.lensProfiles) && parsed.lensProfiles.length > (current.lensProfiles?.length ?? 0)) {
+            try {
+              normalizeLensProfiles(parsed.lensProfiles);
+              output.lensProfiles = current.lensProfiles;
+            } catch { /* Keep unreadable local data intact. */ }
+          }
+        }
         if (next.lensSpecs === current.lensSpecs) output.lensSpecs = parsed.lensSpecs;
         if (next.cleanupRules === current.cleanupRules) output.cleanupRules = parsed.cleanupRules ?? next.cleanupRules;
       }
