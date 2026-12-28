@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CleanupRules, FieldCleanupRules, GlobalFilters, LensProfile, SnapshotMetadata, WorkspaceConfig } from '../types/photo';
+import { migrateCatalogCleanup } from './catalogCleanup';
 import { decisionsFor, prepareCatalog, type Catalog, type CatalogSource } from './catalogSources';
 import {
   applyActiveFilterRepair, applySavedFilterRepairs, StaleRenameFilterCheck, type FilterGain, type FilterRepair,
@@ -20,7 +21,7 @@ import { localSnapshotStore, type PublicationGuard, type SnapshotLoadProgress } 
 import { parseThemePreference, WORKSPACE_STORAGE_KEY } from './theme';
 import type { useNavigationState } from './useNavigationState';
 import {
-  mergeWorkspaceEdit, preferencePatch, STALE_REPLACEMENT, syncPreferences, withWorkspaceLock, workspaceWrite,
+  mergeWorkspaceEdit, preferencePatch, sameCleanupInputs, STALE_REPLACEMENT, syncPreferences, withWorkspaceLock, workspaceWrite,
   type PreferenceUpdate,
 } from './workspacePublication';
 import {
@@ -68,11 +69,6 @@ export interface LensReceipt extends HistoryStep, LensEdit {
 }
 
 type PendingReceipt = Omit<CleanupReceipt, 'revision'> | Omit<LensReceipt, 'revision'>;
-
-function sameCleanupInputs(before: WorkspaceConfig, after: WorkspaceConfig) {
-  const inputs = (workspace: WorkspaceConfig) => [workspace.cleanupRules, workspace.lensProfiles, workspace.lensSpecs];
-  return JSON.stringify(inputs(before)) === JSON.stringify(inputs(after));
-}
 
 function syncSessionPreferences(previous: WorkspaceConfig, latest: WorkspaceConfig) {
   if (sameCleanupInputs(restoreWorkspace(previous), latest)) return syncPreferences(previous, latest);
@@ -203,7 +199,7 @@ export function useCatalogSession(
         throw error;
       });
     signal?.throwIfAborted();
-    const next = await duckdbEngine.replaceCatalog(async candidate => {
+    const { next, migrated } = await duckdbEngine.replaceCatalog(async candidate => {
       // Avoid repeating a long Lightroom scan for an inherited invalid
       // pattern. Keep DuckDB deferred during normal first-time imports.
       if (source.kind === 'lightroom' && !catalog && settings === workspace &&
@@ -213,7 +209,14 @@ export function useCatalogSession(
       }
       const prepared = await prepareCatalog(candidate, source, settings);
       signal?.throwIfAborted();
-      if (importing) {
+      const migrated = await migrateCatalogCleanup(candidate, prepared, settings);
+      if (migrated !== settings) {
+        await candidate.applyCleanupRules(settings.cleanupRules, decisionsFor(prepared, migrated.lensProfiles),
+          undefined, settings.lensSpecs);
+      }
+      async function publish() {
+        signal?.throwIfAborted();
+        if (!importing) return;
         const { totalRows, photoCount, videoCount, withGpsCount } = prepared.metadata;
         source.progress({
           stage: 'saving_snapshot', percent: null, message: 'Saving the snapshot to this browser…',
@@ -221,14 +224,46 @@ export function useCatalogSession(
         });
         await localSnapshotStore.saveSnapshot(prepared.bytes, prepared.metadata, guard);
       }
-      return prepared;
+      if (migrated === settings || recovery) {
+        await publish();
+      } else {
+        // Publish the migrated workspace and snapshot together. Temporary
+        // recovery keeps its original bytes until the user explicitly saves.
+        try {
+          await withWorkspaceLock(async () => {
+            signal?.throwIfAborted();
+            guard?.check();
+            const write = workspaceWrite();
+            write.saveMigratedProfiles(settings, migrated);
+            try {
+              await publish();
+            } catch (error) {
+              try {
+                write.rollback();
+              } catch {
+                throw new Error('Could not restore the previous workspace in browser storage. Export it before reloading.', { cause: error });
+              }
+              throw error;
+            }
+          });
+        } catch (error) {
+          if (source.kind !== 'restore' || signal?.aborted) throw error;
+          // A failed workspace upgrade must not strand a readable cache.
+          await candidate.applyCleanupRules(settings.cleanupRules, decisionsFor(prepared, settings.lensProfiles),
+            undefined, settings.lensSpecs);
+          return { next: prepared, migrated: settings };
+        }
+      }
+      return { next: prepared, migrated };
     });
+    if (migrated !== settings) setWorkspace(current => ({ ...current, lensProfiles: migrated.lensProfiles }));
     if (importing) source.progress({ stage: 'done', percent: 100, message: 'Ready' });
     setCatalog(next);
     setWorkspaceGeneration(previous => previous + 1);
     advanceRevision();
     setSampleError(null);
     bindCatalog(next.id, importing ? (catalog ? 'replace' : 'first') : source.kind);
+    return migrated;
   }
 
   async function requestOpen(source: CatalogSource, signal?: AbortSignal, guard?: PublicationGuard) {
@@ -263,8 +298,8 @@ export function useCatalogSession(
       const temporary = { ...workspace, cleanupRules: invalid.disableInvalid(workspace.cleanupRules) };
       try {
         guard?.check();
-        await open(source, temporary, guard?.signal, guard);
-        setWorkspace(temporary);
+        const opened = await open(source, temporary, guard?.signal, guard);
+        setWorkspace(opened);
         setRecovery({ original, invalid });
       } catch (error) {
         if (guard?.signal.aborted) return;
@@ -350,7 +385,10 @@ export function useCatalogSession(
       const write = temporary ? undefined : await withWorkspaceLock(() => workspaceWrite());
       const current = write?.current ?? workspace;
       const original = write?.original ?? JSON.stringify(workspace);
-      const next = parseWorkspaceImport(parsed, current);
+      let next = parseWorkspaceImport(parsed, current);
+      if (catalog && parsed.lensProfiles !== undefined) {
+        next = await migrateCatalogCleanup(await loadCatalogEngine(), catalog, next);
+      }
       guard?.check();
       const preview = {
         current, next, original, temporary,

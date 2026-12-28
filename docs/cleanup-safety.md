@@ -301,6 +301,12 @@ Each recognized Lightroom catalog shares a lens profile across scans. Apply its 
 
 Save the UTC edit time in `updatedAt` for individual aliases, replacement and formatting patterns, lens decisions and lens specification overrides. Preserve it through import, automatic reuse, Undo and Redo. Leave older entries and built-in defaults undated until edited. Recomputing findings from the current rows never changes these timestamps.
 
+### Bringing an older workspace forward
+
+[Migration](../src/lib/catalogCleanup.ts) needs a recognized, non-sample catalog. Accept an exact snapshot match even after a profile rename. While the catalog has no linked profile, also check legacy profiles whose name matches the original `.lrcat` filename. Skip this inference when another linked catalog uses that name. Preview each saved scope against all rows, including the original body and date bounds. Require matches on at least two distinct, non-placeholder body serials per inferred profile. A photographer could still have used the same bodies in two identically named catalogs. Keep weaker matches available for manual reuse.
+
+Merge matching scopes from inferred profiles, drop unmatched rows from those profiles and keep all scopes from exact matches. Use the same merge for a workspace replacement preview when the catalog is already open. On catalog import the session stages the new tables, checks for concurrent cleanup edits and saves under the workspace lock. Roll back the workspace if saving the cache fails. If migration cannot be saved during a cache restore, open the cached data with the original settings. Temporary recovery keeps migration in memory until the user saves.
+
 ## Sharing lens specifications
 
 An identification answers which lens was used on this camera in this catalog. A [specification](analytics-semantics.md#optical-specifications) describes that model across the workspace. Store the latter separately in `lensSpecs` so changing bodies, splitting dates or opening another catalog does not duplicate or lose the definition.

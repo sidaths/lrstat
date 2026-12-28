@@ -433,6 +433,8 @@ panel opens **All groups**.
 
 Import the updated `.lrcat` as usual. LRStat recognizes a catalog by a local hash of its Lightroom identifier. New photos pick up existing lens choices when their recorded camera, lens, body and dates match the saved scope. Renaming the file is fine. Copies that retain the same Lightroom identifier share decisions. Other cleanup rules and lens specifications already apply across the workspace.
 
+For an older workspace, open it and import your original `.lrcat` once. LRStat can link an earlier profile by an exact snapshot match or, on first identification, the same catalog filename and matching reports from at least two distinct camera serials. You can still use **Reuse decisions** for profiles with less evidence.
+
 Workspace saves and exports automatically combine recognized versions into one profile per catalog. LRStat keeps compatible choices and drops ambiguous assignments. Cleanup shows the last edit time for rules, decisions and specifications changed here. Older entries can be undated.
 
 Keep your workspace JSON alongside your snapshots. A downloaded `.lrstat` carries the catalog identifier when available, while your decisions stay in the workspace. With no catalog identifier, an exact snapshot can still reconnect to its own profile. Use **Reuse decisions** to review choices from a different or unrecognized catalog. See [lens identification](docs/analytics-semantics.md#lens-identification) for the evidence behind each match.

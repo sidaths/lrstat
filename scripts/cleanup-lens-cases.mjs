@@ -138,6 +138,80 @@ export function registerLensTests({
     assert.deepEqual(await readWorkspace(page), saved);
   });
 
+  test('consolidating earlier lens profiles is atomic with catalog import and survives export', async t => {
+    const page = await openApp(t);
+    const name = 'Archive.lrcat';
+    const catalogId = 'f'.repeat(64);
+    const file = snapshot('New scan.lrstat', 3, {
+      camera_raw: [camera, camera, camera], lens_raw: [reported, reported, reported], camera_sn: ['A', 'B', 'A'],
+    }, { schemaVersion: 2, sourceFileName: name, catalogId, ingestedAt: '2026-01-10T12:00:00.000Z' });
+    const decisions = ['A', 'B', 'Missing'].map(body => ({
+      id: body, cameraRaw: camera, lensRaw: reported, body, model: 'My prime', enabled: true,
+    }));
+    const profiles = ['a', 'b'].map(id => ({ name, snapshotId: id.repeat(64), decisions }));
+    const importWorkspace = async () => {
+      await page.locator('input[accept*=".json"]').setInputFiles({
+        name: 'Old.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ lensProfiles: profiles })),
+      });
+      await confirmWorkspaceReplacement(page);
+    };
+    await importWorkspace();
+    const before = await readWorkspace(page);
+    assert.deepEqual(before.lensProfiles, profiles);
+    await page.evaluate(async () => {
+      const { localSnapshotStore } = await import('/src/lib/snapshotStore.ts');
+      const save = localSnapshotStore.saveSnapshot;
+      localSnapshotStore.saveSnapshot = async () => {
+        localSnapshotStore.saveSnapshot = save;
+        throw new Error('Simulated cache failure');
+      };
+    });
+    await selectFile(page, file);
+    await page.getByRole('alert').filter({ hasText: 'Couldn’t open New scan.lrstat.' }).waitFor();
+    assert.deepEqual(await readWorkspace(page), before);
+    await page.getByRole('button', { name: 'Close dialog' }).click();
+    await selectFile(page, file);
+    await checkCatalogItems(page, name, 3);
+    await page.getByRole('link', { name: 'Cleanup Rules', exact: true }).click();
+    const panel = await openLenses(page);
+    await button(panel, 'Decisions (2)').click();
+    const saved = await readWorkspace(page);
+    assert.equal(saved.lensProfiles.length, 1);
+    assert.equal(saved.lensProfiles[0].catalogId, catalogId);
+    assert.deepEqual(saved.lensProfiles[0].decisions, decisions.slice(0, 2));
+    await button(page, 'More actions').click();
+    const download = page.waitForEvent('download');
+    await page.getByRole('menuitem', { name: 'Export Workspace' }).click();
+    assert.deepEqual(JSON.parse(await readFile(await (await download).path())).lensProfiles, saved.lensProfiles);
+    // Restoring the old settings after opening the scan takes the same path.
+    await importWorkspace();
+    await button(panel, 'Decisions (2)').waitFor();
+    assert.deepEqual((await readWorkspace(page)).lensProfiles, saved.lensProfiles);
+
+    // A cache can predate the restored workspace. A quota failure during
+    // automatic migration must leave both the cache and original usable.
+    await page.evaluate(old => {
+      localStorage.setItem('lrstat.workspace.v1', JSON.stringify(old));
+      sessionStorage.setItem('failMigration', 'once');
+    }, before);
+    await page.addInitScript(() => {
+      const set = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, value) {
+        if (key === 'lrstat.workspace.v1' && sessionStorage.getItem('failMigration')) {
+          sessionStorage.removeItem('failMigration');
+          throw new DOMException('Simulated quota failure', 'QuotaExceededError');
+        }
+        return set.call(this, key, value);
+      };
+    });
+    await page.reload();
+    await checkCatalogItems(page, name, 3);
+    assert.deepEqual(await readWorkspace(page), before);
+    await page.reload();
+    await checkCatalogItems(page, name, 3);
+    assert.deepEqual((await readWorkspace(page)).lensProfiles, saved.lensProfiles);
+  });
+
   test('Cleanup distinguishes same-name lens sources by the saved snapshot details', async t => {
     const page = await openApp(t, '', { locale: 'en-US', timezoneId: 'UTC' });
     const catalogName = 'Studio Archive.lrcat';

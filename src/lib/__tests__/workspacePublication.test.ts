@@ -409,3 +409,32 @@ it('saves and exports one catalog profile while preserving unrelated data and th
   write.rollback();
   expect(read()).toBe(original);
 });
+
+it('migrates only linked records and allows a second tab to finish the same migration', () => {
+  const { set, read } = storage();
+  const old = { name: 'Library.lrcat', snapshotId: 'a'.repeat(64), decisions: [] };
+  const other = { ...old, name: 'Other', snapshotId: 'b'.repeat(64), extra: 1 };
+  const broken = { snapshotId: 'c'.repeat(64), decisions: null };
+  const raw = { ...createDefaultWorkspace(), lensProfiles: [old, other, broken], lensSpecs: [{ unsupported: 1 }] };
+  set(JSON.stringify(raw));
+  const base = workspaceWrite().current;
+  const linked = { ...old, snapshotId: 'd'.repeat(64), catalogId: 'f'.repeat(64) };
+  const next = { ...base, lensProfiles: [linked, base.lensProfiles![1]] };
+  const latest = { ...raw, theme: 'dark' };
+  set(JSON.stringify(latest));
+  const first = workspaceWrite();
+  first.saveMigratedProfiles(base, next);
+  const saved = read();
+  expect(JSON.parse(saved)).toEqual({ ...latest, lensProfiles: [linked, other, broken] });
+  const second = workspaceWrite();
+  second.saveMigratedProfiles(base, next);
+  second.rollback();
+  expect(read()).toBe(saved);
+  first.rollback();
+  expect(JSON.parse(read())).toEqual(latest);
+
+  latest.cleanupRules.camera.aliases = [];
+  set(JSON.stringify(latest));
+  expect(() => workspaceWrite().saveMigratedProfiles(base, next)).toThrow(/another tab/);
+  expect(JSON.parse(read())).toEqual(latest);
+});

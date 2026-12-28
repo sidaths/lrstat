@@ -29,6 +29,11 @@ function checkBase(expected: unknown, current: unknown, message = changed) {
   if (JSON.stringify(expected) !== JSON.stringify(current)) throw new Error(message);
 }
 
+export function sameCleanupInputs(before: WorkspaceConfig, after: WorkspaceConfig) {
+  const inputs = (workspace: WorkspaceConfig) => [workspace.cleanupRules, workspace.lensProfiles, workspace.lensSpecs];
+  return JSON.stringify(inputs(before)) === JSON.stringify(inputs(after));
+}
+
 // Reuse chart configs across tab notifications and saves. Chart queries and
 // table paging depend on their identity even when an unrelated board changed.
 export function syncPreferences(previous: WorkspaceConfig, latest: WorkspaceConfig): WorkspaceConfig {
@@ -103,10 +108,39 @@ export function workspaceWrite() {
       throw new Error('This workspace contains unreadable selections. Export it before replacing them.');
     }
   }
+  function persist(json: string) {
+    try {
+      localStorage.setItem(WORKSPACE_STORAGE_KEY, json);
+      written = json;
+    } catch {
+      throw new Error(unavailable);
+    }
+    return json;
+  }
   return {
     original,
     current,
     checkSave,
+    saveMigratedProfiles(base: WorkspaceConfig, next: WorkspaceConfig) {
+      // The candidate already materialized all three inputs. Another tab
+      // may have made the same migration during this scan.
+      if (localStorage.getItem(WORKSPACE_STORAGE_KEY) !== original) throw new Error(changed);
+      if (sameCleanupInputs(restoreWorkspace(next), current)) return;
+      if (!sameCleanupInputs(restoreWorkspace(base), current)) throw new Error(changed);
+
+      // An automatic migration owns only the linked profiles. Preserve
+      // unrelated records even when this app could not read their schema.
+      const raw = parsed.lensProfiles ?? [];
+      const originals = new Map(raw.map(p => [p?.snapshotId, p]));
+      const valid = new Map(normalizeLensProfiles(raw, 'restore').map(p => [p.snapshotId, p]));
+      const profiles = next.lensProfiles?.map(p => {
+        const previous = valid.get(p.snapshotId);
+        if (!previous && originals.has(p.snapshotId)) throw new Error('Cannot replace an unreadable lens profile.');
+        return previous && JSON.stringify(previous) === JSON.stringify(p) ? originals.get(p.snapshotId)! : p;
+      }) ?? [];
+      const unreadable = raw.filter(p => !valid.has(p?.snapshotId));
+      persist(JSON.stringify({ ...parsed, lensProfiles: [...profiles, ...unreadable] }));
+    },
     exportConfig() {
       assertDashboardsReadable(parsed, current);
       const { savedCharts: _legacy, ...extra } = parsed;
@@ -157,13 +191,7 @@ export function workspaceWrite() {
         }
         if (localStorage.getItem(WORKSPACE_STORAGE_KEY) !== original) throw new Error(STALE_REPLACEMENT);
       }
-      try {
-        localStorage.setItem(WORKSPACE_STORAGE_KEY, json);
-        written = json;
-      } catch {
-        throw new Error(unavailable);
-      }
-      return json;
+      return persist(json);
     },
     rollback() {
       if (written !== undefined) {
