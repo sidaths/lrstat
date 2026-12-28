@@ -1,3 +1,4 @@
+import { chartCard, chartViewLabels, chooseChartView, clickChartAction, previewChart } from './browser/chart-toolbar.mjs';
 import { selectPreset } from './explorer-preset.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -252,10 +253,10 @@ function checkSnapshot(bytes, { hasHistory = true, hasXmp = true, hasMaskTypes =
     ['Landscape', 6000, 4000, 1.5, 24]);
 }
 
-async function download(page, name) {
+async function downloadExplorerCsv(page) {
   const [file] = await Promise.all([
     page.waitForEvent('download'),
-    page.getByRole('button', { name, exact: true }).click(),
+    clickChartAction(previewChart(page), 'Download underlying data as CSV'),
   ]);
   return readFile(await file.path());
 }
@@ -437,7 +438,7 @@ async function checkCatalog(page, {
   await info.getByRole('button', { name: 'Close', exact: true }).click();
   const bytes = await snapshotBytes(page);
   const csvRows = async () => {
-    const csv = await download(page, 'Download underlying data as CSV');
+    const csv = await downloadExplorerCsv(page);
     return csv.toString().trim().split(/\r?\n/);
   };
   const header = 'x_value,series,metric_value,row_count,count_unit,eligible_count,denominator_count,denominator_scope';
@@ -491,7 +492,7 @@ async function checkCatalog(page, {
   assert.equal(await bar.getByRole('checkbox', { name: clockName }).count(), 0);
   assert.equal(await bar.getByRole('checkbox', { name: copiesName }).count(), 0);
 
-  await page.getByRole('button', { name: 'Open Videos per Year by Camera Model in Chart Explorer' }).click();
+  await clickChartAction(chartCard(page, 'Videos per Year by Camera Model'), 'Open Videos per Year by Camera Model in Chart Explorer');
   assert.deepEqual(await csvRows(), [
     header,
     '"1904","Unknown",1,1,videos,,,',
@@ -737,18 +738,24 @@ test('a read-only Lightroom catalog survives import, cache restore and snapshot 
   await fresh.getByText('Share within each exposure program · 1 of 3 entries with both readings').waitFor();
   await modes.getByRole('button', { name: 'Metering' }).click();
   await fresh.getByText('Share within each metering mode · 2 of 3 entries with both readings').waitFor();
-  await fresh.getByRole('button', { name: 'Open Exposure Compensation at Capture in Chart Explorer' }).click();
-  const csv = await download(fresh, 'Download underlying data as CSV');
+  await clickChartAction(chartCard(fresh, 'Exposure Compensation at Capture'), 'Open Exposure Compensation at Capture in Chart Explorer');
+  const exposureViewport = fresh.viewportSize();
+  await fresh.setViewportSize({ ...exposureViewport, width: 390 });
+  await previewChart(fresh).getByRole('button', { name: 'Chart actions', exact: true }).waitFor();
+  const csv = await downloadExplorerCsv(fresh);
   assert.match(csv.toString(), /"Center-weighted average","Positive EV",100,1,photos/);
   assert.match(csv.toString(), /"Pattern","Negative EV",100,1,photos/);
+  await fresh.setViewportSize(exposureViewport);
   await fresh.goBack();
   await modes.locator('button[aria-pressed="true"]').filter({ hasText: 'Metering' }).waitFor();
   await fresh.getByRole('link', { name: 'Develop & AI' }).click();
   await fresh.getByRole('heading', { name: 'Saved Develop Tools', exact: true }).waitFor();
   await fresh.getByText('2 of 3 still photos fully read', { exact: false }).waitFor();
-  const tools = fresh.getByRole('group', { name: 'Tool use view' });
-  const times = fresh.getByRole('group', { name: 'Edit time view' });
-  await tools.getByRole('button', { name: 'Table' }).click();
+  const tools = chartCard(fresh, 'Recorded Develop Tool Use by Capture Year');
+  const times = chartCard(fresh, 'Estimated Edit Time');
+  assert.deepEqual(await chartViewLabels(tools), ['Chart', 'Table']);
+  assert.deepEqual(await chartViewLabels(times), ['By cutoff', 'By year', 'Table']);
+  await chooseChartView(tools, 'Table');
   const toolTable = fresh.getByRole('table', { name: 'Recorded Develop Tool Use by Capture Year' });
   await toolTable.getByRole('button', { name: 'Sort by Exposure', exact: true }).waitFor();
   assert.equal(await toolTable.getByText('Sharpening').count(), 0);
@@ -764,9 +771,9 @@ test('a read-only Lightroom catalog survives import, cache restore and snapshot 
   await toolTable.getByRole('button', { name: 'Sort by Sharpening', exact: true }).waitFor();
   assert.equal(await exposureFilter.getAttribute('aria-label'), 'Filter Exposure');
   assert.ok(await toolTable.getByRole('rowheader').count());
-  await times.getByRole('button', { name: 'By year' }).click();
+  await chooseChartView(times, 'By year');
   await fresh.getByText(/at the 120 s cutoff.*Grouped by capture year/).waitFor();
-  await times.getByRole('button', { name: 'Table' }).click();
+  await chooseChartView(times, 'Table');
   const cuts = fresh.getByRole('table', { name: 'Estimated Edit Time', exact: true });
   assert.deepEqual(await cuts.locator('tbody tr').nth(1).locator('td').allTextContents(), ['1m 30s', '1m 30s', '1', '2']);
   const years = fresh.getByRole('table', { name: 'Edit time by capture year', exact: true });

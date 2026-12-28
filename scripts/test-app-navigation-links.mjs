@@ -1,3 +1,4 @@
+import { chartCard, chartViews, chooseChartView, clickChartAction, getChartAction, previewChart, selectedChartView } from './browser/chart-toolbar.mjs';
 import { holdWorkspaceLock } from './workspace-lock.mjs';
 import { selectPreset } from './explorer-preset.mjs';
 import { readFile } from 'node:fs/promises';
@@ -27,7 +28,7 @@ test('Gear lens spec links keep unknown secondary values visible', async t => {
     ['Prime vs. Zoom', 'lens_type', 'lens_speed_class'],
     ['Lens Speed Class', 'lens_speed_class', 'lens_type'],
   ]) {
-    await button(page, `Open ${title} in Chart Explorer`).click();
+    await clickChartAction(chartCard(page, `${title}`), `Open ${title} in Chart Explorer`);
     await active(page, 'Chart Explorer');
     const params = new URLSearchParams(hash(page).split('?')[1]);
     assert.equal(params.get('e.x'), category);
@@ -73,14 +74,14 @@ for (const [tab, title, fixedX, fixedY] of [
     assert.equal(source.ys.length, fixedY);
     assert.ok(source.cells.length < fixedX * fixedY);
 
-    await button(page, `Open ${title} in Chart Explorer`).click();
+    await clickChartAction(chartCard(page, `${title}`), `Open ${title} in Chart Explorer`);
     const explorer = page.locator('.explorer-layout .chart-host');
     assert.deepEqual(await readHeatmap(explorer), source);
     await page.reload();
     assert.deepEqual(await readHeatmap(explorer), source);
 
     const [file] = await Promise.all([
-      page.waitForEvent('download'), button(page, 'Download underlying data as CSV').click(),
+      page.waitForEvent('download'), clickChartAction(previewChart(page), 'Download underlying data as CSV'),
     ]);
     const csv = (await readFile(await file.path(), 'utf8')).trim().split('\n').slice(1);
     assert.deepEqual(csv.map(row => row.split(',').slice(0, 4).join(',')),
@@ -99,7 +100,7 @@ for (const [tab, title, fixedX, fixedY] of [
 for (const title of ['File Formats', 'Pick Rate by Camera Model']) {
   test(`Culling ${title} can switch to a heatmap immediately after opening Explorer`, async t => {
     const page = await start(t, '#/culling?sample=1');
-    await button(page, `Open ${title} in Chart Explorer`).click();
+    await clickChartAction(chartCard(page, `${title}`), `Open ${title} in Chart Explorer`);
     await page.locator('#exp-chart-type').click();
     await page.getByRole('option', { name: '2D Heatmap', exact: true }).click();
     assert.match(await page.locator('#exp-y-dim').innerText(), /Month of Year/);
@@ -165,7 +166,7 @@ test('Explorer remembers median choices in history and saved cards', async t => 
   assert.doesNotMatch(hash(page), /e\.median/);
   await openDashboard(page, 'My charts');
   await expectLine('y', true);
-  await button(page, 'Open Monthly exposure in Chart Explorer').click();
+  await clickChartAction(chartCard(page, 'Monthly exposure'), 'Open Monthly exposure in Chart Explorer');
   assert.equal(await iso.isChecked(), true);
   assert.equal(hash(page), saved);
   await selectPreset(page, 'Pick Rate by Lens');
@@ -359,7 +360,7 @@ test('Built-in chart save notices restart, pause for hover and focus, and respec
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   const title = 'Shots per Year by Camera Model';
   const boardName = 'Analysis and charts for our complete travel photo archive';
-  const add = button(page, `Add ${title} to dashboard`);
+  const add = () => clickChartAction(chartCard(page, title), `Add ${title} to dashboard`);
   const dialog = page.getByRole('dialog', { name: 'Add to dashboard' });
   const toast = page.locator('.info-toast');
   const message = toast.getByRole('status').filter({ hasText: `Saved to ${boardName}.` });
@@ -367,13 +368,13 @@ test('Built-in chart save notices restart, pause for hover and focus, and respec
   const dismiss = button(toast, 'Dismiss notification');
   const ring = toast.locator('.info-toast-progress');
   const save = async () => {
-    await add.click();
+    await add();
     await button(dialog, 'Add card').click();
     await dialog.waitFor({ state: 'hidden' });
     await message.waitFor();
   };
 
-  await add.click();
+  await add();
   await button(dialog, 'Create dashboard…').click();
   const manager = page.getByRole('dialog', { name: 'Dashboard Manager' });
   await manager.getByLabel('Dashboard name').fill(boardName);
@@ -496,7 +497,7 @@ test('a chart save at a docked filter summary keeps the summary clear and links 
   const page = await start(t, '#/overview?sample=1&y=2023');
   const pin = button(page, 'Pin filter summary');
   if (await pin.getAttribute('aria-pressed') !== 'true') await pin.click();
-  const add = button(page, 'Add Shots per Year by Camera Model to dashboard');
+  const add = await getChartAction(chartCard(page, 'Shots per Year by Camera Model'), 'Add Shots per Year by Camera Model to dashboard');
   await add.scrollIntoViewIfNeeded();
   await add.click();
   const dialog = page.getByRole('dialog', { name: 'Add to dashboard' });
@@ -1330,7 +1331,7 @@ test('keyword shares carry the same population to Explorer, CSV and the Board', 
   assert.deepEqual(expected.slice(-2), ['% within year', 'Keyword assignments']);
   const values = await row.locator('td').allTextContents();
   const [file] = await Promise.all([
-    page.waitForEvent('download'), button(page, 'Download underlying data as CSV').click(),
+    page.waitForEvent('download'), clickChartAction(previewChart(page), 'Download underlying data as CSV'),
   ]);
   const [header, first] = (await readFile(await file.path(), 'utf8')).trim().split(/\r?\n/);
   const fields = header.split(',');
@@ -1367,7 +1368,7 @@ test('Explorer metadata survives a share link, CSV export and a saved Board card
   const values = await copyRow.getByRole('cell').allTextContents();
   assert.equal(values.at(-1), '53');
   const [file] = await Promise.all([
-    page.waitForEvent('download'), button(page, 'Download underlying data as CSV').click(),
+    page.waitForEvent('download'), clickChartAction(previewChart(page), 'Download underlying data as CSV'),
   ]);
   const csv = await readFile(await file.path(), 'utf8');
   assert.ok(csv.split('\n').includes(`"Virtual Copy","Total",${values.at(-2)},53,photos,,53,group`));
@@ -1540,8 +1541,8 @@ test('a Quick Preset replaces the whole chart only after confirmation', async t 
   const width = button(page, 'Saved card width');
   const height = button(page, 'Saved card height');
   const dialog = page.getByRole('dialog', { name: 'Replace unsaved chart?' });
-  const showTable = button(page, 'Show underlying data table');
-  const hideTable = button(page, 'Hide underlying data table');
+  const chart = previewChart(page);
+  const data = page.getByRole('table', { name: 'Underlying data', exact: true });
   const rate = page.getByRole('group', { name: 'Culling rate' });
 
   await editor.getByRole('tab', { name: 'Lens picks' }).click();
@@ -1553,7 +1554,7 @@ test('a Quick Preset replaces the whole chart only after confirmation', async t 
   await page.getByRole('option', { name: '2/3 Width', exact: true }).click();
   await height.click();
   await page.getByRole('option', { name: 'Full Height', exact: true }).click();
-  await showTable.click();
+  await clickChartAction(chart, 'Show underlying data table');
   const previous = hash(page);
   const checkDraft = async () => {
     assert.equal(hash(page), previous);
@@ -1563,7 +1564,7 @@ test('a Quick Preset replaces the whole chart only after confirmation', async t 
     assert.equal(await title.inputValue(), 'My camera and lens chart');
     assert.equal(await width.innerText(), '2/3 Width');
     assert.equal(await height.innerText(), 'Full Height');
-    await hideTable.waitFor();
+    await data.waitFor();
   };
 
   await selectPreset(page, 'Photo Locations');
@@ -1585,7 +1586,7 @@ test('a Quick Preset replaces the whole chart only after confirmation', async t 
   assert.equal(await title.inputValue(), '');
   assert.equal(await width.innerText(), '1/2 Width');
   assert.equal(await height.innerText(), '1/2 Height');
-  await showTable.waitFor();
+  await data.waitFor({ state: 'hidden' });
   const params = new URLSearchParams(hash(page).split('?')[1]);
   assert.equal(params.get('y'), '2025-2026');
   assert.equal(params.get('e.view'), '1');
@@ -1631,7 +1632,8 @@ test('switching a preset view and saving edits both allow loading a preset witho
   const dialog = page.getByRole('dialog', { name: 'Replace unsaved chart?' });
   const editor = page.getByRole('tablist', { name: 'Edit view' });
   const selectedTab = name => editor.getByRole('tab', { name, selected: true, exact: true }).waitFor();
-  const preview = page.getByRole('group', { name: 'Chart view' });
+  const chart = previewChart(page);
+  const preview = chartViews(chart);
   const rate = page.getByRole('group', { name: 'Culling rate' });
   const selectedPreset = page.locator('.preset-list').getByRole('button', {
     name: 'Photo Locations', pressed: true, exact: true,
@@ -1639,11 +1641,11 @@ test('switching a preset view and saving edits both allow loading a preset witho
 
   await selectPreset(page, 'Photo Locations');
   await selectedTab('World Map');
-  await button(preview, 'Country Table').click();
+  await chooseChartView(chart, 'Country Table');
   await selectedTab('Country Table');
   await page.getByRole('columnheader', { name: 'Country', exact: true }).waitFor();
   await selectedPreset.waitFor();
-  await button(preview, 'City Treemap').click();
+  await chooseChartView(chart, 'City Treemap');
   await selectedTab('City Treemap');
   assert.equal(await button(page, 'Chart Type').innerText(), 'Treemap');
   await selectPreset(page, 'Pick Rate by Lens');
@@ -1655,7 +1657,7 @@ test('switching a preset view and saving edits both allow loading a preset witho
   await button(rate, '3★+').click();
   await button(page, 'Add view').click();
   await selectedTab('View 2');
-  await button(preview, 'View 1').click();
+  await chooseChartView(chart, 'View 1');
   await selectedTab('View 1');
   const title = 'Saved lens ratings';
   await page.getByRole('textbox', { name: 'Card title' }).fill(title);
@@ -1681,7 +1683,7 @@ test('Back restores the preset warning only for entries with unsaved changes', a
   await link(page, 'Chart Explorer').click();
   await selectPreset(page, 'Photo Locations');
   await button(dialog, 'Load preset').click();
-  await button(page, 'World Map').waitFor();
+  await selectedChartView(previewChart(page), 'World Map').waitFor();
   await page.goBack();
   await draft.waitFor();
   assert.equal(hash(page), edited);
@@ -1690,11 +1692,11 @@ test('Back restores the preset warning only for entries with unsaved changes', a
   assert.equal(await button(dialog, 'Keep editing').and(page.locator(':focus')).count(), 1);
   await page.goForward();
   await dialog.waitFor({ state: 'hidden' });
-  await button(page, 'World Map').waitFor();
+  await selectedChartView(previewChart(page), 'World Map').waitFor();
   await selectPreset(page, 'Shooting Rhythm');
-  await button(page, 'Day × Hour').waitFor();
+  await selectedChartView(previewChart(page), 'Day × Hour').waitFor();
   await page.goBack();
-  await button(page, 'World Map').waitFor();
+  await selectedChartView(previewChart(page), 'World Map').waitFor();
   await selectPreset(page, 'Pick Rate by Lens');
   await page.getByRole('group', { name: 'Culling rate' }).waitFor();
 });
@@ -1803,7 +1805,7 @@ test('Changing Metric keeps the most frequent cameras until the sort changes', a
     await button(page, control).click();
     await page.getByRole('option', { name: option, exact: true }).click();
   };
-  await button(page, 'Show underlying data table').click();
+  await clickChartAction(previewChart(page), 'Show underlying data table');
   const table = page.getByRole('region', { name: 'Underlying data' });
   const cameras = table.locator('tbody td:first-child');
   await cameras.first().waitFor();
@@ -1867,7 +1869,7 @@ test('Series Order rearranges focal ranges without changing cameras, percentages
   await openDashboard(page, 'My charts');
   const card = page.locator('section.card').filter({ has: page.getByRole('heading', { name: 'Focal ranges' }) });
   assert.deepEqual(await stack(card.locator('.chart-host'), '151–200 mm'), reversed);
-  await button(card, 'Open Focal ranges in Chart Explorer').click();
+  await clickChartAction(card, 'Open Focal ranges in Chart Explorer');
   await choose('Ascending');
   assert.deepEqual(await stack(plot, '0–14 mm'), original);
   assert.doesNotMatch(hash(page), /e\.series=/);
@@ -1877,10 +1879,10 @@ test('focal coverage names the overlapping unit in the chart, table and CSV', as
   const page = await start(t, '#/explorer?sample=1');
   await selectPreset(page, 'Focal Coverage by Camera');
   await page.getByText(/Each bar shows the share of focal band memberships/).waitFor();
-  await button(page, 'Show underlying data table').click();
+  await clickChartAction(previewChart(page), 'Show underlying data table');
   await page.getByRole('columnheader', { name: 'Focal band memberships' }).waitFor();
   const [download] = await Promise.all([
-    page.waitForEvent('download'), button(page, 'Download underlying data as CSV').first().click(),
+    page.waitForEvent('download'), clickChartAction(previewChart(page), 'Download underlying data as CSV'),
   ]);
   const [, ...lines] = (await readFile(await download.path(), 'utf8')).trim().split(/\r?\n/);
   const cameras = new Map();

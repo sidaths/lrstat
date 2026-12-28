@@ -122,7 +122,12 @@ export function DashboardActionDialog({
         const invoker = trigger ?? previousFocus.current;
         if (invoker instanceof HTMLElement && invoker.isConnected && !el.isConnected &&
             (document.activeElement === document.body || document.activeElement === previousFocus.current)) {
-          invoker.focus({ preventScroll: true });
+          // A resize can move Add to dashboard between the direct and compact
+          // controls while this dialog owns focus.
+          const replacement = invoker.hidden && invoker.closest('.chart-actions')?.querySelector<HTMLButtonElement>(
+            '.chart-actions-trigger:not([hidden]), .chart-action-direct[aria-haspopup="dialog"]:not([hidden]):enabled',
+          );
+          (replacement || invoker).focus({ preventScroll: !replacement });
         }
       });
     };

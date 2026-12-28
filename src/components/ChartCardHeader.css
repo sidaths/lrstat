@@ -1,0 +1,196 @@
+.card-header.chart-card-header {
+  --chart-action-size: 30px;
+  --chart-action-gap: 4px;
+  --chart-header-gap: 12px;
+  --chart-block-gap: 6px;
+  --chart-action-inset: 0px;
+  --chart-toolbar-gap: 6px;
+  --chart-view-height: 29px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-auto-rows: max-content;
+  gap: 0 var(--chart-header-gap);
+  align-items: start;
+}
+
+.chart-card-header:not([data-tools-below]):has(> .card-toolbar > :not(:empty)) {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+}
+
+.chart-card-header > .card-title {
+  display: flex;
+  align-items: center;
+  min-block-size: calc(var(--chart-action-size) - 2 * var(--chart-action-inset));
+}
+
+.chart-header-context {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  display: grid;
+  row-gap: 6px;
+  margin-block-start: var(--chart-block-gap);
+}
+
+.chart-header-context:empty { display: none; }
+.chart-header-context > .card-subtitle { grid-row: auto; }
+
+.chart-card-header > .card-toolbar {
+  grid-column: 2;
+  grid-row: 1;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: end;
+  justify-self: end;
+  align-self: center;
+  gap: var(--chart-toolbar-gap);
+  max-inline-size: 100%;
+  min-inline-size: 0;
+}
+
+.chart-card-header[data-tools-below] > .card-toolbar {
+  grid-column: 1 / -1;
+  grid-row: 3;
+  margin-block-start: var(--chart-block-gap);
+}
+
+.chart-card-header > .card-toolbar:empty,
+.chart-card-header > .card-toolbar:has(> .chart-header-options:only-child:empty) {
+  display: none;
+}
+
+.chart-header-options,
+.chart-header-option-size {
+  display: flex;
+  align-items: center;
+  gap: var(--chart-toolbar-gap);
+  inline-size: max-content;
+}
+
+.chart-header-options {
+  flex: none;
+  flex-wrap: wrap;
+  justify-content: end;
+  max-inline-size: 100%;
+  min-inline-size: 0;
+}
+
+.chart-header-options:empty { display: none; }
+
+/* In Explorer a rate switch and minimum can use nearly the entire row.
+   Keep them together and give the picker a new line before its label
+   shrinks to just a couple of letters. */
+.chart-card-header[data-tools-below] > .card-toolbar:has(.chart-view-picker) {
+  flex-wrap: wrap;
+  inline-size: 100%;
+}
+
+.chart-card-header[data-tools-below] .chart-view-control:has(.chart-view-picker) {
+  display: flex;
+  justify-content: end;
+  flex: 1 1 100px;
+  max-inline-size: max-content;
+}
+
+.chart-card-header .chart-population-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: end;
+  gap: var(--chart-toolbar-gap);
+}
+
+.chart-card-header > .card-actions {
+  grid-column: -2 / -1;
+  grid-row: 1;
+  align-self: start;
+  margin-block: calc(-1 * var(--chart-action-inset));
+}
+
+.chart-view-control { flex: 0 1 auto; min-inline-size: 0; }
+.chart-view-control > .chart-picker { max-inline-size: 100%; }
+
+.chart-card-header :is(.chart-view-switch, .chart-view-tabs-size) {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 4px;
+  max-inline-size: none;
+  padding: 2px;
+  overflow: visible;
+}
+
+.chart-card-header :is(.chart-view-switch > button, .chart-view-tabs-size > span) {
+  flex: none;
+  min-block-size: calc(var(--chart-view-height) - 6px);
+  padding: 3px 9px;
+  border: 1px solid transparent;
+  font-size: 12px;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.chart-header-sizes {
+  position: absolute;
+  inline-size: 0;
+  block-size: 0;
+  visibility: hidden;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.chart-header-title-size {
+  display: block;
+  inline-size: max-content;
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.chart-header-title-size::before { content: attr(data-title); }
+
+:is(.chart-view-picker-size, .chart-minimum-width) {
+  display: grid;
+  inline-size: max-content;
+  min-inline-size: 64px;
+  padding-inline-end: 39px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+:is(.chart-view-picker-size, .chart-minimum-width) > span { grid-area: 1 / 1; }
+
+.chart-mode-width {
+  display: inline-flex;
+  gap: 2px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.chart-mode-width > span { padding-inline: 9px; }
+
+.chart-unrated-width {
+  padding-inline-end: 42px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+@media (pointer: coarse) {
+  .card-header.chart-card-header {
+    --chart-action-size: 44px;
+    --chart-header-gap: 8px;
+    --chart-action-inset: 4px;
+    --chart-block-gap: 4px;
+    --chart-view-height: 36px;
+  }
+}
+
+@container (max-width: 366px) {
+  .card-header.chart-card-header {
+    --chart-action-size: 44px;
+    --chart-header-gap: 8px;
+    --chart-action-inset: 4px;
+    --chart-block-gap: 4px;
+    --chart-view-height: 36px;
+  }
+}

@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { BookmarkPlus, Compass, Maximize2, Minimize2 } from 'lucide-react';
+import { Maximize2, Minimize2 } from 'lucide-react';
+import { chartNavigationActions, type ChartAction } from './ChartActions';
+import { ChartCardHeader } from './ChartCardHeader';
 
 // A preview can enable Save or hide the entire list between keystrokes.
 // Resolve the two ends on demand and leave ordinary Tab traversal native.
@@ -120,58 +122,22 @@ export function FullscreenButton({ isFullscreen, onToggle, title }: FullscreenBu
   );
 }
 
-export interface PanelHeaderProps {
+interface PanelHeaderProps {
   title: string;
   subtitle?: ReactNode;
   scope?: ReactNode;
   toolbar?: ReactNode;
-  cornerActions?: ReactNode;
-  onOpenInExplorer?: () => void;
-  onAddToDashboard?: (title: string, trigger: HTMLButtonElement) => void;
+  cornerActions: ReactNode;
 }
 
-/**
- * Shared panel header keeping title, toolbar controls, and corner actions aligned
- * on the first row while subtitles span the full card width below.
- */
-export function PanelHeader({
-  title,
-  subtitle,
-  scope,
-  toolbar,
-  cornerActions,
-  onOpenInExplorer,
-  onAddToDashboard,
-}: PanelHeaderProps) {
+export function PanelHeader({ title, subtitle, scope, toolbar, cornerActions }: PanelHeaderProps) {
   return (
     <div className={`card-header${toolbar ? ' has-toolbar' : ''}`}>
       <div className="card-heading">
         <h3 className="card-title">{title}</h3>
         {toolbar && <div className="card-toolbar">{toolbar}</div>}
       </div>
-      {(onOpenInExplorer || onAddToDashboard || cornerActions) && (
-        <div className="card-actions">
-          {onOpenInExplorer && (
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              onClick={onOpenInExplorer}
-              title="Open in Chart Explorer"
-              aria-label={`Open ${title} in Chart Explorer`}
-            >
-              <Compass size={14} aria-hidden="true" />
-            </button>
-          )}
-          {onAddToDashboard && (
-            <button type="button" className="btn btn-ghost btn-sm" aria-haspopup="dialog"
-              onClick={event => onAddToDashboard(title, event.currentTarget)} title="Add to dashboard"
-              aria-label={`Add ${title} to dashboard`}>
-              <BookmarkPlus size={14} aria-hidden="true" />
-            </button>
-          )}
-          {cornerActions}
-        </div>
-      )}
+      {cornerActions && <div className="card-actions">{cornerActions}</div>}
       {subtitle && <p className="card-subtitle">{subtitle}</p>}
       {scope}
     </div>
@@ -185,7 +151,10 @@ interface PanelCardProps {
   scope?: ReactNode;
   className?: string;
   headerRight?: ReactNode;
-  cornerActions?: ReactNode;
+  viewControl?: ReactNode;
+  optionReserve?: readonly ReactNode[];
+  /** Supply an empty list for chart panels with no extra commands. */
+  actions?: readonly ChartAction[];
   onOpenInExplorer?: () => void;
   onAddToDashboard?: (title: string, trigger: HTMLButtonElement) => void;
   ariaLabel?: string;
@@ -193,10 +162,6 @@ interface PanelCardProps {
   children: ReactNode;
 }
 
-/**
- * Reusable card wrapper for non-chart panels (tables, metadata summaries, rule
- * editors) providing a consistent header and top-right fullscreen button.
- */
 export function PanelCard({
   fullscreen,
   title,
@@ -204,7 +169,9 @@ export function PanelCard({
   scope,
   className = '',
   headerRight,
-  cornerActions,
+  viewControl,
+  optionReserve,
+  actions,
   onOpenInExplorer,
   onAddToDashboard,
   ariaLabel,
@@ -213,6 +180,7 @@ export function PanelCard({
 }: PanelCardProps) {
   const localFullscreen = usePanelFullscreen();
   const { panelRef, isFullscreen, toggleFullscreen } = fullscreen ?? localFullscreen;
+  const fullscreenButton = <FullscreenButton isFullscreen={isFullscreen} onToggle={toggleFullscreen} title={title} />;
 
   return (
     <section
@@ -229,24 +197,15 @@ export function PanelCard({
       aria-modal={isFullscreen || undefined}
       aria-label={ariaLabel ?? (isFullscreen ? title : undefined)}
     >
-      <PanelHeader
-        title={title}
-        subtitle={subtitle}
-        scope={scope}
-        toolbar={headerRight}
-        onOpenInExplorer={onOpenInExplorer}
-        onAddToDashboard={onAddToDashboard}
-        cornerActions={
-          <>
-            {cornerActions}
-            <FullscreenButton
-              isFullscreen={isFullscreen}
-              onToggle={toggleFullscreen}
-              title={title}
-            />
-          </>
-        }
-      />
+      {actions || viewControl || onOpenInExplorer || onAddToDashboard ? (
+        <ChartCardHeader title={title} subtitle={subtitle} scope={scope} toolbar={headerRight}
+          viewControl={viewControl} optionReserve={optionReserve}
+          actions={[...chartNavigationActions(title, onOpenInExplorer, onAddToDashboard), ...(actions ?? [])]}
+          fullscreen={fullscreenButton} />
+      ) : (
+        <PanelHeader title={title} subtitle={subtitle} scope={scope} toolbar={headerRight}
+          cornerActions={fullscreenButton} />
+      )}
       {children}
     </section>
   );

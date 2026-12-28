@@ -1,23 +1,43 @@
 import type { ReactNode } from 'react';
 import { supportsGroupSize, supportsUnratedExclusion } from '../lib/explorerRules';
 import type { ExplorerViewConfig } from '../types/photo';
-import { ExcludeUnratedToggle } from './ExcludeUnratedToggle';
-import { ThresholdSelect } from './ThresholdSelect';
+import { EXCLUDE_UNRATED_SHORT_LABEL, ExcludeUnratedToggle } from './ExcludeUnratedToggle';
+import { thresholdChoices, ThresholdSelect } from './ThresholdSelect';
 
 export type ChartPopulationPatch = Partial<Pick<ExplorerViewConfig, 'minGroupSize' | 'excludeUnrated'>>;
+
+function populationOptions(config: ExplorerViewConfig) {
+  return {
+    threshold: config.showThreshold && supportsGroupSize(config),
+    unrated: config.showExcludeUnrated && supportsUnratedExclusion(config),
+  };
+}
+
+export function ChartPopulationControlWidths({ config }: { config: ExplorerViewConfig }) {
+  const { threshold, unrated } = populationOptions(config);
+  return (
+    <>
+      {threshold && (
+        <span className="chart-minimum-width">
+          {thresholdChoices(config.minGroupSize).map(({ value, label }) => <span key={value}>Min: {label}</span>)}
+        </span>
+      )}
+      {unrated && <span className="chart-unrated-width">{EXCLUDE_UNRATED_SHORT_LABEL}</span>}
+    </>
+  );
+}
 
 export function ChartPopulationControls({ config, onChange, disabled }: {
   config: ExplorerViewConfig;
   disabled?: boolean;
   onChange: (patch: ChartPopulationPatch) => void;
 }) {
-  const threshold = config.showThreshold && supportsGroupSize(config);
-  const unrated = config.showExcludeUnrated && supportsUnratedExclusion(config);
+  const { threshold, unrated } = populationOptions(config);
   if (!threshold && !unrated) return null;
   return (
     <fieldset className="chart-population-controls" disabled={disabled}>
       {threshold && (
-        <ThresholdSelect minimum={config.minGroupSize} scatter={config.chartType === 'scatter'}
+        <ThresholdSelect onChart minimum={config.minGroupSize} scatter={config.chartType === 'scatter'}
           onChange={minGroupSize => onChange({ minGroupSize })} />
       )}
       {unrated && (

@@ -1,5 +1,6 @@
 import { toggleYearFilter } from '../../lib/dateFilters';
 import { useId, useMemo } from 'react';
+import { Compass } from 'lucide-react';
 import { ChartViewSwitch } from '../ChartViewSwitch';
 import { EChartCard } from '../EChart';
 import { PanelCard, usePanelFullscreen } from '../PanelCard';
@@ -195,7 +196,7 @@ function CropComparisonCard({
           fullscreen={fullscreen}
           title={title}
           subtitle={description}
-          headerRight={switcher}
+          viewControl={switcher}
           option={option}
           onOpenInExplorer={open}
           onAddToDashboard={onAddToDashboard?.(config)}
@@ -210,7 +211,8 @@ function CropComparisonCard({
           fullscreen={fullscreen}
           title={title}
           subtitle={`${description} Click a lens to filter.`}
-          headerRight={switcher}
+          viewControl={switcher}
+          actions={[]}
           onOpenInExplorer={open}
           onAddToDashboard={onAddToDashboard?.(config)}
         >
@@ -490,17 +492,10 @@ export function DevelopDashboard({
           loading={summary.loading}
           emptyMessage={summary.failed ? 'Unable to load retouching tool usage'
             : !summary.loading && !hasRetouchData ? 'No retouching tool usage' : undefined}
-          headerRight={
-            <button
-              type="button"
-              className="btn btn-sm"
-              aria-label="Retouch categories in Chart Explorer"
-              aria-describedby={retouchDescriptionId}
-              onClick={() => onOpenInExplorer(RETOUCH_EXPLORER_CONFIG)}
-            >
-              Retouch categories
-            </button>
-          }
+          actions={[{
+            id: 'explorer', icon: Compass, label: 'Retouch categories in Chart Explorer',
+            describedBy: retouchDescriptionId, run: () => onOpenInExplorer(RETOUCH_EXPLORER_CONFIG),
+          }]}
         />
 
         <EChartCard
@@ -517,17 +512,10 @@ export function DevelopDashboard({
           loading={summary.loading}
           emptyMessage={summary.failed ? 'Unable to load photo merge and AI enhance usage'
             : !summary.loading && !hasMergeData ? 'No photo merge or AI enhance usage' : undefined}
-          headerRight={
-            <button
-              type="button"
-              className="btn btn-sm"
-              aria-label="Merge types only in Chart Explorer"
-              aria-describedby={mergeDescriptionId}
-              onClick={() => onOpenInExplorer(MERGE_EXPLORER_CONFIG)}
-            >
-              Merge types only
-            </button>
-          }
+          actions={[{
+            id: 'explorer', icon: Compass, label: 'Merge types only in Chart Explorer',
+            describedBy: mergeDescriptionId, run: () => onOpenInExplorer(MERGE_EXPLORER_CONFIG),
+          }]}
         />
 
         <EChartCard

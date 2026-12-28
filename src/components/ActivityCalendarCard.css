@@ -1,51 +1,4 @@
-.activity-calendar-card > .card-header.has-toolbar {
-  flex: none;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
-  column-gap: 6px;
-}
-
-.activity-calendar-card > .card-header .card-heading {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 12px;
-  min-inline-size: 0;
-}
-
-.activity-calendar-card > .card-header.has-toolbar .card-title {
-  flex: 1 0 7.5rem;
-  display: flex;
-  align-items: center;
-  min-block-size: 32px;
-}
-
-.overview-activity-chart .activity-calendar-card > .card-header .card-heading {
-  column-gap: 8px;
-}
-
-.overview-activity-chart .activity-calendar-card > .card-header.has-toolbar .card-title {
-  flex: 1 1 max-content;
-}
-
-.activity-calendar-card > .card-header.has-toolbar .card-toolbar,
-.activity-calendar-panel-tools {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-
-.activity-calendar-panel-tools:empty {
-  display: none;
-}
-
-.activity-calendar-card > .card-header.has-toolbar .card-actions {
-  grid-column: 2;
-  grid-row: 1;
-  justify-self: end;
-  min-block-size: 32px;
-}
+.activity-calendar-card > .chart-card-header { flex: none; }
 
 /* Keep the active period highlighted while the pointer is still over the funnel. */
 .activity-calendar-location button.activity-calendar-filter[aria-pressed='true'] {
@@ -427,26 +380,6 @@
 }
 
 @container (max-width: 540px) {
-  /* The toolbar has its own row here. Centre the actions on wrapped titles. */
-  .activity-calendar-card > .card-header.has-toolbar {
-    align-items: center;
-  }
-
-  .activity-calendar-card > .card-header .card-heading {
-    display: contents;
-  }
-
-  .activity-calendar-card > .card-header.has-toolbar .card-title {
-    grid-column: 1;
-    grid-row: 1;
-  }
-
-  .activity-calendar-card > .card-header.has-toolbar .card-toolbar {
-    grid-column: 1 / -1;
-    grid-row: 2;
-    justify-self: stretch;
-  }
-
   .activity-calendar-measure {
     display: grid;
     grid-template-columns: auto auto auto;
@@ -461,15 +394,6 @@
 }
 
 @container (max-width: 420px) {
-  .activity-calendar-card > .card-header .card-toolbar :is(.activity-calendar-measure, .chart-view-switch) {
-    gap: 2px;
-  }
-
-  .activity-calendar-card > .card-header .card-toolbar :is(.activity-calendar-measure, .chart-view-switch) button {
-    min-block-size: 36px;
-    padding-inline: 3px;
-  }
-
   .activity-calendar-cell {
     font-size: 0.7rem;
   }

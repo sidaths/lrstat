@@ -36,7 +36,9 @@ import { atlasCountry, mapCountrySelection } from '../lib/atlasCountry';
 import { EDIT_TIME_UNAVAILABLE, editTimeNote, metricLabel } from '../lib/metricPresentation';
 import type { ExplorerChartConfig, GlobalFilters, ResolvedTheme } from '../types/photo';
 import { EChartCard } from './EChart';
-import { FullscreenButton, PanelHeader, usePanelFullscreen } from './PanelCard';
+import { FullscreenButton, usePanelFullscreen } from './PanelCard';
+import { ChartCardHeader } from './ChartCardHeader';
+import { chartNavigationActions, type ChartAction } from './ChartActions';
 import { ResetArrowIcon } from './SearchableFilterDropdown';
 import { LazyWorldMapView } from './LazyWorldMapView';
 import { MapViewportFilter } from './MapViewportFilter';
@@ -58,8 +60,10 @@ interface WorldPhotoCoverageCardProps {
   countryIssue?: string;
   title?: string;
   headerRight?: ReactNode;
+  viewControl?: ReactNode;
+  optionReserve?: readonly ReactNode[];
   scope?: ReactNode;
-  cornerActions?: ReactNode;
+  actions?: readonly ChartAction[];
   fullscreen?: ReturnType<typeof usePanelFullscreen>;
   className?: string;
   height?: number;
@@ -111,8 +115,10 @@ export function WorldPhotoCoverageCard({
   countryIssue,
   title = 'World Photo Coverage',
   headerRight,
+  viewControl,
+  optionReserve,
   scope,
-  cornerActions,
+  actions = [],
   fullscreen,
   className = 'col-12',
   height = 450,
@@ -614,32 +620,28 @@ export function WorldPhotoCoverageCard({
       aria-modal={worldCardFullscreen.isFullscreen || undefined}
       aria-label={worldCardFullscreen.isFullscreen ? title : undefined}
     >
-      <PanelHeader
+      <ChartCardHeader
         title={title}
         subtitle={worldSubtitle}
         scope={scope}
         toolbar={worldHeaderRight}
-        onOpenInExplorer={onOpenInExplorer && openInExplorer}
-        onAddToDashboard={onAddToDashboard}
-        cornerActions={
-          <>
-            {cornerActions}
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              disabled={mapPngDisabled}
-              onClick={() => void handleDownloadMapPng()}
-              title="Save map screenshot (PNG)"
-              aria-label={`Save ${title} screenshot as PNG`}
-            >
-              <Camera size={14} aria-hidden="true" />
-            </button>
-            <FullscreenButton
-              isFullscreen={worldCardFullscreen.isFullscreen}
-              onToggle={worldCardFullscreen.toggleFullscreen}
-              title={title}
-            />
-          </>
+        viewControl={viewControl}
+        optionReserve={optionReserve}
+        actions={[
+          ...chartNavigationActions(title, onOpenInExplorer && openInExplorer, onAddToDashboard),
+          ...actions,
+          {
+            id: 'png', icon: Camera, label: 'Save map as PNG',
+            ariaLabel: `Save ${title} screenshot as PNG`, tooltip: 'Save map screenshot (PNG)',
+            disabled: mapPngDisabled, run: () => void handleDownloadMapPng(),
+          },
+        ]}
+        fullscreen={
+          <FullscreenButton
+            isFullscreen={worldCardFullscreen.isFullscreen}
+            onToggle={worldCardFullscreen.toggleFullscreen}
+            title={title}
+          />
         }
       />
       <div

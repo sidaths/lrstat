@@ -25,11 +25,13 @@ it('restores each Culling measurement independently', () => {
   const html = renderToStaticMarkup(createElement(CullingDashboard, {
     ...shared, cameraRate: 'rated_3_plus_rate', lensRate: 'pick_rate',
     onChangeCameraRate: () => {}, onChangeLensRate: () => {}, onChangeExcludeUnrated: () => {},
-    cameraRateMinimum: 50, onChangeCameraRateMinimum: () => {}, onChangeLensRateMinimum: () => {},
+    cameraRateMinimum: 50, lensRateMinimum: 30, onChangeCameraRateMinimum: () => {}, onChangeLensRateMinimum: () => {},
   }));
   expect(html).toContain('Rated 3★ or Higher by Camera Model');
   expect(html).toContain('Pick Rate by Lens');
-  expect(html).toMatch(/aria-label="Camera Model threshold"[^>]*>.*<option value="50" selected=""/);
+  expect(html).toContain('aria-label="Camera Model threshold, 50+"');
+  expect(html).toContain('aria-label="Lens threshold, 30+"');
+  expect(html).toContain('aria-hidden="false">Min: 30+</span>');
 });
 
 it('shows the requested chart modes on first render', () => {

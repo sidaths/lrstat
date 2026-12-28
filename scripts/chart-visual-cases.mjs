@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { selectFile } from './browser/catalog-actions.mjs';
+import { chooseChartView, getChartPng, selectedChartView, waitForChartPng } from './browser/chart-toolbar.mjs';
 
 const card = (page, name) => page.locator('section.card').filter({
   has: page.getByRole('heading', { name, exact: true }),
@@ -125,7 +126,7 @@ async function checkHeatmapPixels(plot, theme) {
 async function checkExport(page, panel, frame, dark) {
   const [file] = await Promise.all([
     page.waitForEvent('download'),
-    panel.getByRole('button', { name: /screenshot as PNG/ }).click(),
+    (await getChartPng(panel)).click(),
   ]);
   const ctx = await decodePng(page, await readFile(await file.path()));
   const image = await panel.locator('.chart-host').evaluate(async (host, { ctx, dark }) => {
@@ -488,12 +489,12 @@ export function registerChartVisualTests(openApp, snapshot) {
     const page = await openApp(t, '#/gear?sample=1', { viewport: { width: 390, height: 844 } });
     const panel = card(page, 'Top Lenses');
     const plot = panel.locator('.chart-host');
-    const breakdown = panel.getByRole('group', { name: 'Top lenses breakdown' });
     for (const width of [390, 1320]) {
       await page.setViewportSize({ width, height: 844 });
       for (const mode of ['Camera', 'Focal range']) {
-        await breakdown.getByRole('button', { name: mode, exact: true }).click();
-        await panel.getByTitle('Save chart screenshot (PNG)').and(page.locator(':enabled')).waitFor();
+        await chooseChartView(panel, mode);
+        await selectedChartView(panel, mode).waitFor();
+        await waitForChartPng(panel);
         const frame = await painted(plot);
         const legend = await plot.evaluate(async el => {
           const { echarts } = await import('/src/lib/echartsCore.ts');
@@ -531,7 +532,7 @@ export function registerChartVisualTests(openApp, snapshot) {
       try {
         const [file] = await Promise.all([
           page.waitForEvent('download'),
-          panel.getByRole('button', { name: /screenshot as PNG/ }).click(),
+          (await getChartPng(panel)).click(),
         ]);
         const png = await readFile(await file.path());
         const labels = await capture.evaluate(({ paints }, height) =>

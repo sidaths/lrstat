@@ -5,6 +5,7 @@ import { after, before, test } from 'node:test';
 import { chromium } from 'playwright-core';
 import { createServer } from 'vite';
 import { openDashboard, saveFirstChart } from './browser/dashboard-navigation.mjs';
+import { chartMinimum, chartViewLabels, chartViewPicker, chartViews, chooseChartView, clickChartAction, directChartViews, selectedChartView, waitForChartPng } from './browser/chart-toolbar.mjs';
 
 let browser, server, origin;
 before(async () => {
@@ -40,46 +41,61 @@ const card = (page, title) => page.locator('section.card').filter({
   has: page.getByRole('heading', { name: title, exact: true }),
 });
 const button = (parent, name) => parent.getByRole('button', { name, exact: true });
-const viewButton = (parent, name) => button(parent.locator('.chart-view-switch'), name);
+const viewButton = selectedChartView;
 const hashParams = page => new URLSearchParams(new URL(page.url()).hash.split('?')[1]);
 
 async function waitForChart(page, title) {
-  // PNG becomes available only when the option for the current view has rendered.
-  await card(page, title).locator(`button[aria-label="Save ${title} screenshot as PNG"]:enabled`).waitFor();
+  await waitForChartPng(card(page, title));
 }
 
 async function waitForPressed(choice) {
   await choice.and(choice.page().locator('[aria-pressed="true"]')).waitFor();
 }
 
-// Built-in labels can fit beside the title in a half-width panel. The
-// compass belongs with the corner actions even when a table replaces a plot.
-async function checkHeader(owner, { placement = 'inline', scale = false } = {}) {
+async function resizeCharts(page, width, height) {
+  await page.setViewportSize({ width, height });
+  // Let the card's ResizeObserver and the resulting React layout finish
+  // before comparing heights or reading the positions of individual controls.
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+}
+
+async function checkHeader(owner, { placement = 'auto', scale = false } = {}) {
+  await chartViews(owner).waitFor();
   const layout = await owner.locator('.card-header').evaluate(header => {
-    const rect = selector => header.querySelector(selector).getBoundingClientRect();
-    const mode = header.querySelector('.explorer-mode');
+    const visible = el => !!el.getClientRects().length && getComputedStyle(el).visibility === 'visible';
+    const rect = selector => [...header.querySelectorAll(selector)].find(visible)?.getBoundingClientRect();
     return {
+      bounds: header.getBoundingClientRect(),
       title: rect('.card-title'),
-      views: rect('.chart-view-switch'),
+      views: rect('.chart-view-switch, .chart-view-picker'),
       subtitle: rect('.card-subtitle'),
-      compass: rect('.card-actions [title="Open in Chart Explorer"]'),
-      mode: mode?.getBoundingClientRect(),
-      fits: [header, ...header.querySelectorAll('.card-toolbar, .chart-view-switch')]
-        .every(el => el.scrollWidth <= el.clientWidth + 1),
+      actions: rect('.card-actions'),
+      edge: rect('.chart-actions-trigger, .card-actions [data-fullscreen-toggle]'),
+      caret: rect('.chart-actions-trigger'),
+      mode: rect('.explorer-mode'),
+      toolbar: rect('.card-toolbar'),
+      fits: [header, ...header.querySelectorAll('.card-toolbar, .chart-view-switch, .chart-view-picker')]
+        .filter(visible).every(el => el.scrollWidth <= el.clientWidth + 1),
     };
   });
-  const { title, views, subtitle, compass, mode, fits } = layout;
-  assert.ok(fits && views.bottom <= subtitle.top);
-  assert.ok(compass.top < title.bottom && title.right <= compass.left);
-  const inline = views.top < title.bottom;
-  if (placement !== 'auto') assert.equal(inline, placement === 'inline');
+  const { bounds, title, views, subtitle, actions, edge, caret, toolbar, mode, fits } = layout;
+  assert.ok(fits);
+  assert.ok(Math.abs((caret ?? edge).right - bounds.right) <= 1);
+  assert.ok(Math.abs(actions.right - bounds.right) <= 1);
+  assert.ok(actions.top < title.bottom && title.right <= actions.left + 1);
+  const inline = views.top < subtitle.top;
+  if (placement !== 'auto') assert.equal(inline, placement === 'inline', JSON.stringify(layout));
   if (inline) {
-    assert.ok(title.right <= views.left && views.right <= compass.left);
-    assert.ok(views.top < compass.bottom && views.bottom > compass.top);
+    assert.ok(title.right <= views.left + 1 && views.right <= actions.left + 1);
+    assert.ok(views.bottom <= subtitle.top + 1);
   } else {
-    assert.ok(views.top >= compass.bottom);
+    assert.ok(views.top >= subtitle.bottom - 1);
+    assert.ok(Math.abs(toolbar.right - bounds.right) <= 1);
   }
-  if (scale) assert.ok(mode.right <= views.left && mode.bottom > views.top);
+  if (scale) assert.ok(
+    mode.right <= views.left + 1 && mode.bottom > views.top && mode.top < views.bottom,
+    'The scale switch and views share one row',
+  );
 }
 
 async function waitForExplorerView(page, labels, selected) {
@@ -157,12 +173,12 @@ test('Overview loads just the selected heatmap and breakdown, then restores each
   const queries = await recordQueries(page);
 
   const days = viewButton(card(page, activity), 'Days');
-  await days.click();
-  await waitForPressed(days);
+  await chooseChartView(card(page, activity), 'Days');
+  await days.waitFor();
   await waitForChart(page, activity);
   assert.deepEqual(await queries(), [['heatmap:year', 'month', 'distinct_days']]);
 
-  await viewButton(card(page, models), 'Brands').click();
+  await chooseChartView(card(page, models), 'Brands');
   await waitForChart(page, brands);
   assert.deepEqual(await queries(), [['explorer:year', 'camera_brand', 'count']]);
   const chartScale = card(page, brands).getByRole('group', { name: 'Chart scale', exact: true });
@@ -170,7 +186,7 @@ test('Overview loads just the selected heatmap and breakdown, then restores each
   await waitForChart(page, brands);
   assert.deepEqual(await queries(), []);
 
-  await button(card(page, brands), `Open ${brands} in Chart Explorer`).click();
+  await clickChartAction(card(page, brands), `Open ${brands} in Chart Explorer`);
   await waitForExplorerView(page, ['Models', 'Brands', 'Sensor'], 'Brands');
   // The default chart type is left out of a compact Explorer URL.
   await waitForPressed(button(page.getByRole('group', { name: 'Stack scale' }), '100%'));
@@ -180,13 +196,13 @@ test('Overview loads just the selected heatmap and breakdown, then restores each
   await page.goBack();
   await waitForExplorerView(page, ['Models', 'Brands', 'Sensor'], 'Brands');
   await page.goBack();
-  await waitForPressed(viewButton(card(page, brands), 'Brands'));
-  await waitForPressed(days);
+  await viewButton(card(page, brands), 'Brands').waitFor();
+  await days.waitFor();
   await page.reload();
-  await waitForPressed(viewButton(card(page, brands), 'Brands'));
-  await waitForPressed(days);
+  await viewButton(card(page, brands), 'Brands').waitFor();
+  await days.waitFor();
 
-  await button(card(page, activity), `Open ${activity} in Chart Explorer`).click();
+  await clickChartAction(card(page, activity), `Open ${activity} in Chart Explorer`);
   await waitForExplorerView(page, ['Photos', 'Days', 'Calendar'], 'Days');
   assert.equal(hashParams(page).get('e.m'), 'distinct_days');
 });
@@ -202,8 +218,8 @@ test('Overview Calendar fits the active captures and keeps the panel, export and
   const heatmapHeight = (await heatmap.locator('.chart-host').boundingBox()).height;
   const queries = await recordQueries(page);
   const calendar = viewButton(activity, 'Calendar');
-  await viewButton(heatmap, 'Calendar').press('Enter');
-  await waitForPressed(calendar.and(page.locator(':focus')));
+  await chooseChartView(heatmap, 'Calendar', { keyboard: true });
+  await calendar.and(page.locator(':focus')).waitFor();
   assert.equal(hashParams(page).get('v.activity'), 'calendar');
   const period = activity.locator('.activity-calendar-path [aria-current="true"]');
   await period.and(page.getByRole('heading', { name: 'Decades' })).waitFor();
@@ -219,16 +235,16 @@ test('Overview Calendar fits the active captures and keeps the panel, export and
   await button(activity, 'Next calendar period').click();
   await period.and(page.getByRole('heading', { name: '2020s' })).waitFor();
   await page.goBack();
-  await waitForPressed(viewButton(heatmap, 'Photos'));
+  await viewButton(heatmap, 'Photos').waitFor();
   await page.goForward();
-  await waitForPressed(calendar);
+  await calendar.waitFor();
   await page.reload();
   await period.and(page.getByRole('heading', { name: 'Decades' })).waitFor();
   await activity.locator('.activity-calendar-plot').waitFor();
 
   const cadence = card(page, 'Shooting Cadence by Hour of Day');
   for (const width of [1540, 1280, 615, 320]) {
-    await page.setViewportSize({ width, height: 844 });
+    await resizeCharts(page, width, 844);
     await page.waitForFunction(() => {
       const panel = document.querySelector('.activity-calendar-card');
       const header = panel?.querySelector('.card-header');
@@ -247,7 +263,7 @@ test('Overview Calendar fits the active captures and keeps the panel, export and
     const group = activity.getByRole('group', { name: 'Activity', exact: true });
     assert.deepEqual(await group.getByRole('button').allTextContents(), ['Captures', 'Edits', 'Exports']);
     const measureBounds = await group.boundingBox();
-    const viewsBounds = await activity.locator('.chart-view-switch').boundingBox();
+    const viewsBounds = await chartViews(activity).boundingBox();
     assert.ok(
       measureBounds.y + measureBounds.height <= viewsBounds.y
       || (measureBounds.x + measureBounds.width <= viewsBounds.x && viewsBounds.y < measureBounds.y + measureBounds.height),
@@ -258,18 +274,18 @@ test('Overview Calendar fits the active captures and keeps the panel, export and
   await button(activity, 'Latest').click();
   await activity.locator('.activity-calendar-days button strong').first().waitFor();
   const [download] = await Promise.all([
-    page.waitForEvent('download'), button(activity, 'Download calendar totals as CSV').click(),
+    page.waitForEvent('download'), clickChartAction(activity, 'Download calendar totals as CSV'),
   ]);
   const selectedMonth = download.suggestedFilename().match(/^lrstat-calendar-captures-(\d{4}-\d{2})\.csv$/)?.[1];
   assert.ok(selectedMonth);
   assert.match(await readFile(await download.path(), 'utf8'), /,Captures,\d+,day,camera-local/);
   const [png] = await Promise.all([
-    page.waitForEvent('download'), button(activity, `Save ${title} screenshot as PNG`).click(),
+    page.waitForEvent('download'), clickChartAction(activity, `Save ${title} screenshot as PNG`),
   ]);
   assert.equal(png.suggestedFilename(), `lrstat-calendar-captures-${selectedMonth}.png`);
   assert.equal((await readFile(await png.path())).subarray(1, 4).toString(), 'PNG');
 
-  await button(activity, `Open ${title} in Chart Explorer`).click();
+  await clickChartAction(activity, `Open ${title} in Chart Explorer`);
   await waitForExplorerView(page, ['Photos', 'Days', 'Calendar'], 'Calendar');
   assert.equal(hashParams(page).get('e.type'), 'calendar');
   assert.equal(hashParams(page).get('e.period'), selectedMonth);
@@ -279,7 +295,7 @@ test('Overview Calendar fits the active captures and keeps the panel, export and
   await saveFirstChart(page, 'Activity Calendar');
   await openDashboard(page, 'My charts');
   const saved = card(page, title);
-  await waitForPressed(viewButton(saved, 'Calendar'));
+  await viewButton(saved, 'Calendar').waitFor();
   await saved.locator('.activity-calendar-days button strong').first().waitFor();
   const savedBody = saved.locator('.activity-calendar-body');
   const panelHeight = (await saved.boundingBox()).height;
@@ -287,7 +303,7 @@ test('Overview Calendar fits the active captures and keeps the panel, export and
   await saved.getByText('No recorded activity in this selection on this day.').waitFor();
   assert.equal((await saved.boundingBox()).height, panelHeight);
   const dayHeight = (await savedBody.boundingBox()).height;
-  await viewButton(saved, 'Photos').click();
+  await chooseChartView(saved, 'Photos');
   await waitForChart(page, title);
   assert.equal((await saved.locator('.chart-host').boundingBox()).height, dayHeight);
 });
@@ -311,7 +327,7 @@ test('Overview Calendar fills the panel and keeps day sizes and the lower-right 
   const widths = [1540, 1280, 320];
   const panelHeights = new Map();
   for (const width of widths) {
-    await page.setViewportSize({ width, height: 844 });
+    await resizeCharts(page, width, 844);
     panelHeights.set(width, (await calendar.boundingBox()).height);
   }
   const sizes = new Map();
@@ -320,7 +336,7 @@ test('Overview Calendar fills the panel and keeps day sizes and the lower-right 
     await page.mouse.move(0, 0);
     if (dayCount) assert.equal(await days.count(), dayCount);
     for (const width of widths) {
-      await page.setViewportSize({ width, height: 844 });
+      await resizeCharts(page, width, 844);
       const layout = await body.evaluate(body => {
         const panel = body.closest('section.card').getBoundingClientRect();
         const bounds = body.getBoundingClientRect();
@@ -405,15 +421,15 @@ test('Overview Calendar fills the panel and keeps day sizes and the lower-right 
   await checkMonth({ hasKey: false });
 });
 
-test('dashboard controls wrap before a title is squeezed and stay above the subtitle', async t => {
+test('dashboard controls move below the subtitle before a title is squeezed', async t => {
   const page = await openSample(t, 'overview');
   const title = 'Shots per Year by Camera Model';
   await waitForChart(page, title);
   const years = card(page, title);
   // At 768px the title and toolbar can fit on either one or two rows depending on the system font.
-  for (const [width, placement] of [[840, 'inline'], [768, 'auto'], [615, 'wrapped'], [390, 'wrapped'], [320, 'wrapped']]) {
-    await page.setViewportSize({ width, height: 840 });
-    await checkHeader(years, { placement, scale: width >= 390 });
+  for (const [width, placement] of [[840, 'inline'], [768, 'auto'], [615, 'auto'], [390, 'below'], [320, 'below']]) {
+    await resizeCharts(page, width, 840);
+    await checkHeader(years, { placement, scale: true });
     await checkHeader(card(page, 'Shooting Activity: Year × Month'), { placement });
   }
 });
@@ -421,8 +437,7 @@ test('dashboard controls wrap before a title is squeezed and stay above the subt
 test('heatmap axes keep their own rank and cap in the chart, saved card and CSV', async t => {
   const page = await openSample(t, 'explorer?e.type=heatmap&e.x=year&e.y=month&e.m=pct');
   const preview = page.locator('.explorer-preview').first();
-  const png = preview.getByTitle('Save chart screenshot (PNG)').and(page.locator(':enabled'));
-  await png.waitFor();
+  await waitForChartPng(preview);
   await button(page.getByRole('group', { name: 'X axis limit' }), 'Top N').click();
   const x = page.getByRole('slider', { name: 'Top categories on X axis' });
   await x.press('Home');
@@ -441,13 +456,13 @@ test('heatmap axes keep their own rank and cap in the chart, saved card and CSV'
   assert.equal(hashParams(page).get('e.hxs'), 'dim_desc');
   assert.equal(hashParams(page).get('e.hys'), 'metric_desc');
   await page.reload();
-  await png.waitFor();
+  await waitForChartPng(preview);
   assert.equal(await x.inputValue(), '2');
   assert.equal(await y.inputValue(), '3');
   const downloadCsv = async () => {
     const [file] = await Promise.all([
       page.waitForEvent('download'),
-      button(preview, 'Download underlying data as CSV').click(),
+      clickChartAction(preview, 'Download underlying data as CSV'),
     ]);
     return readFile(await file.path(), 'utf8');
   };
@@ -461,8 +476,8 @@ test('heatmap axes keep their own rank and cap in the chart, saved card and CSV'
   await page.reload();
   const saved = card(page, 'Recent captures by month');
   await waitForChart(page, 'Recent captures by month');
-  await button(saved, 'Open Recent captures by month in Chart Explorer').click();
-  await png.waitFor();
+  await clickChartAction(saved, 'Open Recent captures by month in Chart Explorer');
+  await waitForChartPng(preview);
   assert.equal(await downloadCsv(), expected);
 });
 
@@ -474,22 +489,22 @@ test('Gear uses actual focal range for lens usage and an equivalent-focal pick r
   assert.equal(await button(lenses, 'Review lens reports').count(), 0);
   await waitForChart(page, 'Photos by Focal Length (35mm)');
   const queries = await recordQueries(page);
-  await viewButton(lenses, 'Focal range').click();
+  await chooseChartView(lenses, 'Focal range');
   await waitForChart(page, 'Top Lenses');
   assert.deepEqual(await queries(), [['explorer:lens', 'focal_length_bucket', 'count']]);
   assert.equal(await lenses.getByText(/Top 15 lenses by actual focal range/).count(), 1);
 
-  await viewButton(card(page, 'Photos by Focal Length (35mm)'), 'Pick %').click();
+  await chooseChartView(card(page, 'Photos by Focal Length (35mm)'), 'Pick %');
   await waitForChart(page, 'Pick Rate by Focal Length (35mm)');
   assert.deepEqual(await queries(), [['explorer:focal_length_35mm_bucket', 'none', 'pick_rate']]);
-  await button(lenses, 'Open Top Lenses in Chart Explorer').click();
+  await clickChartAction(lenses, 'Open Top Lenses in Chart Explorer');
   await waitForExplorerView(page, ['Camera', 'Focal range', 'Year'], 'Focal range');
   assert.equal(hashParams(page).get('e.by'), 'focal_length_bucket');
   assert.equal(hashParams(page).get('e.bunk'), '1');
 
   await page.goBack();
-  await button(card(page, 'Pick Rate by Focal Length (35mm)'),
-    'Open Pick Rate by Focal Length (35mm) in Chart Explorer').click();
+  await clickChartAction(card(page, 'Pick Rate by Focal Length (35mm)'),
+    'Open Pick Rate by Focal Length (35mm) in Chart Explorer');
   await waitForExplorerView(page, ['Total', 'Lens type', 'Pick %'], 'Pick %');
   assert.equal(hashParams(page).get('e.type'), 'line');
   assert.equal(hashParams(page).get('e.x'), 'focal_length_35mm_bucket');
@@ -506,7 +521,7 @@ test('the bundled sample shows capture settings and usable Develop controls on p
   for (const [mode, group] of [
     ['Year', 'capture year'], ['Program', 'exposure program'], ['Metering', 'metering mode'],
   ]) {
-    await viewButton(compensation, mode).click();
+    await chooseChartView(compensation, mode);
     await compensation.locator('.card-subtitle').filter({
       hasText: new RegExp(`within each ${group} · [1-9][0-9,]* of [1-9][0-9,]* entries with both readings`),
     }).waitFor();
@@ -524,8 +539,8 @@ test('the bundled sample shows capture settings and usable Develop controls on p
   await button(scale, 'Count').click();
   await page.reload();
   await waitForPressed(button(scale, 'Count'));
-  await waitForPressed(viewButton(compensation, 'Metering'));
-  await button(compensation, `Open ${title} in Chart Explorer`).click();
+  await viewButton(compensation, 'Metering').waitFor();
+  await clickChartAction(compensation, `Open ${title} in Chart Explorer`);
   await waitForExplorerView(page, ['Year', 'Program', 'Metering'], 'Metering');
   assert.equal(hashParams(page).get('e.type'), 'stacked_hbar');
   assert.equal(hashParams(page).get('e.by'), 'exposure_compensation');
@@ -535,13 +550,24 @@ test('the bundled sample shows capture settings and usable Develop controls on p
   const time = card(page, 'Estimated Edit Time');
   await page.setViewportSize({ width: 320, height: 830 });
   await tools.getByRole('checkbox', { name: 'Include likely batches' }).check();
-  await button(time, 'By year').click();
+  await chartViews(tools).waitFor();
+  await directChartViews(time).waitFor();
+  const directToolsFit = await tools.locator('.card-header').evaluate(header => {
+    const width = selector => header.querySelector(selector).getBoundingClientRect().width;
+    const gap = parseFloat(getComputedStyle(header).getPropertyValue('--chart-toolbar-gap'));
+    return width('.chart-header-options') + gap + width('.chart-view-tabs-size') <= header.clientWidth + 1;
+  });
+  assert.equal(await directChartViews(tools).isVisible(), directToolsFit);
+  assert.equal(await chartViewPicker(tools).isVisible(), !directToolsFit);
+  assert.deepEqual(await chartViewLabels(tools), ['Chart', 'Table']);
+  assert.deepEqual(await chartViewLabels(time), ['By cutoff', 'By year', 'Table']);
+  await chooseChartView(time, 'By year');
+  await selectedChartView(time, 'By year').waitFor();
   await time.getByText(/median per measured photo/).first().waitFor();
   for (const owner of [tools, time]) {
     await owner.locator('.chart-host canvas').first().waitFor();
-    assert.ok(await owner.evaluate(el =>
-      [el, ...el.querySelectorAll('.card-toolbar, .segmented')].every(node =>
-        node.scrollWidth <= node.clientWidth + 1)));
+    await checkHeader(owner, { placement: 'below' });
+    assert.ok(await owner.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
   }
 });
 
@@ -555,7 +581,7 @@ test('Culling opens recorded file size and the latest export month in Explorer',
     const owner = card(page, title);
     // The chart and its coverage counts finish separate queries.
     await owner.locator('.card-subtitle').filter({ hasText: /[\d,]+ of [\d,]+/ }).waitFor();
-    await button(owner, `Open ${title} in Chart Explorer`).click();
+    await clickChartAction(owner, `Open ${title} in Chart Explorer`);
     await page.waitForURL(url => url.hash.startsWith('#/explorer'));
     assert.equal(hashParams(page).get('e.x'), dimension);
     // Count is the default and is omitted from the canonical URL.
@@ -572,14 +598,14 @@ test('Culling keeps the keyword and collection view selections independent', asy
   await waitForChart(page, 'Top Collections');
   const queries = await recordQueries(page);
 
-  await viewButton(keywords, 'Flag').click();
+  await chooseChartView(keywords, 'Flag');
   await waitForChart(page, 'Top Keywords');
-  await waitForPressed(viewButton(collections, 'Year'));
+  await viewButton(collections, 'Year').waitFor();
   assert.deepEqual(await queries(), [['explorer:keyword', 'pick_label', 'count']]);
-  await viewButton(collections, 'Flag').click();
+  await chooseChartView(collections, 'Flag');
   await waitForChart(page, 'Top Collections');
   assert.deepEqual(await queries(), [['explorer:collection', 'pick_label', 'count']]);
-  await button(collections, 'Open Top Collections in Chart Explorer').click();
+  await clickChartAction(collections, 'Open Top Collections in Chart Explorer');
   await waitForExplorerView(page, ['Year', 'Flag'], 'Flag');
   assert.equal(hashParams(page).get('e.by'), 'pick_label');
   assert.equal(hashParams(page).get('e.xtop'), '18');
@@ -589,7 +615,7 @@ test('Culling keeps the keyword and collection view selections independent', asy
   await waitForChart(page, 'Top Keywords');
   const category = await clickFirstStackedBar(page, keywords);
   await page.waitForFunction(value => new URLSearchParams(location.hash.split('?')[1]).get('kw') === value, category);
-  await button(keywords, 'Open Top Keywords in Chart Explorer').click();
+  await clickChartAction(keywords, 'Open Top Keywords in Chart Explorer');
   await waitForExplorerView(page, ['Year', 'Flag'], 'Flag');
   assert.equal(hashParams(page).get('e.x'), 'keyword');
   assert.equal(hashParams(page).get('kw'), category);
@@ -608,25 +634,25 @@ test('Travel has independent location views and an exact country table with keyb
 
   await checkHeader(coverage, { scale: true });
   await checkHeader(countries);
-  await viewButton(breakdown, 'Location Names').click();
+  await chooseChartView(breakdown, 'Location Names');
   await waitForChart(page, 'GPS & Location Breakdown');
   assert.deepEqual(await queries(), [['explorer:location_source', 'none', 'count']]);
-  await button(breakdown, 'Open GPS & Location Breakdown in Chart Explorer').click();
+  await clickChartAction(breakdown, 'Open GPS & Location Breakdown in Chart Explorer');
   await waitForExplorerView(page, ['GPS Data', 'Location Names'], 'Location Names');
   assert.equal(hashParams(page).get('e.x'), 'location_source');
   await page.goBack();
-  await waitForPressed(viewButton(breakdown, 'Location Names'));
+  await viewButton(breakdown, 'Location Names').waitFor();
 
   await waitForChart(page, 'GPS Coverage by Year');
   await queries();
-  await viewButton(coverage, 'Place names').click();
+  await chooseChartView(coverage, 'Place names');
   await waitForChart(page, 'GPS Coverage by Year');
   assert.deepEqual(await queries(), [['explorer:year', 'location_source', 'count']]);
 
-  await viewButton(countries, 'Shooting days').click();
+  await chooseChartView(countries, 'Shooting days');
   await waitForChart(page, 'Top Countries');
   assert.deepEqual(await queries(), [['explorer:country', 'none', 'distinct_days']]);
-  await viewButton(countries, 'All countries').press('Enter');
+  await chooseChartView(countries, 'All countries', { keyboard: true });
   const table = countries.getByRole('table');
   await table.waitFor();
   await checkHeader(countries);
@@ -642,25 +668,25 @@ test('Travel has independent location views and an exact country table with keyb
   await selected.press('Enter');
   await table.getByRole('row').nth(22).waitFor();
 
-  await button(countries, 'Open Top Countries in Chart Explorer').click();
+  await clickChartAction(countries, 'Open Top Countries in Chart Explorer');
   await waitForExplorerView(page, ['Photos', 'Shooting days', 'All countries'], 'All countries');
   assert.equal(hashParams(page).get('e.type'), 'table');
   assert.equal(hashParams(page).get('e.x'), 'country');
 
   await page.goBack();
-  await button(breakdown, 'Open GPS & Location Breakdown in Chart Explorer').click();
+  await clickChartAction(breakdown, 'Open GPS & Location Breakdown in Chart Explorer');
   await waitForExplorerView(page, ['GPS Data', 'Location Names'], 'Location Names');
   await page.locator('#exp-save-title').fill('Travel location coverage');
   await saveFirstChart(page, 'Travel location coverage');
   await openDashboard(page, 'My charts');
   await page.reload();
   const saved = card(page, 'Travel location coverage');
-  await waitForPressed(viewButton(saved, 'Location Names'));
-  await viewButton(saved, 'GPS Data').click();
-  await waitForPressed(viewButton(saved, 'GPS Data'));
+  await viewButton(saved, 'Location Names').waitFor();
+  await chooseChartView(saved, 'GPS Data');
+  await viewButton(saved, 'GPS Data').waitFor();
   await page.reload();
-  await waitForPressed(viewButton(saved, 'GPS Data'));
-  await button(saved, 'Open Travel location coverage in Chart Explorer').click();
+  await viewButton(saved, 'GPS Data').waitFor();
+  await clickChartAction(saved, 'Open Travel location coverage in Chart Explorer');
   await waitForExplorerView(page, ['GPS Data', 'Location Names'], 'GPS Data');
   assert.equal(hashParams(page).get('e.x'), 'gps_status');
 });
@@ -787,7 +813,7 @@ test('Explorer builds a two-metric scatter, reuses its rows, exports and saves t
   const table = preview.locator('table');
   await table.locator('tbody tr').first().waitFor();
   const [download] = await Promise.all([
-    page.waitForEvent('download'), button(preview, 'Download underlying data as CSV').click(),
+    page.waitForEvent('download'), clickChartAction(preview, 'Download underlying data as CSV'),
   ]);
   const [header, ...lines] = (await readFile(await download.path(), 'utf8')).trim().split('\n');
   assert.match(header, /^camera,avg_iso,avg_aperture,row_count,count_unit,eligible_count,denominator_count,eligible_y_count,/);
@@ -823,23 +849,29 @@ test('Explorer builds a two-metric scatter, reuses its rows, exports and saves t
   }
   await page.setViewportSize({ width: 1280, height: 850 });
   await page.getByRole('checkbox', { name: 'Show Threshold on chart' }).check();
-  const threshold = scope => scope.getByRole('combobox', { name: 'Threshold', exact: true });
   assert.equal(await page.locator('#exp-min-group').count(), 0);
-  assert.equal(await threshold(preview).inputValue(), '30');
-  assert.deepEqual(await threshold(preview).locator('option').allTextContents(), ['None', '30+', '50+', '100+']);
+  const minimum = chartMinimum(preview);
+  await minimum.waitFor();
+  assert.equal(await minimum.getAttribute('aria-label'), 'Minimum group size, 30+');
+  await minimum.press('Enter');
+  const minimumChoices = preview.getByRole('listbox');
+  assert.deepEqual(await minimumChoices.getByRole('option').allTextContents(), ['None', '30+', '50+', '100+']);
+  await minimumChoices.locator(':focus').press('Escape');
+  await minimum.and(page.locator(':focus')).waitFor();
   assert.equal(await page.evaluate(() => window.scatterReads), 0);
   await page.locator('#exp-save-title').fill('Exposure comparison');
   await saveFirstChart(page, 'Exposure comparison');
   await openDashboard(page, 'My charts');
   await page.reload();
   const saved = card(page, 'Exposure comparison');
-  assert.equal(await threshold(saved).inputValue(), '30');
-  await button(saved, 'Show underlying data table').click();
+  await chartMinimum(saved).waitFor();
+  assert.equal(await chartMinimum(saved).getAttribute('aria-label'), 'Minimum group size, 30+');
+  await clickChartAction(saved, 'Show underlying data table');
   await saved.locator('tbody tr').first().waitFor();
   assert.equal(await saved.locator('tbody tr').count(), lines.length);
   await applyColumnFilter(saved, 'Average ISO', '> 999999');
   await saved.getByText('No rows match the column filters.', { exact: true }).waitFor();
-  await button(saved, 'Hide underlying data table').click();
+  await clickChartAction(saved, 'Hide underlying data table');
   await saved.locator('.chart-host canvas').first().waitFor();
 });
 
@@ -882,7 +914,7 @@ test('Explorer table combines column filters, resets on chart changes and export
   await applyColumnFilter(preview, 'Photo Count', '> 999999999');
   await preview.getByText('No rows match the column filters.', { exact: true }).waitFor();
   const [download] = await Promise.all([
-    page.waitForEvent('download'), button(preview, 'Download underlying data as CSV').click(),
+    page.waitForEvent('download'), clickChartAction(preview, 'Download underlying data as CSV'),
   ]);
   const [, ...csvRows] = (await readFile(await download.path(), 'utf8')).trim().split('\n');
   assert.equal(csvRows.length, original.length);
@@ -907,7 +939,7 @@ test('Explorer CSV keeps chart order while a one-page table resets', async t => 
   const tableReady = preview.locator('.chart-table[aria-busy="false"]');
   const exportCsv = async () => {
     const [download] = await Promise.all([
-      page.waitForEvent('download'), button(preview, 'Download underlying data as CSV').click(),
+      page.waitForEvent('download'), clickChartAction(preview, 'Download underlying data as CSV'),
     ]);
     return readFile(await download.path(), 'utf8');
   };
@@ -945,7 +977,7 @@ test('Travel column filters fit and accept touch input on phones', async t => {
   for (const width of [320, 390]) {
     const page = await openSample(t, 'travel', { viewport: { width, height: 850 }, isMobile: true, hasTouch: true });
     const countries = card(page, 'Top Countries');
-    await viewButton(countries, 'All countries').tap();
+    await chooseChartView(countries, 'All countries', { touch: true });
     const table = countries.getByRole('table', { name: 'Top Countries' });
     const firstCountry = table.locator('tbody button').first();
     await firstCountry.waitFor();
@@ -1009,7 +1041,7 @@ test('A saved Calendar preserves pinned capture dates and refits after a country
   await day.waitFor();
   assert.equal(hashParams(page).get('d'), '2024-02-06');
 
-  await button(calendar, `Open ${title} in Chart Explorer`).click();
+  await clickChartAction(calendar, `Open ${title} in Chart Explorer`);
   await day.waitFor();
   await setCaptureDates(page, '2024-02-07');
   assert.equal(hashParams(page).get('e.period'), '2024-01-05');
@@ -1062,7 +1094,7 @@ test('Calendar opening follows the selected dates in Explorer and on a saved das
   await period('February 2024').waitFor();
   await page.reload();
   await period('February 2024').waitFor();
-  await button(calendar, `Open ${title} in Chart Explorer`).click();
+  await clickChartAction(calendar, `Open ${title} in Chart Explorer`);
   await period('February 2024').waitFor();
   assert.equal(await opening.inputValue(), 'month');
   assert.equal(hashParams(page).has('e.period'), false);

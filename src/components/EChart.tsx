@@ -23,7 +23,9 @@ import {
   resolveResponsiveLegend,
   seriesMedianLabels,
 } from '../lib/chartOptions';
-import { FullscreenButton, PanelHeader, usePanelFullscreen } from './PanelCard';
+import { FullscreenButton, usePanelFullscreen } from './PanelCard';
+import { ChartCardHeader } from './ChartCardHeader';
+import { chartNavigationActions, type ChartAction } from './ChartActions';
 import { perfMonitor } from '../lib/perfMonitor';
 import type { ExplorerRow, HeatmapCell } from '../lib/duckdbEngine';
 import type { ResolvedTheme } from '../types/photo';
@@ -64,6 +66,9 @@ export interface EChartCardProps {
   optionResetKey?: string;
   bare?: boolean;
   headerRight?: React.ReactNode;
+  viewControl?: ReactNode;
+  optionReserve?: readonly ReactNode[];
+  actions?: readonly ChartAction[];
   fullscreen?: ReturnType<typeof usePanelFullscreen>;
   /** Show the underlying data inside the fullscreen boundary or as a separate card. */
   renderDataTable?: (inline: boolean) => ReactNode;
@@ -250,6 +255,9 @@ export function EChartCard({
   optionResetKey,
   bare = false,
   headerRight,
+  viewControl,
+  optionReserve,
+  actions = [],
   fullscreen,
   renderDataTable,
   onPointClick,
@@ -885,6 +893,7 @@ export function EChartCard({
         <div
           ref={hostRef}
           className="chart-host"
+          aria-busy={bare ? undefined : loading || option !== renderedOption}
           tabIndex={inspectMedians || scrollBars ? 0 : undefined}
           role={inspectMedians || scrollBars ? 'group' : undefined}
           aria-label={scrollBars ? `${title}. Use arrow keys to scroll the bars.`
@@ -945,32 +954,24 @@ export function EChartCard({
       aria-modal={isFullscreen || undefined}
       aria-label={isFullscreen ? title : undefined}
     >
-      <PanelHeader
+      <ChartCardHeader
         title={title}
         subtitle={subtitle}
         scope={scope}
         toolbar={headerRight}
-        onOpenInExplorer={onOpenInExplorer}
-        onAddToDashboard={onAddToDashboard}
-        cornerActions={
-          <>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              disabled={loading || Boolean(emptyMessage) || option !== renderedOption}
-              onClick={handleDownloadPng}
-              title="Save chart screenshot (PNG)"
-              aria-label={`Save ${title} screenshot as PNG`}
-            >
-              <Camera size={14} aria-hidden="true" />
-            </button>
-            <FullscreenButton
-              isFullscreen={isFullscreen}
-              onToggle={toggleFullscreen}
-              title={title}
-            />
-          </>
-        }
+        viewControl={viewControl}
+        optionReserve={optionReserve}
+        actions={[
+          ...chartNavigationActions(title, onOpenInExplorer, onAddToDashboard),
+          ...actions,
+          {
+            id: 'png', icon: Camera, label: 'Save chart as PNG',
+            ariaLabel: `Save ${title} screenshot as PNG`, tooltip: 'Save chart screenshot (PNG)',
+            disabled: loading || Boolean(emptyMessage) || option !== renderedOption,
+            run: handleDownloadPng,
+          },
+        ]}
+        fullscreen={<FullscreenButton isFullscreen={isFullscreen} onToggle={toggleFullscreen} title={title} />}
       />
 
       {pngError?.option === option && <p className="card-subtitle" role="status">{pngError.message}</p>}

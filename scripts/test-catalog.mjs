@@ -1,3 +1,4 @@
+import { chartMinimum, chartViewLabels, chooseChartView, clickChartAction, getChartAction, getChartPng, previewChart, setChartMinimum, waitForChartPng } from './browser/chart-toolbar.mjs';
 import { confirmWorkspaceReplacement } from './workspace-restore.mjs';
 import { selectPreset } from './explorer-preset.mjs';
 import assert from 'node:assert/strict';
@@ -211,15 +212,17 @@ test('dashboard counts follow the media filter after reload', async t => {
     const card = page.locator('section.card').filter({
       has: page.getByRole('heading', { name: 'Pick Rate by Camera Model', exact: true }),
     });
-    const threshold = card.getByRole('combobox', { name: 'Camera Model threshold', exact: true });
-    assert.equal(await threshold.inputValue(), '50');
+    const threshold = chartMinimum(card);
+    await threshold.waitFor();
+    assert.equal(await threshold.getAttribute('aria-label'), 'Camera Model threshold, 50+');
     await card.getByText('No matching groups with at least 50 observations', { exact: true }).waitFor();
     const plot = card.locator('.chart-host');
     assert.equal(await plot.count(), 0);
-    await threshold.selectOption({ label: 'None' });
+    await setChartMinimum(card, 'None');
     await page.waitForURL(url => new URLSearchParams(url.hash.split('?')[1]).get('v.cam.min') === '1');
     await page.reload();
-    assert.equal(await threshold.inputValue(), '1');
+    await threshold.waitFor();
+    assert.equal(await threshold.getAttribute('aria-label'), 'Camera Model threshold, None');
     await plot.scrollIntoViewIfNeeded();
     const host = await plot.elementHandle();
     const echarts = await page.evaluateHandle(async () => (await import('/src/lib/echartsCore.ts')).echarts);
@@ -268,7 +271,7 @@ test('Recorded storage charts and tables show decimal units and export raw MB', 
     has: page.getByRole('heading', { name: 'Recorded Size by Extension', exact: true }),
   });
   await storage.locator('.card-subtitle').filter({ hasText: /^2 TB · Sizes for 5 of 6 files$/ }).waitFor();
-  await button(storage, 'Open Recorded Size by Extension in Chart Explorer').click();
+  await clickChartAction(storage, 'Open Recorded Size by Extension in Chart Explorer');
   const preview = page.locator('.explorer-preview');
   const chart = preview.locator('.chart-host').first();
   await chart.locator('canvas').first().waitFor();
@@ -512,10 +515,8 @@ test('Develop describes related Explorer analyses for a photo with overlapping f
   ];
   for (const { title, action, explanation, bars, dimension, category } of checks) {
     const card = page.locator('section.card').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
-    const button = card.getByRole('button', { name: action, exact: true });
     const subtitle = card.locator('.card-subtitle span').filter({ hasText: explanation });
     await subtitle.waitFor();
-    assert.equal(await button.getAttribute('aria-describedby'), await subtitle.getAttribute('id'));
     const echarts = await page.evaluateHandle(async () => (await import('/src/lib/echartsCore.ts')).echarts);
     await page.waitForFunction(({ echarts, title, bars }) => {
       const card = [...document.querySelectorAll('section.card')].find(
@@ -528,12 +529,14 @@ test('Develop describes related Explorer analyses for a photo with overlapping f
         && bars.every(label => option.series[0].data[labels.indexOf(label)] === 1);
     }, { echarts, title, bars });
 
-    await button.press('Enter');
+    const command = await getChartAction(card, action);
+    assert.equal(await command.getAttribute('aria-describedby'), await subtitle.getAttribute('id'));
+    await command.press('Enter');
     const params = new URLSearchParams(new URL(page.url()).hash.split('?')[1]);
     assert.equal(params.get('e.x'), dimension);
     assert.equal(params.get('y'), '2019');
     const checkExplorerRows = async () => {
-      await page.getByRole('button', { name: 'Show underlying data table' }).click();
+      await clickChartAction(previewChart(page), 'Show underlying data table');
       const rows = page.locator('.explorer-table tbody tr');
       await rows.getByText(category, { exact: true }).waitFor();
       assert.deepEqual(await rows.locator('td').allTextContents(), [category, 'Total', '1']);
@@ -736,7 +739,7 @@ test('a workspace change refreshes Overview, filter choices and CSV despite late
   await page.getByRole('link', { name: 'Chart Explorer', exact: true }).click();
   await selectPreset(page, 'Camera Models / Year (100%)');
   const download = page.waitForEvent('download');
-  await page.getByRole('button', { name: 'Download underlying data as CSV' }).click();
+  await clickChartAction(previewChart(page), 'Download underlying data as CSV');
   const csv = await readFile(await (await download).path(), 'utf8');
   const [header, ...lines] = csv.trim().split(/\r?\n/);
   const count = header.split(',').indexOf('row_count');
@@ -777,14 +780,14 @@ test('fullscreen Explorer keeps the data and keyboard inside one panel', async t
   await chart.locator('canvas').first().waitFor();
   await chart.getByTitle('Full screen', { exact: true }).click();
   const panel = page.locator('.card.is-fullscreen');
-  await panel.getByTitle('Show data table').click();
+  await clickChartAction(panel, 'Show underlying data table');
   await panel.locator('tbody tr').first().waitFor({ timeout: 4000 });
   assert.equal(await page.locator('.is-fullscreen').count(), 1);
   for (let step = 0; step < 8; step++) {
     await page.keyboard.press(step < 5 ? 'Tab' : 'Shift+Tab');
     assert.ok(await panel.evaluate(el => el.contains(document.activeElement)));
   }
-  await panel.getByTitle('Hide data table').click();
+  await clickChartAction(panel, 'Hide underlying data table');
   await panel.locator('canvas').first().waitFor();
   await page.keyboard.press('Escape');
   await panel.waitFor({ state: 'hidden' });
@@ -837,8 +840,10 @@ test('fullscreen card titles and toolbars stay separate at phone widths', async 
     const fits = await panel.evaluate(el => {
       const title = el.querySelector('.card-title');
       const toolbar = el.querySelector('.card-toolbar');
+      const bounds = title.getBoundingClientRect();
+      const controls = toolbar?.getClientRects().length ? toolbar.getBoundingClientRect() : null;
       return title.scrollWidth <= title.clientWidth + 1 &&
-        toolbar.getBoundingClientRect().top >= title.getBoundingClientRect().bottom &&
+        (!controls || controls.top >= bounds.bottom - 1 || controls.left >= bounds.right - 1) &&
         el.scrollWidth <= el.clientWidth + 1;
     });
     assert.ok(fits, name);
@@ -933,7 +938,7 @@ test('Explorer renders activity date medians and saves the date reference on a c
   await expectReference(preview, true);
   assert.equal(await checkbox.isChecked(), true);
   const download = page.waitForEvent('download');
-  await page.getByRole('button', { name: 'Download underlying data as CSV' }).click();
+  await clickChartAction(previewChart(page), 'Download underlying data as CSV');
   const csv = await readFile(await (await download).path(), 'utf8');
   assert.match(csv, /^.*median_date_utc\r?\n/);
   assert.match(csv, /,\d{4}-\d{2}-\d{2}\r?$/m);
@@ -1033,17 +1038,18 @@ test('Tab reaches a scrollable table before wrapping in fullscreen', async t => 
 test('chart screenshots wait for the whole line to render', async t => {
   const page = await openApp(t, '#/explorer?sample=1&e.type=line&e.x=year_month&e.by=camera');
   const echarts = await page.evaluateHandle(async () => (await import('/src/lib/echartsCore.ts')).echarts);
-  const png = page.getByTitle('Save chart screenshot (PNG)');
+  const png = await getChartPng(previewChart(page));
+  const pngControl = await png.elementHandle();
   // A canvas exists while ECharts is still revealing the series from left to right.
-  const ready = await page.waitForFunction(echarts => {
+  const ready = await page.waitForFunction(({ echarts, button }) => {
     const host = document.querySelector('.chart-host');
     const chart = host && echarts.getInstanceByDom(host);
     if (!chart?.getOption()?.xAxis?.[0]?.data?.length) return false;
-    const button = document.querySelector('button[aria-label$="screenshot as PNG"]');
-    if (!button || button.disabled) return false;
+    if (button.disabled) return false;
     return { complete: chart.getZr().animation.isFinished() };
-  }, echarts);
+  }, { echarts, button: pngControl });
   assert.deepEqual(await ready.jsonValue(), { complete: true });
+  await pngControl.dispose();
   const [file] = await Promise.all([page.waitForEvent('download'), png.click()]);
   assert.match(file.suggestedFilename(), /\.png$/);
 });
@@ -1058,14 +1064,14 @@ test('oversized PNG legends report a limit and export after narrowing the breakd
     is_video: cities.map(() => false),
     is_virtual_copy: cities.map(() => false),
   }));
-  const png = page.getByTitle('Save chart screenshot (PNG)');
+  const savePng = async () => (await getChartPng(previewChart(page))).click();
   const pager = page.getByRole('button', { name: 'Next legend page' });
   await pager.waitFor();
-  await png.click();
+  await savePng();
   await page.getByText(/This chart is too large to save as PNG/).waitFor({ timeout: 5000 });
   await page.evaluate(hash => { location.hash = hash; }, `${route}5`);
   await page.getByText(/This chart is too large to save as PNG/).waitFor({ state: 'hidden' });
-  const [file] = await Promise.all([page.waitForEvent('download'), png.click()]);
+  const [file] = await Promise.all([page.waitForEvent('download'), savePng()]);
   assert.equal((await readFile(await file.path())).subarray(1, 4).toString(), 'PNG');
 });
 
@@ -1110,9 +1116,9 @@ test('Develop tool colours and percentage scale persist when batches reorder too
   assert.equal(new Set(Object.values(outside.colours)).size, 3);
   await echarts.dispose();
 
-  const switchToTable = tool.getByRole('group', { name: 'Tool use view', exact: true });
   const region = tool.getByRole('region', { name: 'Recorded Develop Tool Use by Capture Year', exact: true });
-  await switchToTable.getByRole('button', { name: 'Table', exact: true }).click();
+  assert.deepEqual(await chartViewLabels(tool), ['Chart', 'Table']);
+  await chooseChartView(tool, 'Table');
   await region.getByRole('rowheader', { name: '2024' }).waitFor();
   assert.equal(await tool.evaluate(el => el.clientWidth > el.parentElement.clientWidth * 0.9), true);
   await page.setViewportSize({ width: 390, height: 844 });
@@ -1146,8 +1152,7 @@ test('country, city, shoot and collection bars and labels toggle their filters',
   async function toggle(title, label, key, { compressed = false } = {}) {
     const panel = page.locator('.card').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
     const host = panel.locator('.chart-host');
-    const png = panel.getByTitle('Save chart screenshot (PNG)');
-    await png.and(page.locator(':enabled')).waitFor();
+    await waitForChartPng(panel);
     const chartLabel = await host.evaluate(async (host, label) => {
       const { echarts } = await import('/src/lib/echartsCore.ts');
       const chart = echarts.getInstanceByDom(host);
@@ -1171,7 +1176,7 @@ test('country, city, shoot and collection bars and labels toggle their filters',
     await host.scrollIntoViewIfNeeded();
     await host.click({ position: { x: chartLabel.x, y: chartLabel.y } });
     await page.waitForURL(url => new URLSearchParams(url.hash.split('?')[1]).get(key) === label);
-    await png.and(page.locator(':enabled')).waitFor();
+    await waitForChartPng(panel);
 
     const bar = await host.evaluate(async (host, label) => {
       const { echarts } = await import('/src/lib/echartsCore.ts');
@@ -1253,7 +1258,7 @@ test('Explorer separates literal Other from the remainder in the chart, table an
 
   const [chartFile] = await Promise.all([
     page.waitForEvent('download'),
-    page.getByRole('button', { name: 'Download underlying data as CSV' }).click(),
+    clickChartAction(previewChart(page), 'Download underlying data as CSV'),
   ]);
   const csv = await readFile(await chartFile.path(), 'utf8');
   assert.deepEqual(csv.trim().split('\n').slice(1), [
@@ -1264,7 +1269,7 @@ test('Explorer separates literal Other from the remainder in the chart, table an
 
   const tableCells = ['2024', 'Other', '50', '3 of 6',
     '2024', 'A', '33.33', '2 of 6', '2024', 'Remaining keywords', '16.67', '1 of 6'];
-  await page.getByRole('button', { name: 'Show underlying data table' }).click();
+  await clickChartAction(previewChart(page), 'Show underlying data table');
   const cells = page.locator('tbody td');
   await cells.first().waitFor();
   assert.deepEqual(await cells.allTextContents(), tableCells);
@@ -1275,7 +1280,7 @@ test('Explorer separates literal Other from the remainder in the chart, table an
   assert.deepEqual(await cells.allTextContents(), tableCells);
   const [tableFile] = await Promise.all([
     page.waitForEvent('download'),
-    page.getByRole('button', { name: 'Download underlying data as CSV' }).click(),
+    clickChartAction(previewChart(page), 'Download underlying data as CSV'),
   ]);
   assert.equal(await readFile(await tableFile.path(), 'utf8'), csv);
 
@@ -1311,19 +1316,18 @@ test('oversized Explorer plots keep the full table and CSV, including unmeasured
   const downloadCsv = async () => {
     const [file] = await Promise.all([
       page.waitForEvent('download'),
-      page.locator('.explorer-preview > .card').filter({ has: page.getByTitle('Save chart screenshot (PNG)') })
-        .getByRole('button', { name: 'Download underlying data as CSV' }).click(),
+      clickChartAction(previewChart(page), 'Download underlying data as CSV'),
     ]);
     return (await readFile(await file.path(), 'utf8')).trim().split(/\r?\n/).slice(1);
   };
-  const png = page.getByTitle('Save chart screenshot (PNG)');
+  const screenshotDisabled = async () => (await getChartPng(previewChart(page))).isDisabled();
   await page.getByRole('status').getByText(/This doughnut has 121 slices/).waitFor();
-  assert.equal(await png.isDisabled(), true);
-  await page.getByRole('button', { name: 'Show underlying data table' }).click();
+  assert.equal(await screenshotDisabled(), true);
+  await clickChartAction(previewChart(page), 'Show underlying data table');
   await page.getByRole('cell', { name: 'City 121', exact: true }).waitFor();
   assert.equal((await downloadCsv()).length, 121);
   await page.getByRole('button', { name: 'Show Top 10 + Other', exact: true }).click();
-  await page.locator('button[title="Save chart screenshot (PNG)"]:enabled').waitFor();
+  await waitForChartPng(previewChart(page));
   const reducedPie = await downloadCsv();
   assert.equal(reducedPie.length, 11);
   assert.ok(reducedPie.some(line => line.startsWith('"Other","Total",111,111,')));
@@ -1331,9 +1335,9 @@ test('oversized Explorer plots keep the full table and CSV, including unmeasured
   await page.getByRole('status').getByText(/This doughnut has 121 slices/).waitFor();
   await page.evaluate(() => { location.hash = '#/explorer?e.type=pie&e.x=city&e.top=40&e.other=1'; });
   await page.getByRole('status').getByText(/This doughnut has 41 slices/).waitFor();
-  assert.equal(await png.isDisabled(), true);
+  assert.equal(await screenshotDisabled(), true);
   await page.getByRole('button', { name: 'Show Top 10 + Other', exact: true }).click();
-  await page.locator('button[title="Save chart screenshot (PNG)"]:enabled').waitFor();
+  await waitForChartPng(previewChart(page));
 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.evaluate(() => { location.hash = '#/explorer?e.type=heatmap&e.x=city&e.y=year&e.m=avg_iso'; });
@@ -1346,16 +1350,17 @@ test('oversized Explorer plots keep the full table and CSV, including unmeasured
     const lines = [...range.getClientRects()];
     return lines.length > 1 && lines.every(line => line.left >= area.left && line.right <= area.right);
   }), true);
-  assert.equal(await png.isDisabled(), true);
-  const show = page.getByRole('button', { name: 'Show underlying data table' });
-  if (await show.isVisible()) await show.click();
+  assert.equal(await screenshotDisabled(), true);
+  if (!await page.getByRole('cell', { name: 'City 121', exact: true }).isVisible()) {
+    await clickChartAction(previewChart(page), 'Show underlying data table');
+  }
   await page.getByRole('cell', { name: 'City 121', exact: true }).waitFor();
   const csv = await downloadCsv();
   assert.equal(csv.length, 121);
   assert.match(csv.find(line => line.startsWith('"City 001"')), /^"City 001","2024",,/);
   assert.match(csv.find(line => line.startsWith('"City 121"')), /^"City 121","2024",100,/);
   await page.getByRole('button', { name: 'Show up to 24 columns', exact: true }).click();
-  await page.locator('button[title="Save chart screenshot (PNG)"]:enabled').waitFor();
+  await waitForChartPng(previewChart(page));
   assert.equal((await downloadCsv()).length, 24);
 });
 
@@ -1375,7 +1380,7 @@ test('narrow Gear histograms and hour charts keep the plotted axes readable', as
     shutter_seconds: bucket([1 / 8000, 1 / 1000, 1 / 250, 1 / 60, 1 / 10, 0.5, 2, 15]),
   }));
   const paintedTicks = async panel => {
-    await panel.locator('button[title="Save chart screenshot (PNG)"]:enabled').waitFor();
+    await waitForChartPng(panel);
     return panel.locator('.chart-host').evaluate(async host => {
       const { echarts } = await import('/src/lib/echartsCore.ts');
       const chart = echarts.getInstanceByDom(host);
@@ -1537,7 +1542,7 @@ test('city tables page on screen and export the full selection from any page', a
 
   const [file] = await Promise.all([
     page.waitForEvent('download'),
-    page.getByRole('button', { name: 'Download underlying data as CSV' }).click(),
+    clickChartAction(previewChart(page), 'Download underlying data as CSV'),
   ]);
   const lines = (await readFile(await file.path(), 'utf8')).trim().split(/\r?\n/).slice(1);
   assert.deepEqual(lines.map(line => line.split(',')[0]), cities.map(city => '"' + city + '"'));
@@ -1582,15 +1587,14 @@ test('grouped horizontal plots keep their row controls when series change order'
       colors: Object.fromEntries(series.map((item, seriesIndex) => [item.name, chart.getVisual({ seriesIndex }, 'color')])),
     };
   });
-  const png = page.locator('button[title="Save chart screenshot (PNG)"]:enabled');
-  await png.waitFor();
+  await waitForChartPng(previewChart(page));
   const first = await state();
   assert.deepEqual([first.start, first.end], [40, 63]);
   assert.equal(new Set(first.labels).size, 64);
   assert.deepEqual(first.order, ['Alpha', 'Beta', 'Gamma']);
   await page.evaluate(hash => { location.hash = hash; }, route + '&e.series=dim_desc');
   await page.locator('#exp-series-order').getByText('Alphabetic Z–A', { exact: true }).waitFor();
-  await png.waitFor();
+  await waitForChartPng(previewChart(page));
   const sorted = await state();
   assert.deepEqual(sorted.order, ['Gamma', 'Beta', 'Alpha']);
   assert.deepEqual(sorted.colors, first.colors);
@@ -1615,13 +1619,13 @@ test('grouped horizontal plots keep their row controls when series change order'
   const last = await state();
   assert.deepEqual([last.start, last.end], [0, 23]);
   await page.getByRole('button', { name: /View .* full screen/ }).click();
-  await png.waitFor();
+  await waitForChartPng(previewChart(page));
   assert.equal((await state()).start, 0);
   await host.press('Home');
   assert.equal((await state()).start, first.start);
   const [file] = await Promise.all([
     page.waitForEvent('download'),
-    page.getByRole('button', { name: 'Download underlying data as CSV', exact: true }).click(),
+    clickChartAction(previewChart(page), 'Download underlying data as CSV'),
   ]);
   const csv = await readFile(await file.path(), 'utf8');
   assert.equal(csv.trim().split('\n').length, 65);
@@ -1640,7 +1644,7 @@ test('Overview plots the 20 most-used camera models from an imported snapshot', 
   }));
   const title = 'Shots per Year by Camera Model';
   const card = page.locator('section.card').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
-  await card.getByRole('button', { name: `Save ${title} screenshot as PNG` }).and(page.locator(':enabled')).waitFor();
+  await waitForChartPng(card);
   const core = await page.evaluateHandle(() => import('/src/lib/echartsCore.ts'));
   const plotted = await card.locator('.chart-host').evaluate((plot, { echarts }) =>
     echarts.getInstanceByDom(plot).getOption().series.map(({ name }) => name), core);
@@ -1663,9 +1667,8 @@ test('phone row controls browse 1,256 bars and still filter the full category la
   }));
   const pager = page.getByRole('navigation', { name: 'Chart rows', exact: true });
   const host = page.getByRole('group', { name: /Use arrow keys to scroll the bars/ });
-  const png = page.locator('button[title="Save chart screenshot (PNG)"]:enabled');
   const showRows = label => pager.getByRole('status').getByText(label, { exact: true }).waitFor();
-  await png.waitFor();
+  await waitForChartPng(previewChart(page));
   await showRows('1–24 of 1,256');
   const next = pager.getByRole('button', { name: 'Next bars' });
   const box = await next.boundingBox();
@@ -1674,10 +1677,10 @@ test('phone row controls browse 1,256 bars and still filter the full category la
   await showRows('25–48 of 1,256');
   await host.press('End');
   await showRows('1,233–1,256 of 1,256');
-  const [screenshot] = await Promise.all([page.waitForEvent('download'), png.tap()]);
+  const [screenshot] = await Promise.all([page.waitForEvent('download'), (await getChartPng(previewChart(page))).tap()]);
   assert.equal((await readFile(await screenshot.path())).subarray(1, 4).toString(), 'PNG');
   await page.evaluate(hash => { location.hash = hash; }, route + '&e.sort=dim_desc');
-  await png.waitFor();
+  await waitForChartPng(previewChart(page));
   await showRows('1–24 of 1,256');
   await next.tap();
   await showRows('25–48 of 1,256');

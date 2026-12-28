@@ -10,10 +10,12 @@ import { EChartCard } from './EChart';
 import { ActivityDates } from './ActivityDates';
 import { ActivityCalendarCard } from './ActivityCalendarCard';
 import { DashboardSelect } from './DashboardSelect';
-import { CullingRateSwitch } from './CullingRateSwitch';
+import { CULLING_RATE_LABELS, CullingRateSwitch } from './CullingRateSwitch';
+import { STACK_SCALE_LABELS } from './dashboards/DashboardScaleSwitch';
 import { ThresholdSelect } from './ThresholdSelect';
 import { EXCLUDE_UNRATED_LABEL, EXCLUDE_UNRATED_SHORT_LABEL, ExcludeUnratedToggle } from './ExcludeUnratedToggle';
-import { ChartControlPlacement, ChartPopulationControls } from './ChartPopulationControls';
+import { ChartControlPlacement, ChartPopulationControls, ChartPopulationControlWidths } from './ChartPopulationControls';
+import { findChartAction, type ChartAction } from './ChartActions';
 import { ChartViewEditor, ChartViewSwitch, ViewName } from './ChartViewSwitch';
 import {
   DashboardDestinationFields, newDashboardChart, useDashboardDestination,
@@ -104,6 +106,24 @@ interface ExplorerViewProps {
 }
 
 const DEFAULT_SIZE = { width: 'half', height: 'half' } as const;
+
+function hasStackScale(view: ExplorerViewConfig) {
+  return view.metric === 'count' || isActivityMetric(view.metric);
+}
+
+function previewRate(view: ExplorerViewConfig) {
+  if (view.chartType !== 'scatter' && (view.metric === 'pick_rate' || view.metric === 'rated_3_plus_rate')) {
+    return view.metric;
+  }
+}
+
+function chartModeWidth(labels: Readonly<Record<string, string>>) {
+  return (
+    <span className="chart-mode-width">
+      {Object.entries(labels).map(([key, label]) => <span key={key}>{label}</span>)}
+    </span>
+  );
+}
 
 function HeatmapAxisControls({ axis, config, onChange }: {
   axis: 'X' | 'Y';
@@ -262,7 +282,6 @@ export function ExplorerView({
 
   const scope = fixed && <FixedFilterScope fixed={fixed} />;
   const stack = stackScales(config);
-  const scale = config.metric === 'count' || isActivityMetric(config.metric) ? stack : undefined;
   const {
     queryConfig, displayConfig, rows, heatCells, heatmap, issue, loading, pagination, limitNote,
     scatter, table, map, calendar, option, summary, emptyMessage, suggestion, measurementNote,
@@ -278,7 +297,6 @@ export function ExplorerView({
   }, [displayConfig, rows, filters, brands, fixed]);
   const filterMap = canCrossFilterCard(fixed, { locationBounds: null }) ? onCrossFilter : undefined;
   const filterCalendar = canCrossFilterCard(fixed, { years: [] }) ? onCrossFilter : undefined;
-  const tableToggle = useRef<HTMLButtonElement>(null);
   const fullscreen = usePanelFullscreen();
   const views = config.viewSwitch;
   const multiple = Boolean(views?.alternates.length);
@@ -303,6 +321,33 @@ export function ExplorerView({
   const populationControls = (config.showThreshold || config.showExcludeUnrated) && (
     <ChartPopulationControls config={config} onChange={patch} />
   );
+  const rate = previewRate(config);
+  const rateControl = rate && (
+    <CullingRateSwitch className="explorer-mode" label="Culling rate" metric={rate}
+      onChange={metric => patch({ metric })} />
+  );
+  const scale = hasStackScale(config) ? stack : undefined;
+  const plotOptions = (
+    <>
+      {scale && (
+        <div className="explorer-mode" role="group" aria-label="Stack scale">
+          <button type="button" aria-pressed={config.chartType === scale.count}
+            title="Show counts in each bar" onClick={() => patch({ chartType: scale.count })}>{STACK_SCALE_LABELS.count}</button>
+          <button type="button" aria-pressed={config.chartType === scale.share}
+            title="Share within each bar" onClick={() => patch({ chartType: scale.share })}>{STACK_SCALE_LABELS.share}</button>
+        </div>
+      )}
+      {rateControl}
+      {populationControls}
+    </>
+  );
+  const optionReserve = views?.alternates.map(view => (
+    <>
+      {hasStackScale(view) && stackScales(view) && chartModeWidth(STACK_SCALE_LABELS)}
+      {previewRate(view) && chartModeWidth(CULLING_RATE_LABELS)}
+      <ChartPopulationControlWidths config={view} />
+    </>
+  ));
   const viewSwitch = multiple && (
     <ChartViewSwitch config={config} onSelect={index => {
       if (!fullscreen.isFullscreen) previousTop.current = preview.current?.getBoundingClientRect().top;
@@ -445,12 +490,20 @@ export function ExplorerView({
     }
   };
 
+  const csvAction: ChartAction = {
+    id: 'csv', icon: Download, label: 'Download data as CSV',
+    ariaLabel: 'Download underlying data as CSV', description: 'Includes all chart result rows in chart order',
+    tooltip: exporting ? 'Preparing CSV…' : 'Download all chart results as CSV',
+    disabled: exporting || loading || !(pagination.total || tableRows.length),
+    run: () => void handleExportCsv(),
+  };
+
   function filterFromTable(name: string) {
     const patch = pointFilters?.get(name);
     if (!patch) return undefined;
     return () => {
       // The selected row disappears as the chart and table reload.
-      (tableToggle.current ?? preview.current)?.focus({ preventScroll: true });
+      (findChartAction(fullscreen.panelRef.current, 'data') ?? preview.current)?.focus({ preventScroll: true });
       onCrossFilter(patch);
     };
   }
@@ -472,21 +525,10 @@ export function ExplorerView({
         scope={table ? scope : undefined}
         subtitle={scatter ? summary
           : [`${pagination.total.toLocaleString()} ${pagination.total === 1 ? 'row' : 'rows'}${limitNote}`, measurementNote].filter(Boolean).join(' · ')}
-        headerRight={
-          <>
-            {table && <>{viewSwitch}{populationControls}</>}
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              disabled={exporting || loading || !(pagination.total || tableRows.length)}
-              onClick={handleExportCsv}
-              title={exporting ? 'Preparing CSV…' : 'Download all chart results as CSV'}
-              aria-label="Download underlying data as CSV" aria-description="Includes all chart result rows in chart order"
-            >
-              <Download size={14} aria-hidden="true" />
-            </button>
-          </>
-        }
+        viewControl={table && viewSwitch}
+        headerRight={table && populationControls}
+        optionReserve={table ? optionReserve : undefined}
+        actions={[csvAction]}
       >
         {exportError && <div className="error-banner" role="alert">CSV download failed. Please retry.</div>}
         {content}
@@ -594,35 +636,15 @@ export function ExplorerView({
     else onLoadPreset(next);
   }
 
-  const dataActions = !clusters && (
-    <>
-      <button
-        ref={tableToggle}
-        type="button"
-        className={`btn btn-ghost btn-sm${showTable ? ' is-active' : ''}`}
-        onClick={() => setShowTable((s) => !s)}
-        aria-pressed={showTable}
-        title={showTable ? 'Hide data table' : 'Show data table'}
-        aria-label={showTable ? 'Hide underlying data table' : 'Show underlying data table'}
-      >
-        <Table2 size={14} aria-hidden="true" />
-      </button>
-      <button
-        type="button"
-        className="btn btn-ghost btn-sm"
-        disabled={exporting || loading || !(pagination.total || tableRows.length)}
-        onClick={handleExportCsv}
-        title={exporting ? 'Preparing CSV…' : 'Download all chart results as CSV'}
-        aria-label="Download underlying data as CSV" aria-description="Includes all chart result rows in chart order"
-      >
-        <Download size={14} aria-hidden="true" />
-      </button>
-    </>
-  );
-  const rateSwitch = !scatter && (config.metric === 'pick_rate' || config.metric === 'rated_3_plus_rate') && (
-    <CullingRateSwitch className="explorer-mode" label="Culling rate" metric={config.metric}
-      onChange={metric => patch({ metric })} />
-  );
+  const dataTableLabel = showTable ? 'Hide data table' : 'Show data table';
+  const dataActions: ChartAction[] = clusters ? [] : [
+    {
+      id: 'data', icon: Table2, label: dataTableLabel, pressed: showTable,
+      ariaLabel: showTable ? 'Hide underlying data table' : 'Show underlying data table',
+      run: () => setShowTable(shown => !shown),
+    },
+    csvAction,
+  ];
   const colorScaling = (
     <div className="explorer-setting-row explorer-color-scaling">
       <span>Color Scaling</span>
@@ -906,7 +928,8 @@ export function ExplorerView({
 
       <div className="explorer-preview" ref={preview} tabIndex={-1}>
         {issue && !map && (multiple || fullscreen.isFullscreen || populationControls ? (
-          <PanelCard title={autoTitle} scope={scope} fullscreen={fullscreen} headerRight={<>{viewSwitch}{populationControls}</>}>
+          <PanelCard title={autoTitle} scope={scope} fullscreen={fullscreen}
+            viewControl={viewSwitch} headerRight={populationControls} optionReserve={optionReserve} actions={[]}>
             <div className="error-banner" role="status">{issue}</div>
           </PanelCard>
         ) : <div className="error-banner" role="status">{issue}</div>)}
@@ -917,14 +940,15 @@ export function ExplorerView({
             countryConfig={issue ? undefined : displayConfig} countryRows={rows}
             countryLoading={loading} countryIssue={issue}
             fullscreen={fullscreen} onCrossFilter={filterMap}
-            headerRight={(rateSwitch || viewSwitch) && <>{rateSwitch}{viewSwitch}</>}
-            cornerActions={!issue && dataActions}
+            viewControl={viewSwitch} headerRight={rateControl} optionReserve={optionReserve}
+            actions={issue ? undefined : dataActions}
             renderDataTable={showTable && !clusters && !issue ? renderDataTable : undefined}
           />
         )}
         {calendar && (
           <ActivityCalendarCard config={config} filters={filters} theme={theme} title={autoTitle} scope={scope}
-            fullscreen={fullscreen} headerRight={viewSwitch} onChange={patch} onCrossFilter={filterCalendar} />
+            fullscreen={fullscreen} viewControl={viewSwitch} optionReserve={optionReserve}
+            onChange={patch} onCrossFilter={filterCalendar} />
         )}
         {!issue && !map && !table && !calendar && (
           <EChartCard
@@ -953,22 +977,10 @@ export function ExplorerView({
                 {suggestion.label}
               </button>
             )}
-            headerRight={
-              <>
-                {scale && (
-                  <div className="explorer-mode" role="group" aria-label="Stack scale">
-                    <button type="button" aria-pressed={config.chartType === scale.count}
-                      title="Show counts in each bar" onClick={() => patch({ chartType: scale.count })}>Count</button>
-                    <button type="button" aria-pressed={config.chartType === scale.share}
-                      title="Share within each bar" onClick={() => patch({ chartType: scale.share })}>100%</button>
-                  </div>
-                )}
-                {rateSwitch}
-                {viewSwitch}
-                {populationControls}
-                {dataActions}
-              </>
-            }
+            viewControl={viewSwitch}
+            headerRight={plotOptions}
+            optionReserve={optionReserve}
+            actions={dataActions}
           />
         )}
 

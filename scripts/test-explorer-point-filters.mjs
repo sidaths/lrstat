@@ -1,3 +1,4 @@
+import { clickChartAction, waitForChartPng } from './browser/chart-toolbar.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { after, before, test } from 'node:test';
@@ -42,7 +43,7 @@ const params = page => new URLSearchParams(new URL(page.url()).hash.split('?')[1
 const chart = page => page.locator('.explorer-preview .chart-host');
 const preview = page => page.locator('.explorer-preview');
 const underlying = page => preview(page).getByRole('region', { name: 'Underlying data' });
-const showTable = page => preview(page).getByRole('button', { name: 'Show underlying data table' });
+const showTable = page => clickChartAction(preview(page), 'Show underlying data table');
 const rows = page => underlying(page).locator('tbody tr');
 
 async function open(t, query, options = {}) {
@@ -69,8 +70,7 @@ async function open(t, query, options = {}) {
 }
 
 async function selectBar(page, category, { cursor, seriesName } = {}) {
-  await preview(page).getByRole('button', { name: /^Save .+ screenshot as PNG/ })
-    .and(page.locator(':enabled')).waitFor();
+  await waitForChartPng(preview(page));
   const plot = chart(page);
   await plot.scrollIntoViewIfNeeded();
   const host = await plot.elementHandle();
@@ -119,7 +119,7 @@ test('Camera bars narrow literal Other and keep the active chart and its history
   assert.equal(params(page).get('r'), '3');
   assert.equal(params(page).get('invdate'), '1');
   assert.equal(params(page).get('e.label1'), 'Models');
-  await showTable(page).click();
+  await showTable(page);
   await underlying(page).getByText('Other', { exact: true }).waitFor();
   assert.deepEqual(await rows(page).locator('td').allTextContents(), ['Other', 'Total', '2']);
   assert.equal(await underlying(page).getByRole('button', { name: 'Filter by Other' }).count(), 0);
@@ -142,7 +142,7 @@ test('Tapping a Year bar intersects precise day bounds and Back restores dates',
   await selectBar(page, '2024');
   await page.waitForURL(url => url.hash.includes('d=2024-01-01..2024-08-03'));
   assert.equal(params(page).get('r'), '3');
-  await showTable(page).click();
+  await showTable(page);
   await underlying(page).getByText('2024', { exact: true }).waitFor();
   assert.deepEqual(await rows(page).locator('td').allTextContents(), ['2024', 'Total', '1']);
   await page.goBack();
@@ -152,15 +152,15 @@ test('Tapping a Year bar intersects precise day bounds and Back restores dates',
 
 test('Lens keyboard filtering keeps a camera facet and ranked breakdown bars stay passive', async t => {
   const page = await open(t, 'cbrand=Canon&e.type=bar&e.x=lens&e.by=none&e.top=2');
-  await showTable(page).click();
+  await showTable(page);
   const lens = underlying(page).getByRole('button', { name: 'Filter by Lens A', exact: true });
   await lens.press('Enter');
   await page.waitForURL(url => url.hash.includes('lens=Lens+A'));
   assert.equal(params(page).get('cbrand'), 'Canon');
   await underlying(page).getByText('Lens A', { exact: true }).waitFor();
   assert.deepEqual(await rows(page).locator('td').allTextContents(), ['Lens A', 'Total', '2']);
-  const hideTable = preview(page).getByRole('button', { name: 'Hide underlying data table' });
-  assert.ok(await hideTable.evaluate(button => document.activeElement === button));
+  const returnControl = preview(page).getByRole('button', { name: /^(Hide underlying data table|Chart actions)$/ });
+  await returnControl.and(page.locator(':focus')).waitFor();
 
   await page.goto(`${origin}/#/explorer?sample=1&e.type=stacked_bar&e.by=lens&e.top=2`);
   await preview(page).getByRole('heading', { name: 'Photo Count by Year (Lens)', exact: true }).waitFor();

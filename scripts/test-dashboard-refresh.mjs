@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { chromium } from 'playwright-core';
 import { createServer } from 'vite';
+import { chartCard, getChartAction } from './browser/chart-toolbar.mjs';
 
 let browser, server, origin;
 
@@ -61,19 +62,18 @@ for (const dashboard of dashboards) {
     const select = query => page.evaluate(hash => { location.hash = hash; }, `/${route}?sample=1${query}`);
     const kpi = name => page.locator('.kpi-card').filter({ has: page.getByText(name, { exact: true }) });
     const value = node => node.locator('.kpi-value');
-    const screenshot = title => page.getByRole('button', { name: `Save ${title} screenshot as PNG`, exact: true });
-    const chartCard = page.locator('section.card').filter({
-      has: page.getByRole('heading', { name: chart, exact: true }),
-    });
+    const screenshot = title => getChartAction(chartCard(page, title), `Save ${title} screenshot as PNG`);
+    const panel = chartCard(page, chart);
+    const waitForScreenshot = async title => (await screenshot(title)).and(page.locator(':enabled')).waitFor();
 
     await page.goto(`${origin}/#/${route}?sample=1`);
-    await screenshot(chart).and(page.locator(':enabled')).waitFor();
+    await waitForScreenshot(chart);
     await kpi(label).locator('.kpi-sub').filter({ hasNotText: 'Loading…' }).waitFor();
     const baseline = await value(kpi(label)).innerText();
     assert.notEqual(baseline.trim(), '—');
 
     if (route === 'travel') {
-      await chartCard.locator('.gps-map-stage').evaluate(el => { el.dataset.testRefresh = 'retained'; });
+      await panel.locator('.gps-map-stage').evaluate(el => { el.dataset.testRefresh = 'retained'; });
     }
 
     await page.evaluate(async ({ method, dimension, chartType }) => {
@@ -123,35 +123,35 @@ for (const dashboard of dashboards) {
     await waitingForReads();
     await kpi(videoLabel).getByText('Loading…', { exact: true }).waitFor();
     assert.equal(await value(kpi(videoLabel)).innerText(), '—');
-    assert.ok(await screenshot(chart).isDisabled());
-    assert.equal(await chartCard.getByText(/No matching/).count(), 0);
-    if (independent) await screenshot(independent).and(page.locator(':enabled')).waitFor();
+    assert.ok(await (await screenshot(chart)).isDisabled());
+    assert.equal(await panel.getByText(/No matching/).count(), 0);
+    if (independent) await waitForScreenshot(independent);
 
     await release(true);
     await kpi(videoLabel).getByText('Unavailable', { exact: true }).waitFor();
-    await chartCard.getByText('Unable to load chart data', { exact: true }).waitFor();
+    await panel.getByText('Unable to load chart data', { exact: true }).waitFor();
     assert.equal(await page.getByText('Injected dashboard read failure').count(), 0);
-    assert.ok(await screenshot(chart).isDisabled());
+    assert.ok(await (await screenshot(chart)).isDisabled());
     assert.equal(await value(kpi(videoLabel)).innerText(), '—');
 
     await select('');
-    await screenshot(chart).and(page.locator(':enabled')).waitFor();
+    await waitForScreenshot(chart);
     await kpi(label).getByText(baseline.split('\n')[0], { exact: true }).waitFor();
 
     await select('&media=v');
     await waitingForReads();
     await select('&y=1901');
     await value(kpi(label)).filter({ hasText: /^0$/ }).waitFor();
-    assert.ok(await screenshot(chart).isDisabled());
+    assert.ok(await (await screenshot(chart)).isDisabled());
     if (route === 'gear') {
       await page.getByText('No photos match the current filters', { exact: true }).waitFor();
     }
     await release(false);
     assert.equal(await value(kpi(label)).innerText(), '0');
-    assert.ok(await screenshot(chart).isDisabled());
+    assert.ok(await (await screenshot(chart)).isDisabled());
 
     if (route === 'travel') {
-      assert.equal(await chartCard.locator('.gps-map-stage[data-test-refresh="retained"]').count(), 1);
+      assert.equal(await panel.locator('.gps-map-stage[data-test-refresh="retained"]').count(), 1);
     }
 
     // A successful chart response can arrive before the summary for the
@@ -159,7 +159,7 @@ for (const dashboard of dashboards) {
     await page.evaluate(() => { window.holdNextDashboardSummary = true; });
     await select('');
     await page.waitForFunction(() => window.dashboardReads.has('summary'));
-    await screenshot(chart).and(page.locator(':enabled')).waitFor();
+    await waitForScreenshot(chart);
     await kpi(label).getByText('Loading…', { exact: true }).waitFor();
     assert.equal(await value(kpi(label)).innerText(), '—');
     await page.evaluate(() => window.dashboardReads.get('summary')(false));
@@ -185,7 +185,7 @@ for (const dashboard of dashboards) {
       });
       const sizeValue = size.locator('.catalog-info-value');
       await size.waitFor({ state: 'attached' });
-      await screenshot(chart).and(page.locator(':enabled')).waitFor();
+      await waitForScreenshot(chart);
       assert.equal(await page.evaluate(() => window.sizeReads), 0);
       await sizeValue.filter({ hasText: /^Calculated when visible$/ }).waitFor({ state: 'attached' });
       await size.scrollIntoViewIfNeeded();
@@ -217,16 +217,16 @@ for (const dashboard of dashboards) {
       await waitingForReads();
       await release(false);
       await kpi(videoLabel).getByText('132', { exact: true }).waitFor();
-      await screenshot(chart).and(page.locator(':enabled')).waitFor();
+      await waitForScreenshot(chart);
     }
     if (route === 'travel') {
       await page.evaluate(() => { window.dashboardCountryQueries.length = 0; });
       await page.getByRole('button', { name: 'Clusters', exact: true }).click();
-      await screenshot('Top Countries').and(page.locator(':enabled')).waitFor();
+      await waitForScreenshot('Top Countries');
       assert.deepEqual(await page.evaluate(() => window.dashboardCountryQueries), []);
       await select('&y=2023&v.map=gps');
       await page.waitForFunction(() => window.dashboardCountryQueries.length > 0);
-      await screenshot('Top Countries').and(page.locator(':enabled')).waitFor();
+      await waitForScreenshot('Top Countries');
       assert.deepEqual(await page.evaluate(() => window.dashboardCountryQueries), ['world_map']);
     }
     if (route === 'develop') {

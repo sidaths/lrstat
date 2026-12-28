@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { after, before, test } from 'node:test';
 import { chromium } from 'playwright-core';
 import { createServer } from 'vite';
+import { chartCard, chartViewLabels, chooseChartView, getChartAction, selectedChartView, waitForChartPng } from './browser/chart-toolbar.mjs';
 import { holdWorkspaceLock } from './workspace-lock.mjs';
 import { confirmWorkspaceReplacement } from './workspace-restore.mjs';
 
@@ -934,18 +935,24 @@ test('starter dashboards render, survive reload, export chart lists, and duplica
     ['Archive Footprint', ['Catalog Growth by Capture Month', 'Median File Size by Extension', 'Total Megapixels by Camera']],
   ];
   const waitForTable = title => page.getByRole('table', { name: title, exact: true }).locator('tbody tr').first().waitFor();
-  const waitForPlot = title => button(page, `Save ${title} screenshot as PNG`).and(page.locator(':enabled')).waitFor();
+  const waitForPlot = async title => {
+    const card = chartCard(page, title);
+    if (!await card.locator('.gps-map-stage').count()) return waitForChartPng(card);
+    const action = await getChartAction(card, `Save ${title} screenshot as PNG`);
+    await action.and(page.locator(':enabled')).waitFor();
+    if (await action.getAttribute('role') === 'menuitem') await action.press('Escape');
+  };
   const waitForCard = async title => {
     const heading = page.getByRole('heading', { name: title, exact: true });
     await heading.waitFor();
     if (title === 'Crop Aggressiveness by Lens') {
       const card = page.locator('section.card').filter({ has: heading });
-      const views = card.getByRole('group', { name: 'Chart view', exact: true }).getByRole('button');
-      assert.deepEqual((await views.allTextContents()).sort(), ['Plot', 'Table']);
-      assert.equal(await views.first().getAttribute('aria-pressed'), 'true');
-      const firstIsTable = (await views.first().textContent()) === 'Table';
+      const views = await chartViewLabels(card);
+      assert.deepEqual([...views].sort(), ['Plot', 'Table']);
+      await selectedChartView(card, views[0]).waitFor();
+      const firstIsTable = views[0] === 'Table';
       await (firstIsTable ? waitForTable : waitForPlot)(title);
-      await views.last().click();
+      await chooseChartView(card, views[1]);
       await (firstIsTable ? waitForPlot : waitForTable)(title);
     } else if (title === 'Ratings and Pick Flags') {
       await waitForTable(title);

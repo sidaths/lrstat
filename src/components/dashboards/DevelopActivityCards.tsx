@@ -9,13 +9,15 @@ import { formatEditDuration } from '../../lib/snapshotMeta';
 import { ChartTable } from '../ChartTable';
 import { EChartCard } from '../EChart';
 import { PanelCard, usePanelFullscreen } from '../PanelCard';
+import { ChartViewOptions } from '../ChartViewSwitch';
 import type { DashboardProps } from './types';
 import { useDashboardQuery } from './useDashboardQuery';
 import './DevelopActivityCards.css';
 
 type Theme = DashboardProps['theme'];
 type ToolSeries = ReturnType<typeof topDevelopTools>;
-type TimeView = 'By cutoff' | 'By year' | 'Table';
+const TIME_VIEWS = ['By cutoff', 'By year', 'Table'] as const;
+type TimeView = typeof TIME_VIEWS[number];
 const TOOL_TITLE = 'Recorded Develop Tool Use by Capture Year';
 const TIME_TITLE = 'Estimated Edit Time';
 const CAPTURE_YEAR_COLUMN = {
@@ -259,15 +261,6 @@ function yearlyTimeOption(activity: DevelopActivity, theme: Theme): EChartsOptio
   };
 }
 
-function DisplaySwitch({ label, table, onChange }: { label: string; table: boolean; onChange: (value: boolean) => void }) {
-  return (
-    <div className="segmented" role="group" aria-label={`${label} view`}>
-      <button type="button" aria-pressed={!table} onClick={() => onChange(false)}>Chart</button>
-      <button type="button" aria-pressed={table} onClick={() => onChange(true)}>Table</button>
-    </div>
-  );
-}
-
 interface ActivityCardProps {
   activity: DevelopActivity;
   theme: Theme;
@@ -292,16 +285,17 @@ function ToolUseCard({ activity, theme, table, setTable, includeBatches, setIncl
   const subtitle = `${scope} as a share of photos with history summaries in each capture year. ` +
     `${activity.covered.toLocaleString()} of ${activity.matching.toLocaleString()} photos have summaries.` +
     (activity.undated ? ` ${activity.undated.toLocaleString()} lack a capture year.` : '');
-  const headerRight = (
-    <>
-      <DisplaySwitch label="Tool use" table={table} onChange={setTable} />
+  const card = {
+    className: `${table ? 'col-12' : 'col-6'} develop-activity-card`, title: TOOL_TITLE, fullscreen, subtitle,
+    viewControl: <ChartViewOptions ariaLabel="Tool use view" views={{ labels: ['Chart', 'Table'], active: table ? 1 : 0 }}
+      onSelect={index => setTable(index === 1)} />,
+    headerRight: (
       <label className="develop-activity-checkbox">
         <input type="checkbox" checked={includeBatches} onChange={event => setIncludeBatches(event.target.checked)} />
         Include likely batches
       </label>
-    </>
-  );
-  const card = { className: `${table ? 'col-12' : 'col-6'} develop-activity-card`, title: TOOL_TITLE, fullscreen, subtitle, headerRight };
+    ),
+  };
   const emptyMessage = !activity.years.some(year => year.covered) ? 'No photos with a capture year and a history summary.'
     : tools.length === 0 ? 'No recognized tool use for this selection.' : undefined;
 
@@ -334,13 +328,8 @@ function EditTimeCard({ activity, theme, view, setView }: ActivityCardProps & {
   );
   const card = {
     className: `${view === 'Table' ? 'col-12' : 'col-6'} develop-activity-card`, title: TIME_TITLE, fullscreen, subtitle,
-    headerRight: (
-      <div className="segmented" role="group" aria-label="Edit time view">
-        {(['By cutoff', 'By year', 'Table'] as const).map(label => (
-          <button key={label} type="button" aria-pressed={view === label} onClick={() => setView(label)}>{label}</button>
-        ))}
-      </div>
-    ),
+    viewControl: <ChartViewOptions ariaLabel="Edit time view" views={{ labels: TIME_VIEWS, active: TIME_VIEWS.indexOf(view) }}
+      onSelect={index => setView(TIME_VIEWS[index])} />,
   };
   const emptyMessage = yearly
     ? (activity.years.some(year => year.measured) ? undefined : 'No edit time estimates for dated photos.')

@@ -1,3 +1,4 @@
+import { chartViewLabels, chartViews, chooseChartView, clickChartAction, selectedChartView, waitForChartPng } from './browser/chart-toolbar.mjs';
 import { holdWorkspaceLock } from './workspace-lock.mjs';
 import { selectPreset } from './explorer-preset.mjs';
 import { readFile } from 'node:fs/promises';
@@ -2209,13 +2210,13 @@ test('phone Edits bulk disclosures collapse and expand nested groups without cha
   assert.equal(await localDisclosure.getAttribute('aria-expanded'), 'false');
 });
 
-test('Explorer keeps the view switch in place as scale and rate controls come and go', async t => {
+test('Explorer keeps views aligned as scale, rate and action controls change', async t => {
   const page = await start(t, '#/explorer?sample=1&e.type=stacked_hbar&e.x=camera&e.by=lens&e.xtop=3' +
     '&e.view=1&e.n=4&e.label1=Cameras&e.label2=Picks&e.label3=ISO&e.label4=Years' +
     '&e.alt.type=bar&e.alt.x=lens&e.alt.m=pick_rate&e.alt2.type=area&e.alt2.x=iso_bucket&e.alt2.by=none');
   const preview = page.locator('.explorer-preview');
   const group = name => preview.getByRole('group', { name, exact: true });
-  const views = group('Chart view');
+  const views = chartViews(preview);
   const scale = group('Stack scale');
   const rate = group('Culling rate');
   await button(scale, '100%').click();
@@ -2225,18 +2226,38 @@ test('Explorer keeps the view switch in place as scale and rate controls come an
     await page.setViewportSize({ width, height: 800 });
     await page.locator('.main-nav').evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     await preview.evaluate(el => window.scrollBy(0, el.getBoundingClientRect().top - 120));
-    const start = await views.boundingBox();
-    for (const [label, control] of [['Picks', rate], ['ISO', null], ['Cameras', scale]]) {
-      await button(views, label).click();
-      await views.getByRole('button', { name: label, pressed: true }).waitFor();
+    const widths = new Map();
+    const positions = new Map();
+    for (const [label, control] of [['Cameras', scale], ['Picks', rate], ['ISO', null], ['Cameras', scale]]) {
+      if (!await selectedChartView(preview, label).isVisible()) await chooseChartView(preview, label);
+      await selectedChartView(preview, label).waitFor();
+      const context = `${label} at ${width}px`;
       const box = await views.boundingBox();
-      assert.ok(Math.abs(box.x - start.x) <= 1 && Math.abs(box.y - start.y) <= 1 &&
-        Math.abs(box.width - start.width) <= 1,
-        `${label} at ${width}px moved the views from ${JSON.stringify(start)} to ${JSON.stringify(box)}`);
+      const layout = await views.evaluate(el => {
+        const header = el.closest('.card-header');
+        const toolbar = el.closest('.card-toolbar');
+        const bounds = el.getBoundingClientRect();
+        const below = header.hasAttribute('data-tools-below');
+        const actionWidth = header.querySelector('.card-actions').getBoundingClientRect().width;
+        const alignment = (below ? header : toolbar).getBoundingClientRect();
+        return {
+          picker: el.matches('.chart-view-picker'),
+          below,
+          actionWidth,
+          gap: alignment.right - bounds.right,
+          fits: header.scrollWidth <= header.clientWidth + 1,
+        };
+      });
+      assert.ok(layout.fits && Math.abs(layout.gap) <= 1, `Views align to the right of their row at ${context}`);
+      if (!widths.has(layout.picker)) widths.set(layout.picker, box.width);
+      assert.ok(Math.abs(box.width - widths.get(layout.picker)) <= 1, `View control width stays stable at ${context}`);
+      const arrangement = [layout.picker, layout.below, layout.actionWidth].join('/');
+      if (!positions.has(arrangement)) positions.set(arrangement, box.x);
+      assert.ok(Math.abs(box.x - positions.get(arrangement)) <= 1,
+        `The view control stays anchored at ${context} when the row and actions are unchanged`);
       if (control) {
         const mode = await control.boundingBox();
-        if (width >= 768) assert.ok(mode.x + mode.width <= box.x);
-        else assert.ok(mode.y >= box.y + box.height);
+        assert.ok(mode.x + mode.width <= box.x + 1 || mode.y + mode.height <= box.y + 1);
         assert.ok(await control.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
       } else {
         assert.equal(await scale.count() + await rate.count(), 0);
@@ -2254,16 +2275,15 @@ test('a custom dashboard reuses counts across scales and series order until a qu
   await saveFirstChart(page, title);
   await openDashboard(page, 'My charts');
   const card = page.locator('section.card').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
-  const views = card.getByRole('group', { name: 'Chart view' });
   const shares = card.getByText(/^% within year · \d+ years, stacked with /);
   await shares.waitFor();
   const queryCount = await trackExplorerQueries(page);
-  await button(views, 'View 2').click();
+  await chooseChartView(card, 'View 2');
   await card.getByText(/^Photo Count · \d+ years, stacked with /).waitFor();
-  await button(views, 'View 1').click();
+  await chooseChartView(card, 'View 1');
   await shares.waitFor();
   assert.equal(await queryCount(), 0);
-  await button(views, 'View 3').click();
+  await chooseChartView(card, 'View 3');
   await card.getByText(/^% within year · 1 year, stacked with /).waitFor();
   assert.equal(await queryCount(), 1);
 });
@@ -2274,7 +2294,8 @@ test('custom chart views keep independent edits, labels and the active view on a
   const pressed = (scope, name) => scope.getByRole('button', { name, pressed: true, exact: true }).waitFor();
   const editor = page.getByRole('tablist', { name: 'Edit view', exact: true });
   const tab = (name, selected) => editor.getByRole('tab', { name, selected, exact: true });
-  const chartView = group(page, 'Chart view');
+  const previewCard = page.locator('.explorer-preview');
+  const chartView = chartViews(previewCard);
   const scale = group(page, 'Stack scale');
   const rate = group(page, 'Culling rate');
   const viewName = page.getByRole('textbox', { name: 'View name', exact: true });
@@ -2301,7 +2322,7 @@ test('custom chart views keep independent edits, labels and the active view on a
   await button(page, 'Add view').press('Enter');
   await viewName.and(page.locator(':focus')).waitFor();
   await tab('View 2', true).waitFor();
-  await pressed(chartView, 'View 2');
+  await selectedChartView(previewCard, 'View 2').waitFor();
   await pressed(scale, '100%');
 
   await checkDefaultName('View 2');
@@ -2323,12 +2344,12 @@ test('custom chart views keep independent edits, labels and the active view on a
   await viewName.fill(first);
   await viewName.press('Tab');
   await button(page, 'Chart Type').and(page.locator(':focus')).waitFor();
-  await pressed(chartView, first);
+  await selectedChartView(previewCard, first).waitFor();
   const settings = page.getByRole('region', { name: 'Chart Settings' });
   const save = page.getByRole('region', { name: 'Save to Dashboard' });
   await settings.getByRole('tabpanel', { name: first, exact: true }).waitFor();
   await tab(second).click();
-  await pressed(chartView, second);
+  await selectedChartView(previewCard, second).waitFor();
   await settings.getByRole('tabpanel', { name: second, exact: true }).waitFor();
   await save.getByText('Both views share this title and size.').waitFor();
   const choose = async (control, option) => {
@@ -2360,10 +2381,10 @@ test('custom chart views keep independent edits, labels and the active view on a
   await page.getByRole('option', { name: 'Full Height', exact: true }).click();
   assert.equal(await preview.evaluate(el => el.clientHeight), height, 'the board size must not move Save');
   await tab(first).click();
-  await pressed(chartView, first);
+  await selectedChartView(previewCard, first).waitFor();
   await pressed(scale, '100%');
   await checkSaveSettings();
-  await button(chartView, second).click();
+  await chooseChartView(previewCard, second);
   await tab(second, true).waitFor();
   await pressed(rate, '3★+');
   await checkSaveSettings();
@@ -2373,20 +2394,19 @@ test('custom chart views keep independent edits, labels and the active view on a
   const card = page.locator('section.card').filter({
     has: page.getByRole('heading', { name: title, exact: true }),
   });
-  const savedViews = group(card, 'Chart view');
-  await pressed(savedViews, second);
+  await selectedChartView(card, second).waitFor();
   await card.getByText('Rated 3★ or Higher (%) · 10 lenses · Top 10', { exact: true }).waitFor();
-  await button(savedViews, first).click();
-  await pressed(savedViews, first);
+  await chooseChartView(card, first);
+  await selectedChartView(card, first).waitFor();
   await card.getByText(/^% within year · 2 years, stacked with /).waitFor();
   await page.reload();
-  await pressed(savedViews, first);
+  await selectedChartView(card, first).waitFor();
   await card.getByText(/^% within year · 2 years, stacked with /).waitFor();
 
-  await button(card, `Open ${title} in Chart Explorer`).click();
+  await clickChartAction(card, `Open ${title} in Chart Explorer`);
   await tab(first, true).waitFor();
   await pressed(scale, '100%');
-  await button(chartView, second).click();
+  await chooseChartView(previewCard, second);
   await pressed(rate, '3★+');
   await page.reload();
   await tab(second, true).waitFor();
@@ -2419,31 +2439,31 @@ test('custom chart views keep keyboard focus, history and two limits across a ta
   const page = await start(t, '#/explorer?sample=1&e.type=stacked_hbar&e.x=camera&e.by=lens&e.top=4&e.xtop=3' +
     '&e.view=1&e.label1=Kit&e.label2=Places&e.alt.type=table&e.alt.x=city&e.alt.by=none');
   await page.setViewportSize({ width: 320, height: 740 });
-  const views = page.getByRole('group', { name: 'Chart view', exact: true });
+  const views = chartViews(page);
   // The old button can still have focus while a queued save is pending.
-  const focus = name => views.getByRole('button', { name, exact: true, pressed: true })
+  const focus = name => selectedChartView(page, name)
     .and(page.locator(':focus')).waitFor();
   const checkLimits = async () => {
     assert.equal(await page.locator('#exp-x-topn').inputValue(), '3');
     assert.equal(await page.locator('#exp-topn').inputValue(), '4');
   };
   await checkLimits();
-  await button(page, 'Show underlying data table').click();
+  await clickChartAction(page.locator('.explorer-preview'), 'Show underlying data table');
   await page.locator('.explorer-layout table tbody tr').first().waitFor();
   assert.equal(await views.count(), 1);
-  await button(page, 'Hide underlying data table').click();
+  await clickChartAction(page.locator('.explorer-preview'), 'Hide underlying data table');
   const viewName = page.getByRole('textbox', { name: 'View name', exact: true });
   await viewName.fill('places');
   await viewName.press('Enter');
   await page.getByText(/previous label was kept/).waitFor();
   assert.equal(await viewName.inputValue(), 'Kit');
-  await button(views, 'Places').press('Enter');
+  await chooseChartView(page, 'Places', { keyboard: true });
   await focus('Places');
   await page.locator('.explorer-layout table tbody tr').first().waitFor();
   await page.goBack();
   await checkLimits();
   await page.goForward();
-  await views.getByRole('button', { name: 'Places', pressed: true }).waitFor();
+  await selectedChartView(page, 'Places').waitFor();
   await button(page, 'More actions').click();
   await page.getByRole('menuitem', { name: 'Copy view link' }).click();
   const preview = page.getByRole('textbox', { name: /View link/ });
@@ -2460,10 +2480,14 @@ test('custom chart views keep keyboard focus, history and two limits across a ta
   // A different tab may hold the lock beyond the next animation frame.
   // Keep the table mounted until the original keypress has been painted.
   await holdWorkspaceLock(page, async () => {
-    await button(views, 'Kit').press('Enter');
+    await chooseChartView(page, 'Kit', { keyboard: true });
     await page.evaluate(() => new Promise(requestAnimationFrame));
-    await views.getByRole('button', { name: 'Kit', pressed: false }).and(page.locator(':focus')).waitFor();
-    await views.getByRole('button', { name: 'Places', pressed: true }).waitFor();
+    if (await page.locator('.chart-view-picker:visible').count()) {
+      await selectedChartView(page, 'Places').and(page.locator(':focus')).waitFor();
+    } else {
+      await views.getByRole('button', { name: 'Kit', pressed: false }).and(page.locator(':focus')).waitFor();
+    }
+    await selectedChartView(page, 'Places').waitFor();
   });
   await focus('Kit');
   await page.locator('.is-fullscreen .chart-host canvas').first().waitFor();
@@ -2474,16 +2498,16 @@ test('custom chart views keep keyboard focus, history and two limits across a ta
     const header = el.closest('.card-header');
     return header.scrollWidth <= header.clientWidth && el.scrollWidth <= el.clientWidth;
   }), true);
-  await button(views, 'Places').press('Enter');
+  await chooseChartView(page, 'Places', { keyboard: true });
   await focus('Places');
 
   // A delayed switch must not steal focus back after the user moves on.
   const elsewhere = link(page, 'Chart Explorer');
   await holdWorkspaceLock(page, async () => {
-    await button(views, 'Kit').press('Enter');
+    await chooseChartView(page, 'Kit', { keyboard: true });
     await elsewhere.focus();
   });
-  await views.getByRole('button', { name: 'Kit', pressed: true }).waitFor();
+  await selectedChartView(page, 'Kit').waitFor();
   await elsewhere.and(page.locator(':focus')).waitFor();
 });
 
@@ -2785,11 +2809,9 @@ test('four custom views keep their limits, fit a half-width card, and save after
   await button(page, 'Edit layout').click();
   await page.getByRole('group', { name: `Layout for ${title}` }).getByText('W: ½', { exact: true }).waitFor();
   await button(page, 'Done editing').click();
-  const savedViews = scope => scope.getByRole('group', { name: 'Chart view', exact: true });
-  const pressed = (scope, name) => scope.getByRole('button', { name, pressed: true, exact: true }).waitFor();
-  const fourViews = savedViews(card);
-  await pressed(fourViews, names[3]);
-  assert.deepEqual(await fourViews.getByRole('button').allTextContents(), names);
+  const fourViews = chartViews(card);
+  await selectedChartView(card, names[3]).waitFor();
+  assert.deepEqual(await chartViewLabels(card), names);
   for (const width of [1101, 320]) {
     await page.setViewportSize({ width, height: 900 });
     assert.ok(await fourViews.evaluate(el => {
@@ -2797,12 +2819,12 @@ test('four custom views keep their limits, fit a half-width card, and save after
       return el.scrollWidth <= el.clientWidth + 1 && header.scrollWidth <= header.clientWidth + 1;
     }), `the four-view toolbar overflows at ${width}px`);
   }
-  await button(fourViews, names[1]).click();
-  await pressed(fourViews, names[1]);
+  await chooseChartView(card, names[1]);
+  await selectedChartView(card, names[1]).waitFor();
   await page.reload();
-  await pressed(fourViews, names[1]);
+  await selectedChartView(card, names[1]).waitFor();
 
-  await button(card, `Open ${title} in Chart Explorer`).click();
+  await clickChartAction(card, `Open ${title} in Chart Explorer`);
   await tab(names[1], true).waitFor();
   await checkLimits(1);
   await button(page, 'Remove view').click();
@@ -2818,12 +2840,11 @@ test('four custom views keep their limits, fit a half-width card, and save after
   await button(page, 'Save as new').click();
   await page.getByText(`Saved "${revised}" to My charts`, { exact: true }).waitFor();
   const revisedCard = await openSavedCard(revised);
-  const threeViews = savedViews(revisedCard);
-  await pressed(threeViews, names[0]);
+  await selectedChartView(revisedCard, names[0]).waitFor();
   await page.reload();
-  await pressed(threeViews, names[0]);
-  assert.deepEqual(await threeViews.getByRole('button').allTextContents(), remaining);
-  await button(revisedCard, `Open ${revised} in Chart Explorer`).click();
+  await selectedChartView(revisedCard, names[0]).waitFor();
+  assert.deepEqual(await chartViewLabels(revisedCard), remaining);
+  await clickChartAction(revisedCard, `Open ${revised} in Chart Explorer`);
   for (const index of survivors) {
     await tab(names[index]).click();
     await tab(names[index], true).waitFor();
@@ -2925,7 +2946,7 @@ test('Develop crop opens Plot first, shares rows with Table and restores the sel
   assert.deepEqual(insets.labels.map(label => label.name).sort(), ['↑ Nikkor Z 14-30mm f/4 S', '↓ FE 35mm F1.4 ZA']);
   assert.ok(insets.labels.every(label => label.fits), 'extreme labels fit in the mobile canvas');
   const [download] = await Promise.all([
-    page.waitForEvent('download'), button(card, `Save ${title} screenshot as PNG`).click(),
+    page.waitForEvent('download'), clickChartAction(card, `Save ${title} screenshot as PNG`),
   ]);
   const png = await readFile(await download.path());
   assert.equal(png.subarray(1, 4).toString(), 'PNG');
@@ -2943,11 +2964,10 @@ test('Develop bounds a plot of cropped photos and keeps edge bubbles clickable',
   const title = 'Crop Aggressiveness by Lens';
   const card = page.locator('section.card').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
   const host = card.locator('.chart-host');
-  const ready = button(card, `Save ${title} screenshot as PNG`).and(page.locator(':enabled'));
   const charts = await page.evaluateHandle(async () => (await import('/src/lib/echartsCore.ts')).echarts);
 
   async function readEdge(single = false) {
-    await ready.waitFor();
+    await waitForChartPng(card);
     await host.scrollIntoViewIfNeeded();
     const result = await page.waitForFunction(({ el, charts, single }) => {
       const chart = charts.getInstanceByDom(el);
@@ -2989,8 +3009,8 @@ test('Develop bounds a plot of cropped photos and keeps edge bubbles clickable',
 test('Develop opens the selected crop scatter with both views and saves it to a custom dashboard', async t => {
   const page = await start(t, '#/develop?sample=1&v.crop=plot');
   const cropTitle = 'Crop Aggressiveness by Lens';
-  const handoff = button(page, `Open ${cropTitle} in Chart Explorer`);
-  await handoff.click();
+  const source = page.locator('section.card').filter({ has: page.getByRole('heading', { name: cropTitle, exact: true }) });
+  await clickChartAction(source, `Open ${cropTitle} in Chart Explorer`);
   await active(page, 'Chart Explorer');
   const editor = page.getByRole('tablist', { name: 'Edit view', exact: true });
   const tab = (name, selected) => editor.getByRole('tab', { name, selected, exact: true });
@@ -3047,7 +3067,7 @@ test('Explorer limits edits by UTC dates independently of capture dates and save
   assert.equal(params().get('e.to'), '2021-12-31');
   assert.deepEqual(await exposure(), [1]);
   const [file] = await Promise.all([
-    page.waitForEvent('download'), button(page, 'Download underlying data as CSV').click(),
+    page.waitForEvent('download'), clickChartAction(page.locator('.explorer-preview'), 'Download underlying data as CSV'),
   ]);
   assert.match(await readFile(await file.path(), 'utf8'), /exposure,2021-01-01,2021-12-31$/);
   await page.reload();
@@ -3071,7 +3091,7 @@ test('Explorer Calendar limits both the visible days and the export to the activ
   await card.getByRole('button', { name: /June 22, 2019, 10 Develop actions/ }).waitFor();
   assert.equal(await card.locator('.activity-calendar-days button:enabled').count(), 1);
   const [file] = await Promise.all([
-    page.waitForEvent('download'), button(card, 'Download calendar totals as CSV').click(),
+    page.waitForEvent('download'), clickChartAction(card, 'Download calendar totals as CSV'),
   ]);
   const csv = (await readFile(await file.path(), 'utf8')).trim().split(/\r?\n/);
   assert.deepEqual(csv, [
@@ -3108,8 +3128,7 @@ test('Explorer Calendar names the export clock and explains an empty video selec
   const route = '#/explorer?sample=1&e.type=calendar&e.activity=exports&e.period=2026-12-22';
   const page = await start(t, route);
   const card = page.getByRole('region', { name: 'Activity Calendar', exact: true });
-  const csv = button(card, 'Download calendar totals as CSV');
-  const [file] = await Promise.all([page.waitForEvent('download'), csv.click()]);
+  const [file] = await Promise.all([page.waitForEvent('download'), clickChartAction(card, 'Download calendar totals as CSV')]);
   const lines = (await readFile(await file.path(), 'utf8')).trim().split(/\r?\n/);
   assert.equal(lines[0], 'Period,Measure,Count,Granularity,Clock');
   const occupied = lines.slice(1).filter(line => !line.includes(',0,hour,UTC'));
@@ -3155,7 +3174,9 @@ for (const width of [320, 390]) {
       throw new Error(JSON.stringify(geometry), { cause: error });
     });
     await page.keyboard.press('Tab');
-    assert.equal(await page.evaluate(() => Boolean(document.activeElement.closest('.explorer-preview .card-toolbar'))), true);
+    assert.equal(await page.evaluate(() => Boolean(document.activeElement.closest(
+      '.explorer-preview .card-header :is(.card-toolbar, .card-actions)'
+    ))), true);
     await page.goBack();
     await activeMarker.and(page.getByRole('button', { name: /ISO after 18:00/ })).waitFor();
     await button(page, 'Resume auto-advance').waitFor();

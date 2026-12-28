@@ -15,7 +15,8 @@ import {
 import { EChartCard } from './EChart';
 import { ActivityCalendarCard } from './ActivityCalendarCard';
 import { ChartViewSwitch } from './ChartViewSwitch';
-import { ChartPopulationControls, type ChartPopulationPatch } from './ChartPopulationControls';
+import { findChartAction, type ChartAction } from './ChartActions';
+import { ChartPopulationControls, ChartPopulationControlWidths, type ChartPopulationPatch } from './ChartPopulationControls';
 import { DashboardActionDialog, newDashboardChartId } from './DashboardDestination';
 import { DashboardSelect } from './DashboardSelect';
 import { useCardLayoutDrag } from './useCardLayoutDrag';
@@ -95,7 +96,6 @@ function SavedChartCard({
   const showData = dataView === activeView;
   // Replace the table and its view switch together when the save commits.
   if (dataView !== null && !showData) setDataView(null);
-  const dataButton = useRef<HTMLButtonElement>(null);
   const populationFocus = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
     const control = populationFocus.current;
@@ -114,6 +114,9 @@ function SavedChartCard({
   const gridClass = 'col-12';
 
   const viewSwitch = <ChartViewSwitch config={config} onSelect={onChangeView} />;
+  const optionReserve = config.viewSwitch?.alternates.map(view => (
+    <ChartPopulationControlWidths config={view} />
+  ));
 
   if (map) {
     return (
@@ -123,7 +126,7 @@ function SavedChartCard({
         countryConfig={issue ? undefined : displayConfig} countryRows={rows} countryLoading={loading} countryIssue={issue}
         onCrossFilter={canCrossFilterCard(fixed, { locationBounds: null }) ? onCrossFilter : undefined} fullscreen={fullscreen}
         camera={camera} onCameraChange={onCameraChange}
-        headerRight={viewSwitch}
+        viewControl={viewSwitch} optionReserve={optionReserve}
         onOpenInExplorer={(_, bounds) => onEditInExplorer(chart, bounds)}
       />
     );
@@ -131,40 +134,32 @@ function SavedChartCard({
 
   // A standalone plot still needs a way to inspect overlapping or missing
   // groups. Looking at its data should not change the saved view.
-  const dataToggle = scatter && !table && (
-    <button
-      ref={dataButton} type="button" className="btn btn-ghost btn-sm" aria-pressed={showData}
-      aria-label={showData ? 'Hide underlying data table' : 'Show underlying data table'}
-      title={showData ? 'Hide data table' : 'Show data table'}
-      onClick={event => {
-        const trigger = event.currentTarget;
-        const document = trigger.ownerDocument;
-        setDataView(showData ? null : activeView);
-        requestAnimationFrame(() => {
-          if (document.activeElement === trigger || document.activeElement === document.body) {
-            dataButton.current?.focus({ preventScroll: true });
-          }
-        });
-      }}
-    >
-      <Table2 size={14} aria-hidden="true" />
-    </button>
-  );
-  const headerButtons = <>
-    {viewSwitch}
+  const actions: ChartAction[] = scatter && !table ? [{
+    id: 'data', icon: Table2, label: showData ? 'Hide data table' : 'Show data table', pressed: showData,
+    ariaLabel: showData ? 'Hide underlying data table' : 'Show underlying data table',
+    run: trigger => {
+      const document = trigger.ownerDocument;
+      setDataView(showData ? null : activeView);
+      requestAnimationFrame(() => {
+        if (document.activeElement === trigger || document.activeElement === document.body) {
+          findChartAction(fullscreen.panelRef.current, 'data')?.focus({ preventScroll: true });
+        }
+      });
+    },
+  }] : [];
+  const populationOptions = (
     <ChartPopulationControls config={config} disabled={populationPending} onChange={patch => {
       const control = document.activeElement;
-      if (control instanceof HTMLElement && control.matches('.chart-population-controls :is(select, input)')) {
+      if (control instanceof HTMLElement && control.matches('.chart-population-controls :is(select, input, button.chart-minimum)')) {
         populationFocus.current = control;
       }
       onChangePopulation(patch);
     }} />
-    {dataToggle}
-  </>;
+  );
   if (calendar) {
     return (
       <ActivityCalendarCard key={activeView} config={config} filters={filters} theme={theme} title={chart.title} scope={scope}
-        fullscreen={fullscreen} headerRight={headerButtons}
+        fullscreen={fullscreen} viewControl={viewSwitch} optionReserve={optionReserve}
         onCrossFilter={canCrossFilterCard(fixed, { years: [] }) ? onCrossFilter : undefined}
         height={cardHeight}
         onOpenInExplorer={change => onEditInExplorer(chart, undefined, { ...config, ...change })} />
@@ -178,7 +173,10 @@ function SavedChartCard({
         title={chart.title}
         scope={scope}
         subtitle={subtitle}
-        headerRight={headerButtons}
+        viewControl={viewSwitch}
+        headerRight={populationOptions}
+        optionReserve={optionReserve}
+        actions={actions}
         onOpenInExplorer={() => onEditInExplorer(chart)}
       >
         {issue ? (
@@ -216,7 +214,10 @@ function SavedChartCard({
       className={gridClass}
       loading={loading}
       emptyMessage={emptyMessage}
-      headerRight={headerButtons}
+      viewControl={viewSwitch}
+      headerRight={populationOptions}
+      optionReserve={optionReserve}
+      actions={actions}
       onOpenInExplorer={() => onEditInExplorer(chart)}
     />
   );
@@ -342,7 +343,7 @@ export function CustomDashboardView({
     });
   }
 
-  async function publish(change: () => Promise<boolean>, announcement?: string, focusCard?: string) {
+  async function publish(change: () => Promise<boolean>, announcement?: string, focusCard?: string | false) {
     if (pending) return false;
     setPending(true);
     setNotice('');
@@ -351,7 +352,7 @@ export function CustomDashboardView({
     setPending(false);
     if (saved) {
       setNotice(announcement ?? '');
-      recoverFocus(focusCard);
+      if (focusCard !== false) recoverFocus(focusCard);
     } else setFailed(true);
     return saved;
   }
@@ -376,11 +377,12 @@ export function CustomDashboardView({
   };
 
   function changePopulation(expected: SavedChart, patch: ChartPopulationPatch) {
+    // The card restores its own control when the population fieldset re-enables.
     void publish(() => onUpdateCharts(current => current.map(chart => {
       if (chart.id !== expected.id) return chart;
       if (chart.config.viewSwitch?.active !== expected.config.viewSwitch?.active) throw new Error(DASHBOARD_CHANGED);
       return { ...chart, config: { ...chart.config, ...patch } };
-    }), expected.id, expected));
+    }), expected.id, expected), undefined, false);
   }
 
   async function remove(chart: SavedChart) {

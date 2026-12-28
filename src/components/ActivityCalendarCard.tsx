@@ -36,7 +36,8 @@ interface Props {
   theme: ResolvedTheme;
   title: string;
   fullscreen: ReturnType<typeof usePanelFullscreen>;
-  headerRight?: ReactNode;
+  viewControl?: ReactNode;
+  optionReserve?: readonly ReactNode[];
   scope?: ReactNode;
   height?: number;
   onChange?: (change: CalendarConfig) => void;
@@ -137,7 +138,7 @@ function captureDates(filters: GlobalFilters): CaptureDates {
 }
 
 export function ActivityCalendarCard({
-  config, filters, theme, title, fullscreen, headerRight, scope, height = 440,
+  config, filters, theme, title, fullscreen, viewControl, optionReserve, scope, height = 440,
   onChange, onOpenInExplorer, onAddToDashboard, onCrossFilter,
 }: Props) {
   const controlled = Boolean(onChange);
@@ -375,39 +376,37 @@ export function ActivityCalendarCard({
       fullscreen={fullscreen} title={title} scope={scope}
       className="activity-calendar-card col-12"
       ariaLabel={title}
+      viewControl={viewControl}
+      optionReserve={optionReserve}
       headerRight={
-        <>
-          <ActivitySwitch value={metric} available={capabilities}
-            onChange={key => update({
-              calendarMetric: key,
-              activityRange: key === 'captures' ? undefined : range,
-            })} />
-          {headerRight && <div className="activity-calendar-panel-tools">{headerRight}</div>}
-        </>
+        <ActivitySwitch value={metric} available={capabilities}
+          onChange={key => update({
+            calendarMetric: key,
+            activityRange: key === 'captures' ? undefined : range,
+          })} />
       }
       onOpenInExplorer={onOpenInExplorer && (() => onOpenInExplorer(selection))}
       onAddToDashboard={onAddToDashboard && ((name, trigger) => onAddToDashboard(selection, name, trigger))}
-      cornerActions={
-        <>
-          <button type="button" className="btn btn-ghost btn-sm"
-            aria-label="Download calendar totals as CSV" title="Download current calendar totals as CSV"
-            disabled={!canDownload}
-            onClick={() => downloadCalendarCsv(metric, period, points, range)}>
-            <Download size={14} aria-hidden="true" />
-          </button>
-          <button type="button" className="btn btn-ghost btn-sm"
-            aria-label={`Save ${title} screenshot as PNG`} title="Save chart screenshot (PNG)"
-            disabled={!canDownload || loadingHourBreakdown}
-            onClick={() => body.current && downloadCalendarPng(body.current, {
+      actions={[
+        {
+          id: 'csv', icon: Download, label: 'Download calendar totals as CSV',
+          tooltip: 'Download current calendar totals as CSV', disabled: !canDownload,
+          run: () => downloadCalendarCsv(metric, period, points, range),
+        },
+        {
+          id: 'png', icon: Camera, label: 'Save chart as PNG',
+          ariaLabel: `Save ${title} screenshot as PNG`, tooltip: 'Save chart screenshot (PNG)',
+          disabled: !canDownload || loadingHourBreakdown,
+          run: () => {
+            if (body.current) void downloadCalendarPng(body.current, {
               title, colors: tc.heatmapRange,
               subtitle: `${periodLabel} · ${ACTIVITIES[metric].label}`,
               filename: `lrstat-calendar-${metric}-${period}.png`,
               hourlyOption: hourlyChart?.option,
-            })}>
-            <Camera size={14} aria-hidden="true" />
-          </button>
-        </>
-      }
+            });
+          },
+        },
+      ]}
     >
       <div ref={body}
         className={`activity-calendar-body${isMonth ? ' activity-calendar-month-view' : ''}`}

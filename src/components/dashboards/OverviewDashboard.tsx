@@ -322,15 +322,15 @@ export function OverviewDashboard({
           emptyMessage={yearChart.issue ??
             (!yearChart.loading && yearChart.rows.length === 0 ? `No matching ${mediaLabel.toLowerCase()}` : undefined)}
           headerRight={
-            <>
-              <DashboardScaleSwitch
-                label="Chart scale" value={yearCameraMode} count="stacked_bar" share="stacked_bar_100"
-                onChange={onChangeYearCameraMode}
-              />
-              <ChartViewSwitch
-                config={yearConfig} ariaLabel="Yearly breakdown" onSelect={index => onSelectView?.('years', index)}
-              />
-            </>
+            <DashboardScaleSwitch
+              label="Chart scale" value={yearCameraMode} count="stacked_bar" share="stacked_bar_100"
+              onChange={onChangeYearCameraMode}
+            />
+          }
+          viewControl={
+            <ChartViewSwitch
+              config={yearConfig} ariaLabel="Yearly breakdown" onSelect={index => onSelectView?.('years', index)}
+            />
           }
           onPointClick={handleYearClick}
           onOpenInExplorer={() => onOpenInExplorer(yearConfig)}
@@ -339,13 +339,13 @@ export function OverviewDashboard({
 
         <div className="col-6 overview-activity-chart" data-chart-view-owner>
           <Suspense fallback={
-            <EChartCard title={activityTitle} fullscreen={activityFullscreen} headerRight={activitySwitch}
+            <EChartCard title={activityTitle} fullscreen={activityFullscreen} viewControl={activitySwitch}
               height={ACTIVITY_CHART_HEIGHT} option={{}} emptyMessage="Loading activity…" />
           }>
             {isCalendar ? (
               <ActivityCalendarCard
                 title={activityTitle} config={activityConfig} filters={filters} theme={theme}
-                fullscreen={activityFullscreen} headerRight={activitySwitch} height={ACTIVITY_CHART_HEIGHT}
+                fullscreen={activityFullscreen} viewControl={activitySwitch} height={ACTIVITY_CHART_HEIGHT}
                 onCrossFilter={onCrossFilter}
                 onOpenInExplorer={change => onOpenInExplorer({ ...activityConfig, ...change })}
                 onAddToDashboard={onAddToDashboard && ((change, title, trigger) =>
@@ -362,7 +362,7 @@ export function OverviewDashboard({
                 loading={activityChart.loading}
                 emptyMessage={activityChart.issue ??
                   (!activityChart.loading && activityChart.heatCells.length === 0 ? `No dated ${mediaLabel.toLowerCase()}` : undefined)}
-                headerRight={activitySwitch}
+                viewControl={activitySwitch}
                 onPointClick={handleHeatmapClick}
                 onOpenInExplorer={() => onOpenInExplorer(activityConfig)}
                 onAddToDashboard={onAddToDashboard?.(activityConfig)}
