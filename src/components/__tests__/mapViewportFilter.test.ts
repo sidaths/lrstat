@@ -36,13 +36,14 @@ it('enables applying a wrapped region and clearing a matching filter', () => {
   expect(active).toContain(clear);
   expect(active).toContain('Clear filter');
   expect(active).not.toContain(returnToArea);
-  expect(active).not.toContain('Update area');
+  expect(active).not.toContain('aria-label="Update map area filter to current view"');
 });
 
 it('offers update, return and clear when the camera moves to another region', () => {
   const moved = render({ ...pacific, maxLat: 0 }, pacific);
   expect(moved).not.toContain('disabled');
-  expect(moved).toContain('Update area');
+  expect(moved).toContain('aria-label="Update map area filter to current view"');
+  expect(moved).toContain('Update area</button>');
   expect(moved).toContain(returnToArea);
   expect(moved).toContain(clear);
 });

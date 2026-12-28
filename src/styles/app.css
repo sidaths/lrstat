@@ -2181,9 +2181,27 @@ html:has(.filter-pin[aria-pressed='true']) {
 }
 
 .map-viewport-filter {
+  display: grid;
+  align-items: center;
+}
+
+.map-viewport-filter-actions,
+.map-viewport-filter-size {
+  grid-area: 1 / 1;
+}
+
+.map-viewport-filter-actions {
   display: flex;
   align-items: center;
   gap: 4px;
+}
+
+/* Budget the text button's padding, two 30px icon buttons and two gaps. */
+.map-viewport-filter-size {
+  visibility: hidden;
+  padding-inline-end: 86px;
+  font-size: 12px;
+  white-space: nowrap;
 }
 
 .map-viewport-filter .btn:is([aria-pressed='true'], .map-viewport-filter-clear) {
