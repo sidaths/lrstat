@@ -4,7 +4,7 @@ import { duckdbEngine, type ExplorerRow, type HeatmapGrid } from '../lib/duckdbE
 import { canLimitExplorerCategories, chartIssue, stackScales, usesSeparateExplorerCategoryLimit } from '../lib/explorerRules';
 import { displayMetricConfig, stackShareRows } from '../lib/metricPresentation';
 import { isCountMetric } from '../lib/metrics';
-import type { ExplorerChartConfig, GlobalFilters } from '../types/photo';
+import type { ExplorerChartConfig, GlobalFilters, MetricKey } from '../types/photo';
 
 interface Result {
   config: ExplorerChartConfig;
@@ -29,21 +29,25 @@ function useQueryConfig(view: ExplorerChartConfig): ExplorerChartConfig {
     xDim, yDim, breakdownDim, metric, median, topN, topMode, topPercentile,
     xTopN, xTopMode, xTopPercentile, sortOrder, hideUnknown, showUnknownBreakdown,
     heatmapXLimit, heatmapYLimit, heatmapXOrder, heatmapYOrder,
-    pieRemainder, excludeUnrated,
+    pieRemainder, excludeUnrated, tableColumns,
   } = view;
   const chartType = isCountMetric(metric) ? stackScales(view)?.count ?? view.chartType : view.chartType;
+  // Display order belongs to the table. Reordering the same measures should
+  // keep the current SQL result, filters and page.
+  const tableMetricKey = chartType === 'table' && tableColumns ? tableColumns.toSorted().join(',') : undefined;
   return useMemo(() => ({
     yMetric, minGroupSize, scatterRank, developTool, developTools, activityRange,
     chartType, xDim, yDim, breakdownDim, metric, median, topN, topMode, topPercentile,
     xTopN, xTopMode, xTopPercentile, sortOrder, hideUnknown, showUnknownBreakdown,
     heatmapXLimit, heatmapYLimit, heatmapXOrder, heatmapYOrder,
     pieRemainder, excludeUnrated,
+    ...(tableMetricKey !== undefined && { tableColumns: tableMetricKey.split(',') as MetricKey[] }),
   }), [
     yMetric, minGroupSize, scatterRank, developTool, developTools, activityRange,
     chartType, xDim, yDim, breakdownDim, metric, median, topN, topMode, topPercentile,
     xTopN, xTopMode, xTopPercentile, sortOrder, hideUnknown, showUnknownBreakdown,
     heatmapXLimit, heatmapYLimit, heatmapXOrder, heatmapYOrder,
-    pieRemainder, excludeUnrated,
+    pieRemainder, excludeUnrated, tableMetricKey,
   ]);
 }
 

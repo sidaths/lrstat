@@ -37,6 +37,7 @@ import {
   OFFLINE_GPS_SQL,
   SAVED_DEVELOP_COMPLETE_SQL,
   sqlQuote,
+  tableMetricSqlColumn,
 } from './sqlQueryBuilder';
 import { SAVED_DEVELOP_COLUMNS } from './savedDevelopTools';
 import { DEVELOP_KPIS, DEVELOP_KPI_KEYS } from './developKpis';
@@ -364,6 +365,7 @@ export interface ExplorerRow extends PopulationCounts {
   series_val: string;
   series_is_remainder?: true;
   metric_val: number | null;
+  tableValues?: Partial<Record<MetricKey, number | null>>;
   iso_p10?: number | null;
   iso_p90?: number | null;
   metric_y_val?: number | null;
@@ -376,12 +378,13 @@ export interface ExplorerRow extends PopulationCounts {
   y_median?: number | null;
 }
 
-interface ExplorerSqlRow extends Omit<ExplorerRow, 'series_val' | 'series_is_remainder'> {
-  series_val: string | null;
-  remainder_label?: string | null;
-}
+type ExplorerSqlRow = Omit<ExplorerRow, 'series_val' | 'series_is_remainder' | 'tableValues'> &
+  Partial<Record<`table_metric_${MetricKey}`, number | bigint | null>> & {
+    series_val: string | null;
+    remainder_label?: string | null;
+  };
 
-function explorerRow(row: ExplorerSqlRow): ExplorerRow {
+function explorerRow(row: ExplorerSqlRow, config: ExplorerChartConfig): ExplorerRow {
   const result: ExplorerRow = {
     x_val: String(row.x_val ?? 'Unknown'),
     series_val: String(row.series_val ?? row.remainder_label ?? 'Total'),
@@ -393,6 +396,12 @@ function explorerRow(row: ExplorerSqlRow): ExplorerRow {
   };
   if (row.iso_p10 !== undefined) result.iso_p10 = row.iso_p10 === null ? null : Number(row.iso_p10);
   if (row.iso_p90 !== undefined) result.iso_p90 = row.iso_p90 === null ? null : Number(row.iso_p90);
+  if (config.chartType === 'table' && config.tableColumns) {
+    result.tableValues = Object.fromEntries(config.tableColumns.map(metric => {
+      const value = row[tableMetricSqlColumn(metric, config.metric)];
+      return [metric, value == null ? null : Number(value)];
+    }));
+  }
   if (row.metric_y_val !== undefined) {
     result.metric_y_val = row.metric_y_val === null ? null : Number(row.metric_y_val);
     for (const key of ['eligible_y_count', 'denominator_y_count', 'cropped_count', 'measured_crops'] as const) {
@@ -1884,7 +1893,7 @@ export class DuckDbEngine {
           buildExplorerTablePageQuery(config, filters, pageIndex, query, this.rawColumns.has('activity_hours')), 'explorer:tablePage'
         )
       : [];
-    return { rows: rows.map(explorerRow), totalRows: Number(rows[0]?.total_rows ?? 0) };
+    return { rows: rows.map(row => explorerRow(row, config)), totalRows: Number(rows[0]?.total_rows ?? 0) };
   }
 
   async queryExplorer(
@@ -1932,7 +1941,7 @@ export class DuckDbEngine {
     return rows.map((r) => {
       const rowMedian = medianBySeries ? medianBySeries.get(r.series_val) : scalarMedian;
       return {
-        ...explorerRow(r),
+        ...explorerRow(r, config),
         // Null means the series has no measured values. Omission means the
         // query did not request an exact median.
         ...(medianSql ? { x_median: rowMedian ?? null } : {}),
