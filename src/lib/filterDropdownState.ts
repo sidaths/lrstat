@@ -201,7 +201,9 @@ export function withMissingSelections(
         ? [v.value] : [];
     const missing = new Set(selected);
     if (missing.size === 0) return sec;
-    for (const option of sec.options) missing.delete(option.value);
+    for (const option of sec.options) {
+      if (missing.delete(option.value) && !missing.size) break;
+    }
     if (missing.size === 0) return sec;
     const extra = Array.from(missing, value => ({ value, label: `${value} (unavailable)`, count: 0 }));
     return { ...sec, options: [...extra, ...sec.options] };

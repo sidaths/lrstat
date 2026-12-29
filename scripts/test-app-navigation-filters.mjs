@@ -25,10 +25,10 @@ test('ten filter controls fit at desktop and tablet widths and stay usable on ph
     [1024, [5, 5]], [768, [5, 5]], [761, [5, 5]],
     [760, [2]], [640, [2]], [390, [2]], [320, [2]],
   ];
-  for (const [width, expected] of cases) {
+  async function checkLayout(width, expected) {
     await page.setViewportSize({ width, height: 850 });
     await button(page, width <= 760 ? 'Show filters' : 'Hide filters').waitFor();
-    const result = await controls.evaluate(el => {
+    const { insets, ...result } = await controls.evaluate(el => {
       const rows = new Map();
       for (const field of el.querySelectorAll('.sfd-field')) {
         if (!field.getClientRects().length) continue;
@@ -39,27 +39,35 @@ test('ten filter controls fit at desktop and tablet widths and stay usable on ph
         .filter(label => label.getClientRects().length && label.scrollWidth > label.clientWidth + 1)
         .map(label => label.textContent);
       const panel = el.closest('.filter-bar');
+      const summary = panel.querySelector('.filter-summary');
       const panelBounds = panel.getBoundingClientRect();
       const gridBounds = el.getBoundingClientRect();
-      const summaryBounds = panel.querySelector('.filter-summary').getBoundingClientRect();
-      const contentBounds = [gridBounds, summaryBounds];
-      const insets = [
-        Math.min(...contentBounds.map(r => r.top)) - panelBounds.top,
-        panelBounds.right - Math.max(...contentBounds.map(r => r.right)),
-        panelBounds.bottom - Math.max(...contentBounds.map(r => r.bottom)),
-        Math.min(...contentBounds.map(r => r.left)) - panelBounds.left,
-      ];
+      const summaryBounds = summary.getBoundingClientRect();
+      const gridSides = [gridBounds.left - panelBounds.left, panelBounds.right - gridBounds.right];
+      const summarySides = [summaryBounds.left - panelBounds.left, panelBounds.right - summaryBounds.right];
+      const panelInsets = [gridBounds.top - panelBounds.top, ...gridSides, panelBounds.bottom - summaryBounds.bottom];
+      // The summary can use the side gutters while the picker grid keeps its padding.
+      const summaryAligned = Math.abs(summarySides[0] - summarySides[1]) <= 1 &&
+        summarySides.every((inset, index) => inset >= 0 && inset <= gridSides[index] + 1);
       return {
-        rows: [...rows.values()], clipped,
-        overflow: [el, panel].some(node => node.scrollWidth > node.clientWidth + 1),
-        balancedPadding: Math.max(...insets) - Math.min(...insets) <= 1,
+        rows: [...rows.values()], clipped, insets: { panelInsets, summarySides },
+        overflow: [el, panel, summary].some(node => node.scrollWidth > node.clientWidth + 1),
+        balancedPadding: Math.max(...panelInsets) - Math.min(...panelInsets) <= 1,
+        summaryAligned,
         pickersAboveSummary: gridBounds.bottom <= summaryBounds.top + 1,
       };
     });
     assert.deepEqual(result, {
-      rows: expected, clipped: [], overflow: false, balancedPadding: true, pickersAboveSummary: true,
-    }, String(width));
+      rows: expected, clipped: [], overflow: false, balancedPadding: true,
+      summaryAligned: true, pickersAboveSummary: true,
+    }, JSON.stringify({ width, ...insets }));
   }
+  for (const [width, expected] of cases) await checkLayout(width, expected);
+  // Reserve a 15 px classic scrollbar gutter on overlay-scrollbar hosts too.
+  const classicGutter = await page.addStyleTag({ content: 'body { max-inline-size: 305px; }' });
+  await checkLayout(320, [2]);
+  await classicGutter.evaluate(el => el.remove());
+
   await button(page, 'Show filters').tap();
   for (const width of [320, 390]) {
     await page.setViewportSize({ width, height: 850 });
@@ -73,6 +81,198 @@ test('ten filter controls fit at desktop and tablet widths and stay usable on ph
   await page.getByText('Primary Focal Class (35mm equiv.)', { exact: true }).waitFor();
   await page.keyboard.press('Escape');
   await specs.waitFor();
+});
+
+test('global filter search combines picks across filters in one history entry', async t => {
+  const initial = '#/overview?sample=1&country=Japan';
+  const page = await start(t, initial);
+  await total(page, '418');
+  const trigger = button(page, 'Search filters');
+  const dialog = page.getByRole('dialog', { name: 'Search filters', exact: true });
+  const search = dialog.getByRole('searchbox', { name: 'Search all filters', exact: true });
+  const cameraName = 'Sony α7R III';
+  const sony = button(dialog, cameraName);
+  const picked = button(dialog, 'Picked');
+
+  await trigger.click();
+  await search.and(page.locator(':focus')).waitFor();
+  for (const name of ['Dates', 'Camera Specs', 'Camera Models', 'Lens Specs', 'Lenses',
+    'Exposure', 'Locations', 'Ratings & Tags', 'Edits', 'Media']) {
+    await button(dialog, name).waitFor();
+  }
+  await search.fill('ILCE-7RM3');
+  await sony.waitFor();
+  await dialog.getByText('Loading filter options…').waitFor({ state: 'hidden' });
+  await search.press('Enter');
+  assert.equal(await sony.getAttribute('aria-pressed'), 'true');
+  await search.fill('Picked');
+  await picked.click();
+  assert.equal(await picked.getAttribute('aria-pressed'), 'true');
+  assert.equal(hash(page), initial);
+
+  await button(dialog, 'Apply').click();
+  await dialog.waitFor({ state: 'hidden' });
+  await page.waitForURL(url => new URLSearchParams(url.hash.split('?')[1]).get('pick') === 'picked');
+  const applied = hash(page);
+  const params = new URLSearchParams(applied.split('?')[1]);
+  assert.equal(params.get('cam'), cameraName);
+  assert.equal(params.has('cbrand'), false);
+  assert.equal(params.get('country'), 'Japan');
+  await page.goBack();
+  assert.equal(hash(page), initial);
+  await page.goForward();
+  assert.equal(hash(page), applied);
+
+  await trigger.click();
+  await search.fill('ILCE-7RM3');
+  assert.equal(await sony.getAttribute('aria-pressed'), 'true');
+  await sony.click();
+  assert.equal(await sony.getAttribute('aria-pressed'), 'false');
+  await button(dialog, 'Cancel').click();
+  await dialog.waitFor({ state: 'hidden' });
+  await trigger.and(page.locator(':focus')).waitFor();
+  assert.equal(hash(page), applied);
+});
+
+test('global filter search distinguishes shared names and previews the combined draft', async t => {
+  const page = await start(t, '#/overview?sample=1');
+  await total(page, '3,415');
+  await button(page, 'Search filters').click();
+  const dialog = page.getByRole('dialog', { name: 'Search filters' });
+  const search = dialog.getByRole('searchbox');
+  await search.fill('Sony');
+  const cameras = dialog.getByRole('group', { name: 'Camera Models · Brands' });
+  const lenses = dialog.getByRole('group', { name: 'Lenses · Brands' });
+  await button(lenses, 'Sony').waitFor();
+  await search.press('Enter');
+  // Enter on an ambiguous query moves focus without picking a whole brand.
+  await button(cameras, 'Sony').and(page.locator(':focus')).waitFor();
+  assert.equal(await button(cameras, 'Sony').getAttribute('aria-pressed'), 'false');
+  await page.keyboard.press('Enter');
+  assert.equal(await button(lenses, 'Sony').getAttribute('aria-pressed'), 'false');
+  await dialog.getByText('603 matching', { exact: true }).waitFor();
+  await button(dialog, 'Exclude Sony α7R III').click();
+  await dialog.getByText('0 matching', { exact: true }).waitFor();
+  await button(dialog, 'Undo exclusion of Sony α7R III').click();
+  await dialog.getByText('603 matching', { exact: true }).waitFor();
+  await button(dialog, 'Clear search').click();
+  await button(dialog, 'Dates').click();
+  await search.fill('20230230');
+  await dialog.getByText(/No matching filters/).waitFor();
+  await search.fill('20230101..20230131');
+  await search.press('Enter');
+  await search.press('Control+Enter');
+  await dialog.waitFor({ state: 'hidden' });
+  const params = new URLSearchParams(hash(page).split('?')[1]);
+  assert.equal(params.get('d'), '2023-01-01..2023-01-31');
+  assert.equal(params.get('cbrand'), 'Sony');
+  assert.equal(params.has('cam.exclude'), false);
+});
+
+test('global filter search keeps choices across media changes and prioritizes exact field names', async t => {
+  const page = await start(t, '#/overview?sample=1');
+  await total(page, '3,415');
+  await button(page, 'Search filters').click();
+  const dialog = page.getByRole('dialog', { name: 'Search filters' });
+  const search = dialog.getByRole('searchbox');
+  const choose = async (text, label = text) => {
+    await search.fill(text);
+    await button(dialog, label).click();
+  };
+  await choose('keyword golden hour', 'golden hour');
+  await choose('Travel Highlights');
+  await dialog.getByText('12 matching', { exact: true }).waitFor();
+  await choose('Include virtual copies');
+  await dialog.getByText('Loading filter options…').waitFor({ state: 'hidden' });
+  await search.fill('golden hour');
+  assert.equal(await button(dialog, 'golden hour').getAttribute('aria-pressed'), 'true');
+  await choose('2026.12 Munich');
+  await choose('camera type', 'Mirrorless');
+  await search.fill('lens type');
+  const first = dialog.locator('.filter-search-list').getByRole('group').first();
+  assert.equal(await first.getAttribute('aria-label'), 'Lens Specs · Lens Type');
+  await button(dialog, 'Prime').click();
+  await choose('FE 35mm F1.4 ZA');
+  await choose('Not edited');
+  await choose('Global Exposure');
+  await button(dialog, 'Apply').click();
+  await dialog.waitFor({ state: 'hidden' });
+  const params = new URLSearchParams(hash(page).split('?')[1]);
+  for (const [key, value] of Object.entries({
+    kw: 'golden hour', col: 'Travel Highlights', media: 'p,vc', shoot: '2026.12 Munich',
+    ctype: 'Mirrorless', ltype: 'Prime', lens: 'FE 35mm F1.4 ZA', feat: 'global_exposure',
+  })) assert.equal(params.get(key), value, key);
+  assert.equal(params.has('edit'), false, 'a specific edit replaces the status filter');
+});
+
+test('global filter search shortcuts leave text entry and browser Find available', async t => {
+  const page = await start(t, '#/overview?sample=1');
+  await total(page, '3,415');
+  const trigger = button(page, 'Search filters');
+  const dialog = page.getByRole('dialog', { name: 'Search filters', exact: true });
+  const search = dialog.getByRole('searchbox', { name: 'Search all filters', exact: true });
+  await trigger.waitFor();
+
+  // Use a plain input so the edit guard is tested without another picker owning focus.
+  const unhandled = await page.evaluate(() => {
+    const input = document.createElement('input');
+    document.body.append(input);
+    input.focus({ preventScroll: true });
+    const dispatch = (target, init) => target.dispatchEvent(
+      new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }),
+    );
+    const insideInput = dispatch(input, { key: ' ', ctrlKey: true, shiftKey: true });
+    input.remove();
+    return [insideInput, dispatch(document, { key: 'f', ctrlKey: true }),
+      dispatch(document, { key: 'f', metaKey: true })];
+  });
+  assert.deepEqual(unhandled, [true, true, true]);
+  assert.equal(await dialog.isVisible(), false);
+
+  for (const shortcut of ['Control+Shift+Space', 'Meta+Shift+Space']) {
+    await page.keyboard.press(shortcut);
+    await search.and(page.locator(':focus')).waitFor();
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'hidden' });
+    await trigger.and(page.locator(':focus')).waitFor();
+  }
+});
+
+test('global filter search finds lazy city and exposure values on phones without requerying on typing', async t => {
+  const page = await start(t, '?perf=1#/overview?sample=1&country=Japan', { hasTouch: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await total(page, '418');
+  await button(page, 'Show filters').waitFor();
+  const dialog = page.getByRole('dialog', { name: 'Search filters', exact: true });
+  const search = dialog.getByRole('searchbox', { name: 'Search all filters', exact: true });
+  const tokyo = button(dialog, 'Tokyo');
+  const iso = button(dialog, '1000–1600');
+  const optionQueries = () => page.evaluate(() => window.__lrstatPerf.getReport().queries
+    .map(query => query.name).filter(name => name === 'filterSearch:cities' || name === 'filterOpts:exposure'));
+  assert.deepEqual(await optionQueries(), []);
+
+  await button(page, 'Search filters').tap();
+  await search.fill('Tokyo');
+  await tokyo.tap();
+  await search.fill('ISO 1000-1600');
+  await iso.tap();
+  const initialQueries = (await optionQueries()).sort();
+  assert.deepEqual(initialQueries, ['filterOpts:exposure', 'filterSearch:cities']);
+
+  await search.fill('Tok');
+  assert.equal(await tokyo.getAttribute('aria-pressed'), 'true');
+  await search.fill('1000–1600');
+  assert.equal(await iso.getAttribute('aria-pressed'), 'true');
+  assert.deepEqual((await optionQueries()).sort(), initialQueries);
+  await button(dialog, 'Clear search').tap();
+  assert.equal(await search.inputValue(), '');
+
+  await button(dialog, 'Apply').tap();
+  await dialog.waitFor({ state: 'hidden' });
+  await page.waitForURL(url => new URLSearchParams(url.hash.split('?')[1]).get('city') === 'Tokyo');
+  const params = new URLSearchParams(hash(page).split('?')[1]);
+  assert.equal(params.get('country'), 'Japan');
+  assert.equal(params.get('iso'), '1000–1600');
 });
 
 const canonSample = '#/overview?sample=1&cam=Canon+EOS+5D+Mark+IV';
@@ -1746,7 +1946,8 @@ test('phone filters keep a draft anchored when resizing to a collapsed desktop',
 
 test('phone filters preserve the draft, active order, focus and history', async t => {
   const page = await start(t, '#/overview?sample=1', { hasTouch: true });
-  await page.setViewportSize({ width: 390, height: 844 });
+  const phone = { width: 390, height: 844 };
+  await page.setViewportSize(phone);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   const bar = page.getByRole('search', { name: 'Catalog filters' });
   const disclosure = bar.locator('.filter-disclosure');
@@ -1767,8 +1968,17 @@ test('phone filters preserve the draft, active order, focus and history', async 
     'years', 'camera-specs', 'camera', 'lens-specs', 'lens',
     'exposure', 'location', 'rating', 'edits', 'media',
   ]);
-  assert.equal(await disclosure.innerText(), 'Hide');
-  assert.equal(await disclosure.getAttribute('aria-expanded'), 'true');
+  const hide = bar.getByRole('button', { name: 'Hide filters', exact: true, expanded: true });
+  for (const [width, visibleLabel] of [[440, 'Hide'], [320, '']]) {
+    await page.setViewportSize({ ...phone, width });
+    await hide.and(focus).waitFor();
+    assert.equal(await hide.innerText(), visibleLabel, String(width));
+    assert.ok(await hide.locator('svg[aria-hidden="true"]').isVisible(), String(width));
+    const target = await hide.boundingBox();
+    assert.ok(target.width >= 32 && target.height >= 32, String(width));
+  }
+  await page.setViewportSize(phone);
+  await hide.and(focus).waitFor();
   assert.equal(await bar.evaluate(el => el.getAnimations({ subtree: true }).length), 0);
   const ratings = page.getByRole('dialog', { name: 'Ratings & Tags filter' });
   const rating = summary => button(bar, 'Ratings & Tags: ' + summary);

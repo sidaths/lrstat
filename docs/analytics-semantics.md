@@ -404,6 +404,12 @@ Camera, lens, brand and country searches recognize spellings from the active cat
 
 Build [search terms](../src/lib/filterSearchTerms.ts) from distinct camera, lens and country lookups at cleanup time. Use DuckDB's actual initial replacement keys, exact names and formatting results, including lens names before identification or a personal decision. Keep earlier maker labels separate from model spellings so a model search cannot select the whole brand. Publish the index with the cleanup transaction and reuse it while typing. The index covers the current rules and recorded spellings. It excludes past edits, unused mappings, map region aliases and numeric crop overrides.
 
+**Search filters** shares the [ten picker definitions](../src/components/useFilterPickers.ts) with the toolbar. Keep each draft under its picker ID so that matching names in different groups stay independent. Selecting a value adds to the draft using that field's normal rules. The footer counts the combined selection. Apply commits the changes together, so Back restores the preceding filters.
+
+Search ranks exact labels and aliases first, followed by prefixes, text matches and group names. A query can include a field, such as `ISO 1600`, or a date range such as `2023-01-01..2023-01-31`. Every group has its own result limit and **Show more** action. Counts beside group names describe matching options. Only the footer reports matching catalog entries.
+
+Opening search loads the observed exposure ranges and distinct city, keyword and collection names. These lookups preserve eligible options even when the current selection matches zero items. Changing copy or date inclusion can change which values are available. Refresh the lists for that population, ignore late results and keep [text matching](../src/lib/filterSearch.ts) in memory.
+
 **Dates** uses inclusive capture dates. The first click starts a range
 and pauses the matching count and Apply until the second click. Selecting
 the same day twice chooses that day. Selecting an earlier day second puts

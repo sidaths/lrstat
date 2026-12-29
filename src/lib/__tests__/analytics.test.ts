@@ -488,6 +488,75 @@ describe('analytics on a small catalog', () => {
     }
   });
 
+  it('loads distinct search names on demand and reuses them for the same population', async () => {
+    const encoder = createPhotoArrowAccumulator();
+    const [photo] = createAnalyticsCatalog();
+    encoder.append({
+      ...photo, city: 'Zürich', keywords: ['Travel', 'Landscape', 'Travel', ''], collections: ['Print', 'Print', ''],
+    });
+    encoder.append({ ...photo, id: 2, city: 'Berlin', keywords: ['Unused'], collections: ['Draft'], rating: 0 });
+    encoder.append({ ...photo, id: 3, city: '', keywords: [], collections: [] });
+    encoder.append({
+      ...photo, id: 4, city: 'Copy Only', keywords: ['Copy Only'], collections: ['Copy Only'], is_virtual_copy: true,
+    });
+    encoder.append({
+      ...photo, id: 5, city: 'Undated', keywords: ['Undated'], collections: ['Undated'], capture_time: null,
+    });
+    encoder.append({
+      ...photo, id: 6, city: 'Clock Reset', keywords: ['Clock Reset'], collections: ['Clock Reset'],
+      is_video: true, file_format: 'VIDEO', capture_time: '1970-01-01T00:00:00',
+    });
+    const catalog = await openAnalyticsCatalog(encoder.finish());
+    const db = catalog.engine;
+    const wasEnabled = perfMonitor.isEnabled();
+    perfMonitor.setEnabled(true);
+    try {
+      perfMonitor.reset();
+      await db.queryFilterOptions(defaults);
+      expect(perfMonitor.getReport().queries.some(query => query.name.startsWith('filterSearch:'))).toBe(false);
+
+      const withOtherSelections = {
+        ...defaults, cities: ['Missing'], keywords: ['Missing'], collection: 'Missing', ratings: [5],
+        media: 'videos' as const, yearFrom: 2025,
+      };
+      for (const [field, names] of [
+        ['cities', ['Berlin', 'Zürich']],
+        ['keywords', ['Landscape', 'Travel', 'Unused']],
+        ['collections', ['Draft', 'Print']],
+      ] as const) {
+        perfMonitor.reset();
+        const [values, concurrent] = await Promise.all([
+          db.queryFilterSearchValues(defaults, field), db.queryFilterSearchValues(withOtherSelections, field),
+        ]);
+        expect(values).toEqual(names.map(value => ({ value })));
+        expect(concurrent).toBe(values);
+        expect(perfMonitor.getReport().queries.map(query => query.name)).toEqual([`filterSearch:${field}`]);
+
+        const withCopies = await db.queryFilterSearchValues({ ...defaults, excludeVirtualCopies: false }, field);
+        expect(withCopies).toContainEqual({ value: 'Copy Only' });
+        const withClockResets = await db.queryFilterSearchValues({
+          ...withOtherSelections, includeSuspectedClockResets: true,
+        }, field);
+        expect(withClockResets).toContainEqual({ value: 'Clock Reset' });
+        expect(withClockResets).not.toContainEqual({ value: 'Undated' });
+        const withInvalidDates = await db.queryFilterSearchValues({ ...defaults, excludeInvalidDates: false }, field);
+        expect(withInvalidDates).toContainEqual({ value: 'Undated' });
+      }
+
+      const beforeCleanup = await db.queryFilterSearchValues(defaults, 'cities');
+      await db.applyCleanupRules(createDefaultCleanupRules());
+      const afterCleanup = await db.queryFilterSearchValues(defaults, 'cities');
+      expect(afterCleanup).toEqual(beforeCleanup);
+      expect(afterCleanup).not.toBe(beforeCleanup);
+      db.clear();
+      expect(await db.queryFilterSearchValues(defaults, 'cities')).toEqual([]);
+    } finally {
+      perfMonitor.reset();
+      perfMonitor.setEnabled(wasEnabled);
+      catalog.close();
+    }
+  });
+
   it('reuses the Media distribution for shoot, format and copy edits in the same draft', async () => {
     const encoder = createPhotoArrowAccumulator();
     const [photo] = createAnalyticsCatalog();

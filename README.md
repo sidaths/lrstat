@@ -110,6 +110,10 @@ workspace** and load it the same way.
 
 ### Filter the catalog
 
+Choose **Search** on the filter bar or press **⌘ Shift Space** on Mac or **Ctrl Shift Space** on Windows and Linux. Search across all ten filters or choose a group to browse. For example, search for `Tokyo`, choose the city, then search for `Picked` and select it. The count previews both choices. **Apply** updates the dashboard in one step. **Cancel** or **Esc** discards your changes.
+
+Use the arrow keys to move through results. **Enter** toggles a single match. When several choices match, it moves focus to the first one so you can choose. Press **⌘ Enter** or **Ctrl Enter** to apply. The regular browser Find shortcut stays available.
+
 Choose one or more shoots under **Media → Shoots / Folders**. To filter videos by extension, choose **Videos only** or **Photos + Videos** and select formats such as MP4 or MOV. **Ratings & Tags** lets you select several keywords along with a collection, ratings, flags and color labels. An item can match any selected keyword and any selected shoot. Search finds names beyond the first page. Selections from Travel and Culling appear in the same filters. [How LRStat counts these choices](docs/analytics-semantics.md#filter-options)
 
 Search **Camera Models**, **Lenses** and **Locations** by the recorded name, a name from Cleanup or the current label. For example, try `ILCE-7RM3`, `Sony Alpha 7R III` or `Sony a7R III` in the sample. All three find **Sony α7R III**. Selecting it includes every photo grouped under that name.

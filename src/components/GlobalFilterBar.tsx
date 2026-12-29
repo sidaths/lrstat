@@ -9,6 +9,7 @@ import { createDefaultFilters } from '../lib/catalogFilters';
 import type { GlobalFilters } from '../types/photo';
 import { FilterBarLayout, type FilterSelection, type FilterSelectionDialogKind } from './FilterBarLayout';
 import { SearchableFilterDropdown } from './SearchableFilterDropdown';
+import { FilterSearchDialog } from './FilterSearchDialog';
 import { GEAR_FILTER_FIELDS, useFilterPickers, type FilterCountsStatus } from './useFilterPickers';
 
 interface GlobalFilterBarProps {
@@ -18,7 +19,7 @@ interface GlobalFilterBarProps {
   countsStatus: FilterCountsStatus;
   onChange: (next: GlobalFilters) => void;
   activeSelectionDialog?: FilterSelectionDialogKind | null;
-  onOpenSelectionDialog: (kind: FilterSelectionDialogKind) => void;
+  onOpenSelectionDialog: (kind: FilterSelectionDialogKind | null) => void;
   cleanupMergeImpact?: { revision: number; gains: FilterGain[] };
   onDismissCleanupMergeImpact?: (revision: number) => void;
 }
@@ -119,41 +120,48 @@ export function GlobalFilterBar({
     isDropdownValueActive(sections, value) ? [{ icon: id, label: summary }] : []);
 
   return (
-    <FilterBarLayout
-      selections={selections}
-      media={filters.media}
-      counts={countsStatus === 'ready' ? {
-        matching: options.mediaCounts[filters.media],
-        eligible: options.mediaTotals[filters.media],
-      } : countsStatus}
-      controlsId={controlsId}
-      onReset={() => onChange(createDefaultFilters())}
-      activeSelectionDialog={activeSelectionDialog}
-      onOpenSelectionDialog={onOpenSelectionDialog}
-      extras={
-        <>
-          <MissingGearFilters gear="camera" filters={filters} onChange={onChange} />
-          <MissingGearFilters gear="lens" filters={filters} onChange={onChange} />
-          <MissingCountryFilters filters={filters} onChange={onChange} />
-          <CleanupMergeFilterWarning
-            cleanupMergeImpact={cleanupMergeImpact}
-            onDismiss={onDismissCleanupMergeImpact}
+    <>
+      <FilterBarLayout
+        selections={selections}
+        media={filters.media}
+        counts={countsStatus === 'ready' ? {
+          matching: options.mediaCounts[filters.media],
+          eligible: options.mediaTotals[filters.media],
+        } : countsStatus}
+        controlsId={controlsId}
+        onReset={() => onChange(createDefaultFilters())}
+        activeSelectionDialog={activeSelectionDialog}
+        onOpenSelectionDialog={onOpenSelectionDialog}
+        extras={
+          <>
+            <MissingGearFilters gear="camera" filters={filters} onChange={onChange} />
+            <MissingGearFilters gear="lens" filters={filters} onChange={onChange} />
+            <MissingCountryFilters filters={filters} onChange={onChange} />
+            <CleanupMergeFilterWarning
+              cleanupMergeImpact={cleanupMergeImpact}
+              onDismiss={onDismissCleanupMergeImpact}
+            />
+          </>
+        }
+      >
+        {pickers.map(({ id, apply, ...picker }) => (
+          <SearchableFilterDropdown
+            {...picker}
+            key={id === 'exposure' || id === 'rating' ? `${id}-${revision}` : id}
+            id={id}
+            onApply={draft => onChange(apply(draft))}
+            draftCount={id === 'media' || id === 'exposure' ? undefined : {
+              scope: countScope,
+              query: draft => duckdbEngine.queryFilterCount(apply(draft)),
+            }}
           />
-        </>
-      }
-    >
-      {pickers.map(({ id, apply, ...picker }) => (
-        <SearchableFilterDropdown
-          {...picker}
-          key={id === 'exposure' || id === 'rating' ? `${id}-${revision}` : id}
-          id={id}
-          onApply={draft => onChange(apply(draft))}
-          draftCount={id === 'media' || id === 'exposure' ? undefined : {
-            scope: countScope,
-            query: draft => duckdbEngine.queryFilterCount(apply(draft)),
-          }}
-        />
-      ))}
-    </FilterBarLayout>
+        ))}
+      </FilterBarLayout>
+      {activeSelectionDialog === 'search' && (
+        <FilterSearchDialog key={revision} filters={filters} options={options}
+          countsStatus={countsStatus} pickers={pickers} onApply={onChange}
+          onClose={() => onOpenSelectionDialog(null)} />
+      )}
+    </>
   );
 }

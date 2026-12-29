@@ -284,6 +284,7 @@ test('phone filter actions fit on one summary row below the active Dates picker'
   const headingLabel = heading.getByText('Filters', { exact: true });
   const activeCount = heading.getByText('1 active', { exact: true });
   const actions = summary.locator('.filter-bar-actions');
+  const search = actions.getByRole('button', { name: 'Search filters', exact: true });
   const saved = actions.getByRole('button', { name: 'Saved filters', exact: true });
   const compare = actions.getByRole('button', { name: 'Compare selections', exact: true });
   const reset = actions.getByRole('button', { name: 'Reset all filters', exact: true });
@@ -336,16 +337,16 @@ test('phone filter actions fit on one summary row below the active Dates picker'
         const [gridBox, summaryBox] = await Promise.all([controls.boundingBox(), summary.boundingBox()]);
         assert.ok(summaryBox.y >= gridBox.y + gridBox.height - 1);
         const row = await Promise.all(
-          [headingLabel, activeCount, saved, compare, reset, pin, show].map(element => element.boundingBox())
+          [headingLabel, activeCount, search, saved, compare, reset, pin, show].map(element => element.boundingBox())
         );
-        const [, , savedBox, compareBox] = row;
+        const [, , searchBox, savedBox, compareBox] = row;
         const midpoint = savedBox.y + savedBox.height / 2;
         assert.ok(row.every(box => box.y <= midpoint + 1 && box.y + box.height >= midpoint - 1),
           `heading and controls share a row at ${width} px`);
         assert.ok(row.slice(1).every((box, i) => box.x >= row[i].x + row[i].width - 1),
           `heading and controls retain their order at ${width} px`);
-        assert.ok([savedBox, compareBox].every(box => box.width >= 32 && box.height === 32));
-        for (const button of [saved, compare, reset]) {
+        assert.ok([searchBox, savedBox, compareBox].every(box => box.width >= 32 && box.height === 32));
+        for (const button of [search, saved, compare, reset]) {
           assert.equal(await button.innerText(), '');
           assert.ok(await button.locator('svg').isVisible());
         }

@@ -1,7 +1,7 @@
 import { Component, createRef, useLayoutEffect, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { MEDIA_NOUNS } from '../lib/metricPresentation';
 import type { MediaFilter } from '../types/photo';
-import { Bookmark, ChevronDown, Columns2, Pin } from 'lucide-react';
+import { Bookmark, ChevronDown, Columns2, Pin, Search } from 'lucide-react';
 import { GlobalFilterIcon } from './GlobalFilterIcon';
 import { FilterControlsContext, ResetArrowIcon } from './SearchableFilterDropdown';
 
@@ -10,7 +10,7 @@ export interface FilterSelection {
   label: string;
 }
 
-export type FilterSelectionDialogKind = 'saved' | 'compare';
+export type FilterSelectionDialogKind = 'search' | 'saved' | 'compare';
 
 interface FilterBarLayoutProps {
   selections: FilterSelection[];
@@ -115,6 +115,8 @@ interface FilterBarLayoutState {
 const PHONE_FILTER_QUERY = '(max-width: 760px)';
 const HOVER_OPEN_DELAY = 150;
 const HOVER_CLOSE_DELAY = 600;
+const SEARCH_SHORTCUT_LABEL = typeof navigator !== 'undefined' && /Mac|iPad|iPhone/.test(navigator.platform)
+  ? '⌘⇧Space' : 'Ctrl+Shift+Space';
 
 function focusVisibleContent(bar: HTMLElement) {
   const main = bar.closest('main');
@@ -170,6 +172,7 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
     document.addEventListener('pointerdown', this.dismissOnOutsideInteraction);
     document.addEventListener('focusin', this.dismissOnOutsideInteraction);
     document.addEventListener('keydown', this.dismissOnEscape);
+    document.addEventListener('keydown', this.openSearchOnShortcut);
     this.phoneMedia?.addEventListener('change', this.handlePhoneMediaChange);
     if (this.phoneMedia && this.phoneMedia.matches !== this.state.isPhone) {
       this.handlePhoneMediaChange(this.phoneMedia);
@@ -180,6 +183,7 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
     document.removeEventListener('pointerdown', this.dismissOnOutsideInteraction);
     document.removeEventListener('focusin', this.dismissOnOutsideInteraction);
     document.removeEventListener('keydown', this.dismissOnEscape);
+    document.removeEventListener('keydown', this.openSearchOnShortcut);
     window.clearTimeout(this.hoverTimer);
     this.pinObserver?.disconnect();
     this.phoneMedia?.removeEventListener('change', this.handlePhoneMediaChange);
@@ -318,6 +322,19 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
     this.setDockExpansion(null);
   };
 
+  private readonly openSearchOnShortcut = (event: KeyboardEvent) => {
+    if (event.key !== ' ' || !event.shiftKey || event.metaKey === event.ctrlKey || event.altKey ||
+      event.defaultPrevented || event.repeat || event.isComposing) return;
+    const target = event.target;
+    if ((target instanceof HTMLElement && target.isContentEditable) ||
+      (target instanceof Element && target.closest('input, select, textarea, [role="textbox"]'))) return;
+    if (this.props.activeSelectionDialog || document.fullscreenElement || document.querySelector(
+      'dialog[open], [aria-modal="true"], .sfd-popover:not([hidden]), .sfd-sheet-backdrop, .header-menu'
+    )) return;
+    event.preventDefault();
+    this.openSelectionDialog('search');
+  };
+
   private readonly handleEditorFocus = () => {
     // Apply and Cancel return focus to the trigger. If the mouse was
     // already outside the bar, removing the picker sends no further leave.
@@ -406,8 +423,15 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
     // Some touch browsers leave focus on the body when a dialog closes.
     const closedDialog = previousProps.activeSelectionDialog;
     if (closedDialog && !this.props.activeSelectionDialog && document.activeElement === document.body) {
-      this.bar.current?.querySelector<HTMLElement>(`[data-selection-dialog='${closedDialog}']`)
-        ?.focus({ preventScroll: true });
+      const bar = this.bar.current;
+      const trigger = bar?.querySelector<HTMLElement>(`[data-selection-dialog='${closedDialog}']`);
+      const bounds = trigger?.getBoundingClientRect();
+      // A shortcut can start from the page body with the bar unpinned and offscreen.
+      if (closedDialog === 'search' && bar && bounds && (bounds.top < 0 || bounds.bottom > innerHeight)) {
+        focusVisibleContent(bar);
+      } else {
+        trigger?.focus({ preventScroll: true });
+      }
     }
     if (focused && isHidden(focused)) {
       requestAnimationFrame(() => {
@@ -500,6 +524,13 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
               <FilterResult counts={counts} media={media} />
             </span>
             <div className="filter-bar-actions">
+              <button type="button" className="filter-selection-btn"
+                data-selection-dialog="search" aria-label="Search filters" aria-haspopup="dialog"
+                aria-keyshortcuts="Meta+Shift+Space Control+Shift+Space"
+                title={`Search filters (${SEARCH_SHORTCUT_LABEL})`} onClick={() => this.openSelectionDialog('search')}>
+                <Search size={16} aria-hidden="true" />
+                <span>Search</span>
+              </button>
               <button type="button" className="filter-selection-btn"
                 data-selection-dialog="saved" aria-label="Saved filters" aria-haspopup="dialog"
                 title="Saved filters" onClick={() => this.openSelectionDialog('saved')}>

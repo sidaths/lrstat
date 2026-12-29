@@ -1016,11 +1016,11 @@ html:has(.filter-pin[aria-pressed='true']) {
     gap: 2px;
   }
 
-  .filter-selection-btn[data-selection-dialog='compare'] {
+  .filter-selection-btn:is([data-selection-dialog='search'], [data-selection-dialog='compare']) {
     inline-size: var(--filter-action-size);
   }
 
-  .filter-selection-btn[data-selection-dialog='compare'] span {
+  .filter-selection-btn:is([data-selection-dialog='search'], [data-selection-dialog='compare']) span {
     display: none;
   }
 }
@@ -1129,8 +1129,8 @@ html:has(.filter-pin[aria-pressed='true']) {
     }
   }
 
-  /* Keep all five actions on one row, even with a classic scrollbar. */
-  @container (max-width: 320px) {
+  /* Keep the actions in one row when the disclosure label would crowd the count. */
+  @container (max-width: 334px) {
     .filter-bar-actions {
       gap: 0;
     }
@@ -1156,6 +1156,28 @@ html:has(.filter-pin[aria-pressed='true']) {
     inline-size: clamp(var(--filter-action-size), 12cqi, 44px);
     padding-inline: 0;
     -webkit-tap-highlight-color: transparent;
+  }
+
+  /* Keep touch targets at least 32px while reserving space for both counts. */
+  @container (max-width: 370px) {
+    .filter-bar-actions .filter-selection-btn {
+      inline-size: var(--filter-action-size);
+    }
+  }
+
+  /* Use the side gutters before shrinking any of the six touch targets. */
+  @container (max-width: 285px) {
+    .filter-summary {
+      column-gap: 2px;
+    }
+
+    .filter-summary[data-docked='false'] {
+      margin-inline: -6px;
+    }
+
+    .filter-surface[data-docked='true'] > .filter-summary {
+      padding-inline: calc(var(--filter-float-padding) - 6px);
+    }
   }
 
   .filter-selection-btn:active {
@@ -1194,6 +1216,13 @@ html:has(.filter-pin[aria-pressed='true']) {
 @media (max-width: 380px) {
   .filter-summary-values .sfd-field-icon {
     display: none;
+  }
+}
+
+@media (max-width: 340px) {
+  /* Leave space for a classic scrollbar and a six-digit match count. */
+  .filter-bar {
+    margin-inline: -6px;
   }
 }
 

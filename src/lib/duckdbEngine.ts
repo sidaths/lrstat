@@ -304,6 +304,8 @@ export interface FilterOptions {
   };
 }
 
+export type FilterSearchValueField = 'cities' | 'keywords' | 'collections';
+
 export function createEmptyFilterOptions(): FilterOptions {
   const features = Object.fromEntries(
     EDIT_FEATURE_DEFS.map((d) => [d.key, 0])
@@ -1518,6 +1520,24 @@ export class DuckDbEngine {
        FROM photos_clean WHERE ${baseScope}
        GROUP BY iso_bucket, aperture_bucket, shutter_bucket`,
       'filterOpts:exposure'
+    );
+  }
+
+  // Search only needs distinct names. Like the counted pickers, keep eligible
+  // choices even when the current filters leave them with zero matches.
+  async queryFilterSearchValues(filters: GlobalFilters, field: FilterSearchValueField): Promise<{ value: string }[]> {
+    if (!this.hasData) return [];
+    const population = buildPopulationClauses(filters).join(' AND ') || 'TRUE';
+    const valueSql = {
+      cities: 'city',
+      keywords: 'UNNEST(keywords)',
+      collections: 'UNNEST(collections)',
+    }[field];
+    return this.facetRows<{ value: string }>(
+      `SELECT DISTINCT value
+       FROM (SELECT ${valueSql} AS value FROM photos_clean WHERE ${population})
+       WHERE value <> '' ORDER BY value`,
+      `filterSearch:${field}`,
     );
   }
 
