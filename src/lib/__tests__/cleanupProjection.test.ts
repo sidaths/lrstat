@@ -13,12 +13,12 @@ it('retains snapshot fields in the raw table without duplicating them in analyti
   try {
     const snapshotOnly = [
       'capture_time', 'day', 'focal_length_35mm_raw', 'shutter_label', 'flash_fired',
-      'iso_country_code', 'sub_location', 'video_duration', 'width', 'height',
+      'iso_country_code', 'sub_location', 'width', 'height',
       'aspect_ratio', 'folder_path',
     ];
     expect(columns('photos_raw')).toEqual(expect.arrayContaining(snapshotOnly));
     const clean = columns('photos_clean');
-    expect(clean).toEqual(expect.arrayContaining(['id', 'capture_date', 'lens_raw', 'lens', 'camera_sn']));
+    expect(clean).toEqual(expect.arrayContaining(['id', 'capture_date', 'lens_raw', 'lens', 'camera_sn', 'video_duration']));
     const labels = [
       'pick_label', 'edit_status', 'merge_type', 'retouch_type', 'enhance_type',
       'crop_status', 'gps_status', 'location_source_label',

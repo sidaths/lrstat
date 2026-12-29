@@ -12,7 +12,7 @@ export type CullingRate = keyof typeof CULLING_RATES;
 type MetricDefinition = {
   label: string;
   compactLabel?: string;
-  unit: 'entries' | 'days' | '/day' | 'date' | '%' | 'ISO' | 'mm' | 'f/' | '×' | 'MP' | 'MB' | 's';
+  unit: 'entries' | 'days' | '/day' | 'date' | '%' | 'ISO' | 'mm' | 'f/' | '×' | 'MP' | 'MB' | 'min' | 's';
   aggregateSql: string;
   rankSql?: string;
   rowCountSql?: string;
@@ -204,6 +204,11 @@ export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
     label: 'Total Megapixels (MP)', kind: 'sum', unit: 'MP',
     inputs: ['megapixels'], aggregateSql: 'SUM(megapixels)', decimalPlaces: 1,
   },
+  total_video_minutes: {
+    label: 'Total Video Duration (min)', kind: 'sum', unit: 'min', inputs: ['video_duration'],
+    // Accumulate the source seconds with compensation before converting units.
+    aggregateSql: 'FSUM(video_duration) / 60.0',
+  },
   total_file_size_mb: {
     label: 'Recorded File Size', kind: 'distinct', unit: 'MB',
     inputs: ['file_size_bytes', 'source_file_id'],
@@ -336,6 +341,7 @@ export function metricSortOrder(metric: MetricKey, order: SortOrder): SortOrder 
 export function metricSuffix(metric: MetricKey): string {
   const { unit } = METRIC_DEFINITIONS[metric];
   if (unit === 's') return ' s';
+  if (unit === 'min') return ' min';
   if (unit === '/day') return ' / day';
   return unit === '%' ? '%' : '';
 }

@@ -46,6 +46,7 @@ export function activityUnit(type: ActivityType, media: MediaFilter, count?: num
 export function countUnit(config: Context, media: MediaFilter) {
   if (isActivityMetric(config.metric)) return activityUnit(eventType(config.metric), media);
   if (config.metric === 'median_file_size_mb') return 'source files';
+  if (config.metric === 'total_video_minutes') return membershipUnit(config) ?? 'videos';
   return membershipUnit(config) ?? activityUnit('captures', media);
 }
 
@@ -108,6 +109,7 @@ export function countLabel(config: Context, media: MediaFilter) {
   if (config.metric === 'recorded_export_rate') return 'With recorded export';
   if (config.metric === 'median_file_size_mb') return 'Source files measured';
   if (kind === 'date') return `Dated ${countUnit(config, media)}`;
+  if (config.metric === 'total_video_minutes') return 'With recorded duration';
   if (isEditTimeMetric(config.metric)) return `${capitalize(countUnit(config, media))} with an estimate`;
   if (kind === 'measurement' || kind === 'sum' || config.metric === 'total_file_size_mb') {
     return `${capitalize(countUnit(config, media))} measured`;
@@ -155,6 +157,11 @@ export function formatEditTimeValue(seconds: number | null): string {
 
 export const EDIT_TIME_UNAVAILABLE = 'No matching photos have enough recorded Develop history for this estimate.';
 
+export function captureMeasurementUnavailable(metric: MetricKey): string | undefined {
+  if (metric === 'total_video_minutes') return 'No matching videos have a recorded duration';
+  if (METRIC_DEFINITIONS[metric]?.kind === 'per_day') return 'No matching entries have a valid capture date';
+}
+
 export function editTimeNote(config: Pick<ExplorerChartConfig, 'chartType' | 'metric' | 'yMetric'>) {
   const metrics = [config.metric, config.chartType === 'scatter' ? config.yMetric ?? 'count' : 'count'].filter(isEditTimeMetric);
   if (!metrics.length) return;
@@ -192,13 +199,14 @@ export function populationDetail(config: Context, row: Counts, media: MediaFilte
   const groupedRate = kind === 'rate' &&
     config.chartType !== 'world_map' && config.chartType !== 'heatmap';
   const editTime = isEditTimeMetric(config.metric);
-  const showMeasuredCount = config.metric === 'median_file_size_mb' || editTime;
+  const showMeasuredCount = config.metric === 'median_file_size_mb' || config.metric === 'total_video_minutes' || editTime;
   if (!groupedRate && !showMeasuredCount && kind !== 'filtered_count' &&
       !membershipUnit(config) && row.denominator_count === undefined &&
       (!measured || row.eligible_count === row.row_count)) return '';
   const unit = countUnit(config, media);
   const noun = (row.denominator_count ?? row.row_count) === 1 ? unit.slice(0, -1) : unit;
   if (config.metric === 'flag_coverage') return `${populationValue(row)} ${noun} flagged`;
+  if (config.metric === 'total_video_minutes') return `${populationValue(row)} ${noun} with a recorded duration`;
   if (config.metric === 'recorded_export_rate') {
     return measured ? `${populationValue(row)} ${noun} with a recorded export` : 'Export metadata unavailable';
   }

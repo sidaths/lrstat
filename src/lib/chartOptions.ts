@@ -1126,7 +1126,7 @@ export function formatChartDataSummary(
     if (isStacked) {
       const summary = `${categorySummary}, stacked with ${formatDimensionCount(config.breakdownDim, seriesCount)}`;
       const unit = membershipUnit(config);
-      if (unit && config.chartType.endsWith('_100') && config.metric !== 'total_megapixels' && config.metric !== 'total_edit_seconds') {
+      if (unit && config.chartType.endsWith('_100') && (!config.metric || METRIC_DEFINITIONS[config.metric]?.kind !== 'sum')) {
         return `${summary} · Each bar shows the share of ${unit}`;
       }
       return summary;
@@ -2614,7 +2614,8 @@ export function buildSeriesOption(
 
   const memberships = kind === 'count' && membershipUnit(config);
   const ySuffix = isStacked100 ? '%' : metricSuffix(config.metric);
-  const formatAmount = editTime ? formatEditTimeValue : unit === 'MB' ? formatStorageMb : undefined;
+  const formatAmount = editTime ? formatEditTimeValue : unit === 'MB' ? formatStorageMb
+    : unit === 'min' ? (value: number) => `${value.toLocaleString()} min` : undefined;
   const formatTooltipValue = !isStacked100 && formatAmount ? formatAmount
     : ySuffix ? (value: number) => `${value}${ySuffix}` : undefined;
 

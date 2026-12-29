@@ -33,7 +33,7 @@ import {
 } from '../lib/gpsMapUtils';
 import { WORLD_PHOTO_MAP } from '../lib/mapConfig';
 import { atlasCountry, mapCountrySelection } from '../lib/atlasCountry';
-import { EDIT_TIME_UNAVAILABLE, editTimeNote, metricLabel } from '../lib/metricPresentation';
+import { captureMeasurementUnavailable, EDIT_TIME_UNAVAILABLE, editTimeNote, metricLabel } from '../lib/metricPresentation';
 import type { ExplorerChartConfig, GlobalFilters, ResolvedTheme } from '../types/photo';
 import { EChartCard } from './EChart';
 import { FullscreenButton, usePanelFullscreen } from './PanelCard';
@@ -519,10 +519,11 @@ export function WorldPhotoCoverageCard({
     : `${metricLabel(countryConfig, filters.media, true)} · `;
   const timeNote = editTimeNote(countryConfig);
   const regionCount = countryData.labelByCountry.size;
+  const unavailable = countryData.entries.length ? undefined
+    : captureMeasurementUnavailable(countryConfig.metric) ?? (timeNote ? EDIT_TIME_UNAVAILABLE : undefined);
   const countrySubtitle = countryIssue ?? (countryLoading ? 'Loading countries…'
     : countryRows.length === 0 ? 'No matching items with country names'
-    : timeNote && countryData.entries.length === 0 ? EDIT_TIME_UNAVAILABLE
-    : `${countryMetric}${regionCount.toLocaleString()} ${regionCount === 1 ? 'country' : 'countries'}` +
+    : unavailable ?? `${countryMetric}${regionCount.toLocaleString()} ${regionCount === 1 ? 'country' : 'countries'}` +
       (onCrossFilter ? (oneRegion ? ' · click again to clear' : ' · click a country to filter') : '') +
       (timeNote ? ` · ${timeNote}` : ''));
   const worldSubtitle: ReactNode =

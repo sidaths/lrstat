@@ -80,6 +80,7 @@ describe('Explorer breakdown analytics', () => {
     const expected: Partial<Record<MetricKey, number | null>> = {
       count: 3, pct: 60, cumulative: 3, distinct_days: 3, total_megapixels: 72, total_file_size_mb: 36,
       median_file_size_mb: 12, recorded_export_rate: 0,
+      total_video_minutes: 0.2,
       most_recent_use: Date.UTC(2022, 9, 10) / 86_400_000,
       photos_per_shooting_day: 1, picks_per_shooting_day: 0.67, flag_coverage: 66.67,
       total_edit_seconds: null, avg_edit_seconds: null,
@@ -93,11 +94,12 @@ describe('Explorer breakdown analytics', () => {
     };
     expect([...METRICS].sort()).toEqual(Object.keys(expected).sort());
     for (const metric of METRICS) {
+      const videos = metric === 'total_video_minutes';
       const rows = await engine.queryExplorer({
         ...monthly, xDim: 'year', metric, sortOrder: 'metric_desc',
-      }, filters);
+      }, videos ? { ...filters, media: 'videos' } : filters);
       const group = rows.find(row => row.x_val === '2022' && row.series_val === 'Canon EOS R5');
-      const rowCount = metric === 'export_events' || metric === 'develop_actions' ? expected[metric] : 3;
+      const rowCount = metric === 'export_events' || metric === 'develop_actions' ? expected[metric] : videos ? 1 : 3;
       expect(group, metric).toMatchObject({ row_count: rowCount, metric_val: expected[metric] });
     }
   });

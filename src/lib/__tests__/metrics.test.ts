@@ -8,7 +8,10 @@ import { formatMetricCell, metricSuffix } from '../metrics';
 it('allows only additive metrics in slices and also shares in stacks', () => {
   const allowed = (chartType: 'pie' | 'stacked_bar') =>
     METRICS.filter(metric => !metricIssue({ chartType }, metric)).sort();
-  const additive = ['count', 'develop_actions', 'export_events', 'pick_count', 'reject_count', 'total_edit_seconds', 'total_megapixels'];
+  const additive = [
+    'count', 'develop_actions', 'export_events', 'pick_count', 'reject_count',
+    'total_edit_seconds', 'total_megapixels', 'total_video_minutes',
+  ];
   expect(allowed('pie')).toEqual(additive);
   expect(allowed('stacked_bar')).toEqual([...additive, 'pct'].sort());
   expect(METRICS.filter(metric => metricSuffix(metric) === '%').sort())

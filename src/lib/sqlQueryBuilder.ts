@@ -371,6 +371,9 @@ export function buildCleanupViewSql(
     : 'NULL::BIGINT';
   const lastExport = raw?.has('last_export_time') ? 'TRY_CAST(p.last_export_time AS DATE)' : 'NULL::DATE';
   const recordedExport = raw?.has('last_export_time') ? `${lastExport} IS NOT NULL` : 'NULL::BOOLEAN';
+  const videoDuration = raw?.has('video_duration')
+    ? 'CASE WHEN p.is_video AND isfinite(p.video_duration) AND p.video_duration > 0 THEN p.video_duration END'
+    : 'NULL::DOUBLE';
   // The type field and general mask flags can each be present alone.
   // Preserve both sources in photos_raw and combine their evidence here.
   const maskBits = raw?.has('mask_type_bits') ? 'p.mask_type_bits' : 'NULL::SMALLINT';
@@ -437,6 +440,7 @@ SELECT
   -- A placeholder city should count as missing in cards, charts and GPS cells.
   CASE WHEN regexp_full_match(p.city, '${missingPlace}', 'i') THEN '' ELSE COALESCE(TRIM(p.city), '') END AS city,
   p.rating, p.pick, p.color_label, p.file_format, p.is_virtual_copy, p.is_video,
+  ${videoDuration} AS video_duration,
   ${fileExtension} AS file_extension,
   ${sourceFile} AS source_file_id,
   ${fileSize} AS file_size_bytes,
@@ -1253,6 +1257,7 @@ function explorerSource(
   padToolSeries = false,
 ): string {
   const photos = filteredPhotoSource(filters);
+  if (metric === 'total_video_minutes') return `(SELECT * FROM ${photos} WHERE is_video)`;
   if (!isActivityMetric(metric)) return photos;
 
   // The photo selection, including capture date, happens before expanding

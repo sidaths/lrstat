@@ -2,8 +2,9 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeAll, expect, it } from 'vitest';
 import { ExplorerTable } from '../../components/ExplorerTable';
+import { WorldPhotoCoverageCard } from '../../components/WorldPhotoCoverageCard';
 import { createPhotoArrowAccumulator } from '../../workers/photoArrow';
-import { buildSeriesOption } from '../chartOptions';
+import { buildCountryMapData, buildCountryMapOption, buildSeriesOption } from '../chartOptions';
 import type { DuckDbEngine } from '../duckdbEngine';
 import { explorerCsv } from '../explorerCsv';
 import { DEFAULT_EXPLORER_CONFIG } from '../explorerOptions';
@@ -45,6 +46,7 @@ beforeAll(async () => {
   ] as const;
   rows.forEach(([camera_raw, capture_time, pick], index) => encoder.append({
     ...photo, id: index + 1, camera_raw, capture_time, pick,
+    country_raw: index === 5 ? 'Iceland' : index === 6 ? 'Italy' : 'Japan',
   }));
   const catalog = await openAnalyticsCatalog(encoder.finish());
   engine = catalog.engine;
@@ -133,6 +135,24 @@ it('describes daily averages on the plot and uses the current media label', asyn
   expect(content).toContain('3 photos across 2 shooting days');
   expect(metricLabel(chart, 'videos')).toBe('Videos per Shooting Day');
   expect(metricLabel(chart, 'all')).toBe('Items per Shooting Day');
+});
+
+it('distinguishes a zero day ratio and an unavailable one on the map and in data', async () => {
+  const map = { ...config, chartType: 'world_map', xDim: 'country', metric: picks } as const;
+  const rows = await engine.queryExplorer(map, filters);
+  const data = buildCountryMapData(map, rows, 'light');
+  expect(data.entries.map(row => [row.name, row.rawValue])).toEqual([['Iceland', 0], ['Japan', 1]]);
+  expect(data.detailByCountry.get('Japan')).toBe('2 picks across 2 shooting days');
+  const option = buildCountryMapOption(data, 'light');
+  const { formatter } = option.tooltip as { formatter: (params: unknown) => string };
+  expect(formatter({ name: 'Iceland', data: { rawValue: 0 } })).toContain('<b>0 / day</b>');
+  expect(formatter({ name: 'Italy' })).toContain('Italy: No data');
+  expect(explorerCsv(map, rows, 'photos')).toContain('"Italy","Total",,1,photos,0,0,group,shooting_days');
+  const html = renderToStaticMarkup(createElement(WorldPhotoCoverageCard, {
+    mode: 'choropleth', filters, theme: 'light', countryConfig: map,
+    countryRows: rows.filter(row => row.x_val === 'Italy'),
+  }));
+  expect(html).toContain('No matching entries have a valid capture date');
 });
 
 it.each([picks, photos, flags] as const)('preserves %s in links and saved cards and rejects additive views', metric => {

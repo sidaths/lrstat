@@ -331,6 +331,10 @@ export const METRIC_GROUPS: SelectOptionGroup<MetricKey>[] = [
       },
       metricOption('total_megapixels', ['resolution', 'pixels']),
       {
+        ...metricOption('total_video_minutes', ['clips', 'running time', 'footage', 'minutes']),
+        description: 'Sum of recorded durations for matching videos, in minutes',
+      },
+      {
         ...metricOption('total_file_size_mb', ['storage', 'bytes', 'disk', 'total']),
         description: 'Sum of known catalog sizes, counting each source file once per group',
       },

@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import { activityDateSummary } from '../lib/dateFilters';
 import { formatChartDataSummary, heatmapDisplayAxes } from '../lib/chartOptions';
 import { hasAlphabeticOrder } from '../lib/explorerOptions';
-import { EDIT_TIME_UNAVAILABLE, editTimeNote } from '../lib/metricPresentation';
+import { captureMeasurementUnavailable, EDIT_TIME_UNAVAILABLE, editTimeNote } from '../lib/metricPresentation';
 import { ACTIVITIES, eventType, isActivityMetric, isEditTimeMetric, METRIC_DEFINITIONS } from '../lib/metrics';
 import {
   canLimitExplorerCategories, isMapChart, minimumRateGroupSize, supportsUnratedExclusion,
@@ -47,6 +47,7 @@ function measurementNote(config: ExplorerChartConfig, filters: GlobalFilters): s
   }
   if (config.metric === 'recorded_export_rate') return 'Presence of a recorded last export date';
   if (config.metric === 'median_file_size_mb') return 'One recorded measurement per source file';
+  if (config.metric === 'total_video_minutes') return 'Based on videos with recorded durations';
   if (METRIC_DEFINITIONS[config.metric]?.kind === 'per_day') return 'Based on matching entries with valid capture dates';
   if (config.metric === 'most_recent_use') return 'Latest valid camera-local capture date in the current selection';
 }
@@ -61,8 +62,10 @@ function measurementMessage(config: ExplorerChartConfig, empty: boolean, noValue
   if (config.metric === 'recorded_export_rate' && noValues && !empty) {
     return 'Export metadata is unavailable in this snapshot. Reimport the Lightroom catalog to refresh it.';
   }
-  if (METRIC_DEFINITIONS[config.metric]?.kind === 'per_day' && noValues && !empty) {
-    return 'No matching entries have a valid capture date';
+  if (empty && config.metric === 'total_video_minutes') return 'No videos match the current filters';
+  if (!empty && noValues) {
+    const unavailable = captureMeasurementUnavailable(config.metric);
+    if (unavailable) return unavailable;
   }
   if (config.metric === 'median_file_size_mb' && noValues && !empty) return 'No recorded source file sizes for this selection.';
   if (isEditTimeMetric(config.metric) && noValues && !empty) {
@@ -126,8 +129,10 @@ export function useExplorerPreview(config: ExplorerChartConfig, filters: GlobalF
   const ratedOnly = config.excludeUnrated && supportsUnratedExclusion(config);
   const noMatchingGroups = ratedOnly ? 'No rated entries match the current filters'
     : minimum ? `No matching groups with at least ${minimum} observations` : 'No matching data';
-  const emptyMessage = issue ?? plotMessage ?? (loading ? undefined
-    : measurementMessage(config, empty, measurements.every(row => row.metric_val === null))
+  const photosOnly = config.metric === 'total_video_minutes' && media === 'photos';
+  const mediaMessage = photosOnly ? 'Photos only is selected. Include videos in Media to see recorded durations.' : undefined;
+  const emptyMessage = issue ?? mediaMessage ?? plotMessage ?? (loading ? undefined
+    : measurementMessage(config, empty, measurements.length > 0 && measurements.every(row => row.metric_val === null))
       ?? (empty ? noMatchingGroups
         : scatter && !table && !rows.some(hasScatterPoint) ? 'No groups have both measurements' : undefined));
   const note = [

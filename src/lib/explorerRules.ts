@@ -86,6 +86,9 @@ export function metricIssue(
     return 'Choose a bar, line, area, heatmap, pie, treemap or table for recorded activity.';
   }
   if (chartType === 'scatter') {
+    if (metric === 'total_video_minutes') {
+      return 'Choose a chart or table that shows total recorded duration for matching videos.';
+    }
     return kind === 'share' || kind === 'running' ? 'Choose a metric calculated within each group.' : null;
   }
   if (CROP_METRICS.options.some(option => option.value === metric)) return 'Choose Scatter Plot to use crop metrics.';

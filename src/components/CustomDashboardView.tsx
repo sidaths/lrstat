@@ -123,7 +123,8 @@ function SavedChartCard({
       <WorldPhotoCoverageCard
         title={chart.title} scope={scope} filters={filters} theme={theme} className={gridClass} height={cardHeight}
         mode={config.chartType === 'gps_clusters' ? 'gps' : 'choropleth'}
-        countryConfig={issue ? undefined : displayConfig} countryRows={rows} countryLoading={loading} countryIssue={issue}
+        countryConfig={issue ? undefined : displayConfig} countryRows={rows} countryLoading={loading}
+        countryIssue={config.metric === 'total_video_minutes' ? emptyMessage : issue}
         onCrossFilter={canCrossFilterCard(fixed, { locationBounds: null }) ? onCrossFilter : undefined} fullscreen={fullscreen}
         camera={camera} onCameraChange={onCameraChange}
         viewControl={viewSwitch} optionReserve={optionReserve}

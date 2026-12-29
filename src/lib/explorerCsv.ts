@@ -35,6 +35,7 @@ export function explorerCsv(config: ExplorerChartConfig, rows: readonly Explorer
   const series = config.chartType === 'heatmap' ? config.yDim : config.breakdownDim;
   const activity = isActivityMetric(metric);
   const editTime = isEditTimeMetric(metric);
+  const reportMetric = editTime || metric === 'total_video_minutes';
   const perDay = METRIC_DEFINITIONS[metric].kind === 'per_day';
   const tools = metric === 'develop_actions' ? selectedDevelopTools(config) : [];
   const activityMedian = activity && medianAxis(config) === 'x';
@@ -51,7 +52,7 @@ export function explorerCsv(config: ExplorerChartConfig, rows: readonly Explorer
     ...(activity ? ['x_dimension', 'series_dimension', 'develop_tool'] : []),
     ...(activity && config.activityRange ? ['activity_from_utc', 'activity_to_utc'] : []),
     ...(activityMedian ? ['median_date_utc'] : []),
-    ...(editTime ? ['metric'] : []),
+    ...(reportMetric ? ['metric'] : []),
   ];
   return [header.join(','), ...rows.map(row => [
     quote(row.x_val), quote(row.series_val), formatMetricCell(row.metric_val, 'csv', metric),
@@ -61,6 +62,6 @@ export function explorerCsv(config: ExplorerChartConfig, rows: readonly Explorer
     ...(perDay ? ['shooting_days'] : []),
     ...context,
     ...(activityMedian ? [formatActivityMedianDate(row.x_median)] : []),
-    ...(editTime ? [metric] : []),
+    ...(reportMetric ? [metric] : []),
   ].join(','))].join('\n');
 }

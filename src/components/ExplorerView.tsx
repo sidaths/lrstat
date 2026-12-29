@@ -1,5 +1,5 @@
 import { CardFilters, FixedFilterScope, useEffectiveCardFilters } from './CardFilters';
-import { canCrossFilterCard, readCardFilters, resolveCardFilters } from '../lib/cardFilters';
+import { canCrossFilterCard, changeFixedFilterGroup, readCardFilters, resolveCardFilters } from '../lib/cardFilters';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { BookmarkPlus, Camera, Download, SlidersHorizontal, Table2, Upload } from 'lucide-react';
 import { ExplorerLimit } from './ExplorerLimit';
@@ -512,9 +512,31 @@ export function ExplorerView({
     };
   }
 
+  function changeCardFilters(key: string | undefined) {
+    const refitted = refitExplorerCalendars(config);
+    if (refitted !== config) {
+      const next = resolveCardFilters(globalFilters, readCardFilters(key));
+      if (filterKey(next) !== filterKey(filters)) changeConfig(refitted);
+    }
+    setDraftFixedKey(key ?? null);
+    setSaveNotice(null);
+  }
+
+  const videoAction = config.metric === 'total_video_minutes' && filters.media === 'photos' ? (
+    <button type="button" className="btn btn-primary btn-sm" onClick={() => {
+      changeCardFilters(changeFixedFilterGroup(fixed, 'media', { ...filters, media: 'videos' }));
+      requestAnimationFrame(() => focusChartHeading(preview.current?.querySelector<HTMLElement>('.card-title')));
+    }}>
+      Use videos for this card
+    </button>
+  ) : null;
+
   const renderDataTable = (inline: boolean) => {
     const content = !pagination.total && !tableRows.length && !loading ? (
-      <div style={{ padding: 24, textAlign: 'center', color: 'var(--text-muted)' }}>{emptyMessage ?? 'No matching data'}</div>
+      <div style={{ padding: 24, textAlign: 'center', color: 'var(--text-muted)' }}>
+        {emptyMessage ?? 'No matching data'}
+        {videoAction && <div style={{ marginTop: 12 }}>{videoAction}</div>}
+      </div>
     ) : scatter ? (
       <ScatterTable config={config} rows={tableRows} media={filters.media} label="Underlying data" loading={loading} />
     ) : (
@@ -944,9 +966,9 @@ export function ExplorerView({
             filters={filters} theme={theme} title={autoTitle} scope={scope} height={440}
             mode={clusters ? 'gps' : 'choropleth'} camera={camera}
             countryConfig={issue ? undefined : displayConfig} countryRows={rows}
-            countryLoading={loading} countryIssue={issue}
+            countryLoading={loading} countryIssue={config.metric === 'total_video_minutes' ? emptyMessage : issue}
             fullscreen={fullscreen} onCrossFilter={filterMap}
-            viewControl={viewSwitch} headerRight={rateControl} optionReserve={optionReserve}
+            viewControl={viewSwitch} headerRight={videoAction ?? rateControl} optionReserve={optionReserve}
             actions={issue ? undefined : dataActions}
             renderDataTable={showTable && !clusters && !issue ? renderDataTable : undefined}
           />
@@ -975,14 +997,14 @@ export function ExplorerView({
             className="col-12"
             loading={loading}
             emptyMessage={emptyMessage}
-            emptyAction={suggestion && (
+            emptyAction={videoAction ?? (suggestion && (
               <button type="button" className="btn btn-primary btn-sm" onClick={() => {
                 patch(suggestion.patch);
                 requestAnimationFrame(() => focusChartHeading(preview.current?.querySelector<HTMLElement>('.card-title')));
               }}>
                 {suggestion.label}
               </button>
-            )}
+            ))}
             viewControl={viewSwitch}
             headerRight={plotOptions}
             optionReserve={optionReserve}
@@ -1001,15 +1023,7 @@ export function ExplorerView({
               </span>
             )}
           </div>
-          <CardFilters global={globalFilters} fixed={fixed} onChange={key => {
-            const refitted = refitExplorerCalendars(config);
-            if (refitted !== config) {
-              const next = resolveCardFilters(globalFilters, readCardFilters(key));
-              if (filterKey(next) !== filterKey(filters)) changeConfig(refitted);
-            }
-            setDraftFixedKey(key ?? null);
-            setSaveNotice(null);
-          }} />
+          <CardFilters global={globalFilters} fixed={fixed} onChange={changeCardFilters} />
           {editTarget && !editCard && (
             <small role="alert">This card has been removed. Save as new to keep your changes.</small>
           )}

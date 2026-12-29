@@ -282,6 +282,7 @@ export type MetricKey =
   | 'most_recent_use'
   | 'total_file_size_mb'
   | 'median_file_size_mb'
+  | 'total_video_minutes'
   | 'total_edit_seconds'
   | 'avg_edit_seconds'
   | 'median_edit_seconds_60'
