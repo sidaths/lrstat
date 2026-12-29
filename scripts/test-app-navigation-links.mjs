@@ -1623,7 +1623,7 @@ test('a delayed Explorer save leaves a replacement preset and its new title alon
   // Clearing the new title leaves the untouched preset at its default size.
   await title.clear();
   await selectPreset(page, 'Photo Locations');
-  await dialog.or(button(page, 'World Map')).waitFor();
+  await dialog.or(selectedChartView(previewChart(page), 'World Map')).waitFor();
   assert.equal(await dialog.count(), 0);
 });
 

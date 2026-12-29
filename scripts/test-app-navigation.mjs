@@ -793,6 +793,8 @@ test('Explorer Calendar links its color scale to the hovered count even without 
   const ramp = card.locator('.activity-calendar-key .activity-calendar-ramp');
   const indicator = card.locator('.activity-calendar-indicator');
   const tooltip = page.getByRole('tooltip');
+  // Keep the first cell's pending hide timer on the same clock as re-entry.
+  await page.clock.install();
   await cell.hover({ position: { x: 12, y: 20 } });
   await indicator.filter({ hasText: /^11$/ }).waitFor();
   await tooltip.filter({ hasText: /11 photos/ }).waitFor();
@@ -818,7 +820,6 @@ test('Explorer Calendar links its color scale to the hovered count even without 
   await highlighted.waitFor({ state: 'hidden' });
   await indicator.waitFor({ state: 'hidden' });
 
-  await page.clock.install();
   await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
   await cell.hover();
   await tooltip.filter({ hasText: /11 photos/ }).waitFor();
