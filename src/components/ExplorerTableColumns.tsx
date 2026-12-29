@@ -3,7 +3,9 @@ import { ArrowDown, ArrowUp, X } from 'lucide-react';
 import { DEVELOP_METRIC_GROUPS, DIMENSION_LABELS, METRIC_GROUPS } from '../lib/explorerOptions';
 import { metricLabel } from '../lib/metricPresentation';
 import { METRIC_DEFINITIONS } from '../lib/metrics';
-import { hasTableBreakdown, TABLE_COLUMN_LIMIT, tableColumnMetricIssue, tableMetricCapacity } from '../lib/tableColumns';
+import {
+  hasTableBreakdown, supportsExposureAverageRounding, TABLE_COLUMN_LIMIT, tableColumnMetricIssue, tableMetricCapacity,
+} from '../lib/tableColumns';
 import type { ExplorerChartConfig, MediaFilter, MetricKey } from '../types/photo';
 import { SearchableSelectDropdown } from './SearchableSelectDropdown';
 import './ExplorerTableColumns.css';
@@ -44,6 +46,20 @@ export function ExplorerTableColumns({ config, media, defaultMetric, onChange }:
     onChange({ tableColumns: next, metric: rankingMetric, sortOrder });
   }
 
+  const rounding = supportsExposureAverageRounding(config) && (
+    <div>
+      <label className="filter-toggle">
+        <input type="checkbox" checked={config.roundExposureAverages === true}
+          aria-describedby="exp-round-exposure-help"
+          onChange={event => onChange({ roundExposureAverages: event.target.checked || undefined })} />
+        <span>Round exposure averages</span>
+      </label>
+      <p className="explorer-table-columns-note" id="exp-round-exposure-help">
+        Whole ISO and one decimal place for aperture
+      </p>
+    </div>
+  );
+
   if (!columns) {
     const reason = tableColumnMetricIssue(config, config.metric);
     const expandIso = config.metric === 'iso_percentile_range' && capacity === TABLE_COLUMN_LIMIT;
@@ -59,6 +75,7 @@ export function ExplorerTableColumns({ config, media, defaultMetric, onChange }:
             }}>{expandIso ? 'Customize ISO columns' : 'Customize columns'}</button>
           </div>
         ) : <p className="explorer-table-columns-note">{reason}</p>}
+        {rounding}
       </div>
     );
   }
@@ -142,6 +159,7 @@ export function ExplorerTableColumns({ config, media, defaultMetric, onChange }:
             focus('exp-metric');
           }}>Use default columns</button>
       </div>
+      {rounding}
     </div>
   );
 }

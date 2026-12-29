@@ -136,6 +136,15 @@ it('rounds yearly aperture and ISO from the source to dashboard and Explorer pre
     const [iso] = await engine.queryExplorer(annual, filters);
     expect(formatMetricCell(aperture.metric_val, 'csv')).toBe('1.75');
     expect(formatMetricCell(iso.metric_val, 'csv')).toBe('100.5');
+
+    const table: ExplorerChartConfig = {
+      ...annual, chartType: 'table', roundExposureAverages: true, tableColumns: ['avg_aperture', 'avg_iso'],
+    };
+    const rounded = await engine.queryExplorer(table, filters);
+    expect(rounded[0]).toMatchObject({ metric_val: 100, tableValues: { avg_iso: 100, avg_aperture: 1.7 } });
+    const aperturePrimary = { ...table, metric: 'avg_aperture' as const };
+    const page = await engine.queryExplorerPage(aperturePrimary, filters, 0, { filters: { 'metric:avg_aperture': '=1.7' } });
+    expect(page.rows[0]).toMatchObject({ metric_val: 1.7, tableValues: { avg_iso: 100, avg_aperture: 1.7 } });
   } finally {
     await close();
   }

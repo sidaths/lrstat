@@ -112,4 +112,46 @@ describe('Explorer table columns', () => {
     expect(malformed.state.explorer).toMatchObject({ chartType: 'table', metric: 'most_recent_use' });
     expect(malformed.state.explorer.tableColumns).toBeUndefined();
   });
+
+  it('retains rounded exposure averages and exact column order in links and saved views', () => {
+    const rounded = editExplorer(parameters, { roundExposureAverages: true });
+    const panel = editExplorer(addChartView(rounded), { roundExposureAverages: undefined });
+    const hash = formatHash({ ...createNavigation(), tab: 'explorer', explorer: panel });
+    const { state, warning } = parseUrlState(hash);
+    expect(warning).toBe(false);
+    expect(state.explorer.tableColumns).toEqual(parameters.tableColumns);
+    expect(state.explorer.roundExposureAverages).toBeUndefined();
+    expect(state.explorer.viewSwitch?.alternates[0].roundExposureAverages).toBe(true);
+    expect(hash).toContain('e.alt.round=1');
+    expect(formatHash(state)).toBe(hash);
+    expect(explorerPanelKey(rounded)).not.toBe(explorerPanelKey(parameters));
+    const json = JSON.stringify({ savedCharts: [{ ...card, config: panel }] });
+    const [saved] = parseWorkspaceImport(json, createDefaultWorkspace()).dashboards[0].charts;
+    const restored = selectChartView(restoreSavedChart(saved).config, 0);
+    expect(restored.roundExposureAverages).toBe(true);
+    expect(restored.tableColumns).toEqual(parameters.tableColumns);
+    expect(editExplorer(rounded, { metric: 'focal_length_35mm_sources' }).roundExposureAverages).toBe(true);
+    expect(editExplorer(rounded, { tableColumns: undefined }).roundExposureAverages).toBeUndefined();
+    expect(editExplorer(rounded, { tableColumns: undefined, metric: 'avg_iso' }).roundExposureAverages).toBe(true);
+    expect(editExplorerChartType(rounded, 'line').roundExposureAverages).toBeUndefined();
+  });
+
+  it('ignores malformed or inapplicable rounding on restore and limits source counts to Data Table', () => {
+    const sources = { ...base, metric: 'focal_length_35mm_sources' } as const;
+    expect(chartIssue(sources)).toBeNull();
+    expect(chartIssue({ ...sources, chartType: 'line' })).toMatch(/Data Table/);
+    expect(editExplorerChartType(sources, 'line')).toMatchObject({ chartType: 'line', metric: 'count' });
+    for (const overrides of [{ metric: 'avg_iso', roundExposureAverages: false }, { roundExposureAverages: true }]) {
+      const malformed = { ...sources, ...overrides } as ExplorerChartConfig;
+      expect(chartIssue(malformed)).toMatch(/Exposure rounding/);
+      expect(restoreSavedChart({ ...card, config: malformed }).config.roundExposureAverages).toBeUndefined();
+      const json = JSON.stringify({ savedCharts: [{ ...card, config: malformed }] });
+      expect(() => parseWorkspaceImport(json, createDefaultWorkspace())).toThrow(/chart/i);
+    }
+    for (const query of ['e.type=table&e.m=avg_iso&e.round=0', 'e.type=table&e.m=count&e.round=1', 'e.type=line&e.m=avg_iso&e.round=1']) {
+      const { state, warning } = parseUrlState(`#/explorer?e.by=none&${query}`);
+      expect(warning).toBe(true);
+      expect(state.explorer.roundExposureAverages).toBeUndefined();
+    }
+  });
 });

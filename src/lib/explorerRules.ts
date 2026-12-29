@@ -6,7 +6,7 @@ import { validActivityRange } from './dateFilters';
 import { selectedDevelopTools } from './developToolSelection';
 import { isMedianChoice } from './medianRules';
 import { ACTIVITIES, eventType, isActivityMetric, isCountMetric, METRIC_DEFINITIONS, metricSortOrder, type CullingRate } from './metrics';
-import { tableMetricCapacity, validTableColumns } from './tableColumns';
+import { supportsExposureAverageRounding, tableMetricCapacity, validTableColumns } from './tableColumns';
 
 export function supportsBreakdown(chart: ChartKind): boolean {
   return !['pie', 'treemap', 'world_map', 'gps_clusters', 'scatter', 'heatmap', 'calendar'].includes(chart);
@@ -140,6 +140,10 @@ export function chartIssue(config: ExplorerChartConfig): string | null {
   if (problem) return problem;
   if (config.tableColumns !== undefined && !validTableColumns(config, config.tableColumns)) {
     return 'Choose supported table columns within the column limit.';
+  }
+  if (config.roundExposureAverages !== undefined &&
+      (config.roundExposureAverages !== true || !supportsExposureAverageRounding(config))) {
+    return 'Exposure rounding requires Average ISO or Average Aperture in a data table.';
   }
   if ((xDim === 'develop_tool' || second === 'develop_tool') && config.metric !== 'develop_actions') {
     return 'Choose Develop Actions to group by Develop Tool.';
@@ -303,6 +307,7 @@ export function normalizeExplorerView(config: ExplorerChartConfig): ExplorerChar
     delete next.showUnknownBreakdown;
   }
   if (!validTableColumns(next, next.tableColumns)) delete next.tableColumns;
+  if (next.roundExposureAverages !== true || !supportsExposureAverageRounding(next)) delete next.roundExposureAverages;
   if (!supportsUnratedExclusion(next)) {
     delete next.excludeUnrated;
     delete next.showExcludeUnrated;

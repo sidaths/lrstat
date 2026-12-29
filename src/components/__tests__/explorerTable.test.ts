@@ -103,6 +103,7 @@ it('shows and exports all three focal sources in the selected table column', () 
   const custom: ExplorerViewConfig = {
     ...config, xDim: 'year', metric: 'count',
     tableColumns: ['count', 'avg_aperture', 'avg_iso', 'avg_focal_length_35mm', 'focal_length_35mm_sources'],
+    roundExposureAverages: true,
   };
   const rows = [{
     x_val: '2024', series_val: 'Total', metric_val: 20, row_count: 20,

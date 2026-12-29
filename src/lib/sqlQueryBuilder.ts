@@ -41,7 +41,7 @@ import type { LensSource } from './lensReview';
 import {
   CROPPED_COUNT_SQL, CULLING_RATES, DEVELOP_TOOL_ACTION_BUCKETS, FLAGGED_COUNT_SQL,
   FOCAL_35MM_SOURCE_AGGREGATES, FOCAL_35MM_SOURCE_COLUMNS, MEASURED_CROPS_SQL, METRIC_DEFINITIONS,
-  isActivityMetric, isCountMetric, metricSortOrder, metricSql,
+  isActivityMetric, isCountMetric, metricSortOrder, metricSql, PARAMETER_AVERAGE_PRECISION,
   percentageSql, STANDARD_EDIT_GAP_SECONDS, VALID_ISO_READING,
 } from './metrics';
 import {
@@ -1651,6 +1651,8 @@ export function buildExplorerQuery(
     && (config.metric === 'focal_length_35mm_sources' || additionalMetrics.includes('focal_length_35mm_sources'));
   const focalSourceAggregates = showFocalSources ? `, ${FOCAL_35MM_SOURCE_AGGREGATES}` : '';
   const focalSourceColumns = showFocalSources ? `, ${FOCAL_35MM_SOURCE_COLUMNS.join(', ')}` : '';
+  const roundExposure = config.chartType === 'table' && config.roundExposureAverages;
+  const groupedMetricSql = (metric: MetricKey) => metricSql(metric, roundExposure ? PARAMETER_AVERAGE_PRECISION[metric] : undefined);
   const supplementalDelay = additionalMetrics.includes('median_first_export_days');
   const exportDelay = config.metric === 'median_first_export_days';
   // With video and photo metrics side by side, keep every matching capture
@@ -1661,13 +1663,13 @@ export function buildExplorerQuery(
       tools, config.activityRange, breakdown === 'develop_tool', hasActivityHours);
   const xSpec = getDimensionSpec(config.xDim, 'x_val', activity);
   const { kind, inputs, rowCountSql = 'COUNT(*)', rateSampleSql = 'COUNT(*)' } = METRIC_DEFINITIONS[config.metric];
-  const metricExpr = metricSql(config.metric);
+  const metricExpr = groupedMetricSql(config.metric);
   const allInputs = [...new Set([...inputs, ...additionalMetrics.flatMap(metric => METRIC_DEFINITIONS[metric].inputs)])];
   const metricColumns = additionalMetrics.map(metric => `, ${tableMetricSqlColumn(metric, config.metric)}`).join('');
   const delayFilter = ' FILTER (WHERE first_delay_reading)';
   const metricAggregates = (deduplicateDelay: boolean) => additionalMetrics.map(metric => {
     const condition = deduplicateDelay && metric === 'median_first_export_days' ? delayFilter : '';
-    return `, ${metricSql(metric)}${condition} AS ${tableMetricSqlColumn(metric, config.metric)}`;
+    return `, ${groupedMetricSql(metric)}${condition} AS ${tableMetricSqlColumn(metric, config.metric)}`;
   }).join('');
   const isoRange = config.metric === 'iso_percentile_range';
   const rangeAggregates = isoRange ? `, ${metricSql('iso_p10')} AS iso_p10, ${metricSql('iso_p90')} AS iso_p90` : '';

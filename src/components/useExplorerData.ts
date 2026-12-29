@@ -29,12 +29,13 @@ function useQueryConfig(view: ExplorerChartConfig): ExplorerChartConfig {
     xDim, yDim, breakdownDim, metric, median, topN, topMode, topPercentile,
     xTopN, xTopMode, xTopPercentile, sortOrder, hideUnknown, showUnknownBreakdown,
     heatmapXLimit, heatmapYLimit, heatmapXOrder, heatmapYOrder,
-    pieRemainder, excludeUnrated, tableColumns,
+    pieRemainder, excludeUnrated, tableColumns, roundExposureAverages,
   } = view;
   const chartType = isCountMetric(metric) ? stackScales(view)?.count ?? view.chartType : view.chartType;
   // Display order belongs to the table. Reordering the same measures should
   // keep the current SQL result, filters and page.
   const tableMetricKey = chartType === 'table' && tableColumns ? tableColumns.toSorted().join(',') : undefined;
+  const roundExposure = chartType === 'table' && roundExposureAverages;
   return useMemo(() => ({
     yMetric, minGroupSize, scatterRank, developTool, developTools, activityRange,
     chartType, xDim, yDim, breakdownDim, metric, median, topN, topMode, topPercentile,
@@ -42,12 +43,13 @@ function useQueryConfig(view: ExplorerChartConfig): ExplorerChartConfig {
     heatmapXLimit, heatmapYLimit, heatmapXOrder, heatmapYOrder,
     pieRemainder, excludeUnrated,
     ...(tableMetricKey !== undefined && { tableColumns: tableMetricKey.split(',') as MetricKey[] }),
+    ...(roundExposure && { roundExposureAverages: true as const }),
   }), [
     yMetric, minGroupSize, scatterRank, developTool, developTools, activityRange,
     chartType, xDim, yDim, breakdownDim, metric, median, topN, topMode, topPercentile,
     xTopN, xTopMode, xTopPercentile, sortOrder, hideUnknown, showUnknownBreakdown,
     heatmapXLimit, heatmapYLimit, heatmapXOrder, heatmapYOrder,
-    pieRemainder, excludeUnrated, tableMetricKey,
+    pieRemainder, excludeUnrated, tableMetricKey, roundExposure,
   ]);
 }
 

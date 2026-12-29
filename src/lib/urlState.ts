@@ -23,7 +23,7 @@ import {
 } from './dateFilters';
 import { isMedianChoice } from './medianRules';
 import { isActivityMetric, type CullingRate } from './metrics';
-import { validTableColumns } from './tableColumns';
+import { supportsExposureAverageRounding, validTableColumns } from './tableColumns';
 
 export const TAB_TITLES = {
   overview: BUILT_IN_DASHBOARDS.overview.title, gear: BUILT_IN_DASHBOARDS.gear.title, travel: BUILT_IN_DASHBOARDS.travel.title,
@@ -278,6 +278,7 @@ function writeExplorerFields(q: Writer, c: ExplorerViewConfig, prefix: ExplorerV
   const metric = linkMetrics.includes(c.metric) ? c.metric : markUnavailable ? unavailableMetric : null;
   q.set(`${prefix}.m`, metric, d.metric);
   if (validTableColumns(c, c.tableColumns)) q.set(`${prefix}.cols`, c.tableColumns.join(','));
+  if (c.roundExposureAverages === true && supportsExposureAverageRounding(c)) q.set(`${prefix}.round`, '1');
   if (metric === 'develop_actions') {
     const tools = selectedDevelopTools(c);
     if (tools.length === 1) q.set(`${prefix}.tool`, tools[0]);
@@ -614,6 +615,10 @@ function readExplorerView(q: Reader, prefix: ExplorerViewPrefix): ExplorerViewCo
   const columns = q.one(`${prefix}.cols`)?.split(',');
   if (columns) {
     if (validTableColumns(c, columns)) c.tableColumns = columns;
+    else q.warning = true;
+  }
+  if (q.flag(`${prefix}.round`)) {
+    if (supportsExposureAverageRounding(c)) c.roundExposureAverages = true;
     else q.warning = true;
   }
   if (supportsUnratedExclusion(c)) {

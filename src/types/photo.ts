@@ -325,6 +325,8 @@ export interface ExplorerViewConfig {
   // Explicit metric columns of a standalone table, in display order.
   // The ranking metric is included even when it is not the first column.
   tableColumns?: MetricKey[];
+  // Round the source averages to whole ISO and one decimal place for aperture.
+  roundExposureAverages?: true;
   // Keep the original single key for saved views and links.
   developTool?: string;
   developTools?: string[];

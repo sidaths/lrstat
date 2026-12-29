@@ -31,7 +31,7 @@ import { normalizeLensProfiles } from './lensProfiles';
 import { isMedianChoice } from './medianRules';
 import { parseThemePreference, WORKSPACE_STORAGE_KEY } from './theme';
 import { filterKey, readSelectionFilters } from './urlState';
-import { validTableColumns } from './tableColumns';
+import { supportsExposureAverageRounding, validTableColumns } from './tableColumns';
 
 // This schema changed independently of board preferences.
 export const CLEANUP_RULES_VERSION = 4;
@@ -95,6 +95,11 @@ function readView(raw: unknown, mode: 'restore' | 'import'): ExplorerViewConfig 
   if (config.tableColumns !== undefined && !validTableColumns(config, config.tableColumns)) {
     if (mode === 'import') return null;
     delete config.tableColumns;
+  }
+  if (config.roundExposureAverages !== undefined &&
+      (config.roundExposureAverages !== true || !supportsExposureAverageRounding(config))) {
+    if (mode === 'import') return null;
+    delete config.roundExposureAverages;
   }
   if (config.colorScale !== undefined && config.colorScale !== 'adaptive' && config.colorScale !== 'linear' &&
       !(config.chartType === 'world_map' && config.colorScale === 'log')) {

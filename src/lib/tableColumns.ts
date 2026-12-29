@@ -13,6 +13,14 @@ export function tableMetricCapacity(config: Pick<Grouping, 'xDim' | 'breakdownDi
   return TABLE_COLUMN_LIMIT - Number(hasTableBreakdown(config));
 }
 
+export function supportsExposureAverageRounding(
+  config: Pick<ExplorerViewConfig, 'chartType' | 'metric' | 'tableColumns'>,
+): boolean {
+  if (config.chartType !== 'table') return false;
+  const metrics = Array.isArray(config.tableColumns) ? config.tableColumns : [config.metric];
+  return metrics.includes('avg_iso') || metrics.includes('avg_aperture');
+}
+
 export function tableColumnMetricIssue(config: Grouping, metric: MetricKey): string | null {
   if (config.chartType !== 'table') return 'Choose Data Table to customize columns.';
   if (!Object.hasOwn(METRIC_DEFINITIONS, metric)) return 'Choose a supported metric.';

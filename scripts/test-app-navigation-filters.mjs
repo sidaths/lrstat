@@ -3594,6 +3594,56 @@ test('Explorer edits, orders and restores custom table columns', async t => {
   assert.equal(params().get('e.m'), 'most_recent_use');
 });
 
+test('Explorer builds and saves yearly exposure columns and rounding from scratch', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=bar&e.x=year&e.by=none&e.sort=dim_asc', { hasTouch: true });
+  await page.setViewportSize({ width: 320, height: 844 });
+  const settings = page.getByRole('region', { name: 'Chart Settings', exact: true });
+  const columns = settings.getByRole('group', { name: 'Table columns', exact: true });
+  const params = () => new URLSearchParams(hash(page).split('?')[1]);
+  const add = button(columns, 'Add column');
+  const rounding = columns.getByRole('checkbox', { name: 'Round exposure averages' });
+  const options = name => page.getByRole('option', { name });
+
+  await button(settings, 'Chart Type').tap();
+  await options(/^Data Table$/).tap();
+  await button(columns, 'Customize columns').tap();
+  assert.equal(await rounding.count(), 0);
+  for (const label of [/^Average Aperture \(f\/\)$/, /^Average ISO$/, /^Average Focal Length \(35mm\)$/, /^35mm sources .*Sort and filter by their total\.$/]) {
+    await add.tap();
+    await options(label).tap();
+  }
+  const expected = 'count,avg_aperture,avg_iso,avg_focal_length_35mm,focal_length_35mm_sources';
+  assert.equal(params().get('e.cols'), expected);
+  assert.equal(await rounding.isChecked(), false);
+  assert.equal(await rounding.getAttribute('aria-describedby'), 'exp-round-exposure-help');
+  await columns.getByText('Whole ISO and one decimal place for aperture', { exact: true }).waitFor();
+  await rounding.press('Space');
+  assert.equal(params().get('e.round'), '1');
+  assert.ok(await columns.evaluate(group => group.scrollWidth <= group.clientWidth + 1));
+  await page.reload();
+  await rounding.waitFor();
+  assert.equal(await rounding.isChecked(), true);
+  assert.equal(params().get('e.cols'), expected);
+
+  await page.setViewportSize({ width: 1260, height: 900 });
+  const title = 'Rounded Yearly Exposure';
+  await page.getByRole('textbox', { name: 'Card title', exact: true }).fill(title);
+  await saveFirstChart(page, title);
+  await openDashboard(page, 'My charts');
+  await page.reload();
+  const saved = page.locator('.custom-board-slot').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
+  await saved.getByRole('columnheader', { name: /EXIF \/ Database \/ Override/i }).waitFor();
+  await clickChartAction(saved, `Open ${title} in Chart Explorer`);
+  await rounding.waitFor();
+  assert.equal(await rounding.isChecked(), true);
+  assert.equal(params().get('e.cols'), expected);
+  await button(columns, 'Use default columns').click();
+  await button(settings, 'Metric').and(page.locator(':focus')).waitFor();
+  assert.equal(params().get('e.cols'), null);
+  assert.equal(params().get('e.round'), null);
+  assert.equal(await rounding.count(), 0);
+});
+
 test('Explorer converts the default ISO range into editable columns without adding a breakdown', async t => {
   const page = await start(t, '#/explorer?sample=1&e.type=table&e.x=lens&e.by=none&e.m=iso_percentile_range');
   const settings = page.getByRole('region', { name: 'Chart Settings', exact: true });

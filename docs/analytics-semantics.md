@@ -1180,7 +1180,9 @@ Each row represents a filtered category and, when selected, a breakdown value. E
 
 Column filters apply to the grouped results. For dates, enter a full date, part of an ISO date such as `2025-09`, or a comparison such as `>=2025-09-01`. Enter `—` to match missing metric values. CSV includes all groups in the chart's configured order across pages and writes the chosen columns in their display order. Dates use `YYYY-MM-DD` and missing values are empty. Temporary table sorts and column filters apply only to the table on screen.
 
-Saved cards, workspace exports and view links retain the selected metric columns and configured row order. Links use `e.cols` for the current view and the same `cols` suffix for alternate views. Older chart configurations open with the default columns for their metric. **Use default columns** restores that layout for the current metric.
+**Round exposure averages** rounds average ISO to a whole number and average aperture to one decimal directly from the source mean, matching **Parameter Averages by Year** in Overview. It applies to both the displayed values and CSV. The standard Explorer precision is one decimal place for average ISO and two for average aperture. **35mm sources (EXIF / Database / Override)** shows the three counts behind the equivalent focal length average, including zero when a source contributes no readings. Sorting and numeric filters use the sum of the three counts.
+
+Saved cards, workspace exports and view links retain the selected metric columns, configured row order and exposure rounding. Links use `e.cols` and `e.round=1` for the current view and the same suffixes for alternate views. Older chart configurations open with the default columns and precision for their metric. **Use default columns** restores the default layout for the current metric.
 
 ### Shooting days, flags and gear history
 
