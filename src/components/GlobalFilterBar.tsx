@@ -1,16 +1,19 @@
-import { useId, useMemo } from 'react';
+import { useId, useMemo, useState } from 'react';
 import {
   formatActiveFilterMergeWarning,
   type FilterGain,
 } from '../lib/cleanupFilterImpact';
 import { duckdbEngine, type FilterOptions } from '../lib/duckdbEngine';
 import { isDropdownValueActive } from '../lib/filterDropdownState';
+import { filterSearchShortcuts } from '../lib/filterSearchShortcuts';
 import { createDefaultFilters } from '../lib/catalogFilters';
 import type { GlobalFilters } from '../types/photo';
 import { FilterBarLayout, type FilterSelection, type FilterSelectionDialogKind } from './FilterBarLayout';
 import { SearchableFilterDropdown } from './SearchableFilterDropdown';
 import { FilterSearchDialog } from './FilterSearchDialog';
 import { GEAR_FILTER_FIELDS, useFilterPickers, type FilterCountsStatus } from './useFilterPickers';
+
+const SLASH_PREFERENCE = 'lrstat.searchSlash';
 
 interface GlobalFilterBarProps {
   revision: number;
@@ -114,6 +117,20 @@ export function GlobalFilterBar({
   onDismissCleanupMergeImpact,
 }: GlobalFilterBarProps) {
   const controlsId = useId();
+  const [slashEnabled, setSlashEnabled] = useState(() => {
+    if (typeof window === 'undefined') return true;
+    try { return localStorage.getItem(SLASH_PREFERENCE) !== 'off'; } catch { return true; }
+  });
+  const shortcuts = useMemo(() => filterSearchShortcuts(
+    typeof navigator === 'undefined' ? { platform: '', userAgent: '' } : navigator, slashEnabled
+  ), [slashEnabled]);
+  function changeSlash(enabled: boolean) {
+    setSlashEnabled(enabled);
+    try {
+      if (enabled) localStorage.removeItem(SLASH_PREFERENCE);
+      else localStorage.setItem(SLASH_PREFERENCE, 'off');
+    } catch { /* Keep the preference for this session. */ }
+  }
   const countScope = useMemo(() => ({ filters, revision }), [filters, revision]);
   const pickers = useFilterPickers(filters, options, countsStatus, revision);
   const selections: FilterSelection[] = pickers.flatMap(({ id, sections, value, summary }) =>
@@ -122,6 +139,7 @@ export function GlobalFilterBar({
   return (
     <>
       <FilterBarLayout
+        shortcuts={shortcuts}
         selections={selections}
         media={filters.media}
         counts={countsStatus === 'ready' ? {
@@ -159,6 +177,7 @@ export function GlobalFilterBar({
       </FilterBarLayout>
       {activeSelectionDialog === 'search' && (
         <FilterSearchDialog key={revision} filters={filters} options={options}
+          slash={shortcuts.supportsSlash ? { enabled: slashEnabled, change: changeSlash } : undefined}
           countsStatus={countsStatus} pickers={pickers} onApply={onChange}
           onClose={() => onOpenSelectionDialog(null)} />
       )}

@@ -20,9 +20,10 @@ interface Props {
   pickers: FilterPicker[];
   onApply: (filters: GlobalFilters) => void;
   onClose: () => void;
+  slash?: { enabled: boolean; change: (enabled: boolean) => void };
 }
 
-export function FilterSearchDialog({ filters, options, countsStatus, pickers, onApply, onClose }: Props) {
+export function FilterSearchDialog({ filters, options, countsStatus, pickers, onApply, onClose, slash }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   // The modal opens in the child dialog's effect. Focus only once it is visible.
   useEffect(() => { dialog.current?.querySelector('input')?.focus({ preventScroll: true }); }, []);
@@ -40,7 +41,7 @@ export function FilterSearchDialog({ filters, options, countsStatus, pickers, on
 
   return (
     <FilterSelectionModal dialog={dialog} title="Search filters" className="filter-search" onClose={onClose}>
-      <SearchChoices pickers={choices} loading={loading} failed={failed} apply={apply}
+      <SearchChoices pickers={choices} loading={loading} failed={failed} apply={apply} slash={slash}
         change={(id, value) => setDrafts(current => ({ ...current, [id]: value }))} />
       <div className="filter-search-footer">
         <span role="status">{count === null || (pending === filters && countsStatus === 'failed')
@@ -54,6 +55,7 @@ export function FilterSearchDialog({ filters, options, countsStatus, pickers, on
 }
 
 interface ChoicesProps {
+  slash: Props['slash'];
   pickers: FilterPicker[];
   loading: boolean;
   failed: string[];
@@ -63,7 +65,7 @@ interface ChoicesProps {
 
 // Keep text input local. Only changing a selection should update the draft
 // or schedule a matching count.
-function SearchChoices({ pickers, loading, failed, change, apply }: ChoicesProps) {
+function SearchChoices({ pickers, loading, failed, change, apply, slash }: ChoicesProps) {
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const [text, setText] = useState('');
@@ -150,7 +152,12 @@ function SearchChoices({ pickers, loading, failed, change, apply }: ChoicesProps
           {matchCount.toLocaleString()} filter {matchCount === 1 ? 'option' : 'options'}
         </span>}
         {browse && <>
-          <p className="filter-search-caption">Browse filters</p>
+          <p className="filter-search-caption">Browse filters
+            {slash && <label>
+              <input type="checkbox" checked={slash.enabled} onChange={event => slash.change(event.target.checked)} />
+              Use / shortcut
+            </label>}
+          </p>
           <div className="filter-search-browse">
             {pickers.map(({ id, label, summary }) => <button key={id} type="button" aria-label={label}
               onClick={() => search('', id)}>

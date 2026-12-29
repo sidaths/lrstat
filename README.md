@@ -110,7 +110,9 @@ workspace** and load it the same way.
 
 ### Filter the catalog
 
-Choose **Search** on the filter bar or press **⌘ Shift Space** on Mac or **Ctrl Shift Space** on Windows and Linux. Search across all ten filters or choose a group to browse. For example, search for `Tokyo`, choose the city, then search for `Picked` and select it. The count previews both choices. **Apply** updates the dashboard in one step. **Cancel** or **Esc** discards your changes.
+Choose **Search** on the filter bar. Hover over the button to see which shortcuts are available in your browser. LRStat supports **Ctrl Shift Space**, **Ctrl Shift F**, **/** and, on Apple devices, **⌘ K**. It skips known browser and system conflicts and leaves the shortcuts alone while you type in a field. To disable the single-key shortcut in this browser, uncheck **Use / shortcut** beside Browse filters.
+
+Search across all ten filters or choose a group to browse. For example, search for `Tokyo`, choose the city, then search for `Picked` and select it. The count previews both choices. **Apply** updates the dashboard in one step. **Cancel** or **Esc** discards your changes.
 
 Use the arrow keys to move through results. **Enter** toggles a single match. When several choices match, it moves focus to the first one so you can choose. Press **⌘ Enter** or **Ctrl Enter** to apply. The regular browser Find shortcut stays available.
 

@@ -212,6 +212,11 @@ test('global filter search shortcuts leave text entry and browser Find available
   const dialog = page.getByRole('dialog', { name: 'Search filters', exact: true });
   const search = dialog.getByRole('searchbox', { name: 'Search all filters', exact: true });
   await trigger.waitFor();
+  const mac = await page.evaluate(() => navigator.platform.startsWith('Mac'));
+  assert.equal(await trigger.getAttribute('title'), mac
+    ? 'Search filters (⌃⇧Space, ⌃⇧F, /, ⌘K)' : 'Search filters (Ctrl+Shift+Space, Ctrl+Shift+F, /)');
+  const keys = ['Control+Shift+Space', 'Control+Shift+F', '/', ...(mac ? ['Meta+K'] : [])];
+  assert.equal(await trigger.getAttribute('aria-keyshortcuts'), keys.join(' '));
 
   // Use a plain input so the edit guard is tested without another picker owning focus.
   const unhandled = await page.evaluate(() => {
@@ -221,21 +226,59 @@ test('global filter search shortcuts leave text entry and browser Find available
     const dispatch = (target, init) => target.dispatchEvent(
       new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }),
     );
-    const insideInput = dispatch(input, { key: ' ', ctrlKey: true, shiftKey: true });
+    const insideInput = [
+      { key: ' ', ctrlKey: true, shiftKey: true }, { key: 'F', ctrlKey: true, shiftKey: true },
+      { key: '/' }, { key: 'k', metaKey: true },
+    ].every(init => dispatch(input, init));
     input.remove();
-    return [insideInput, dispatch(document, { key: 'f', ctrlKey: true }),
-      dispatch(document, { key: 'f', metaKey: true })];
+    const editor = document.createElement('div');
+    editor.contentEditable = 'true';
+    document.body.append(editor);
+    const insideEditor = dispatch(editor, { key: '/' });
+    editor.remove();
+    return insideInput && insideEditor && [
+      { key: 'f', ctrlKey: true }, { key: 'f', metaKey: true },
+      { key: ' ', metaKey: true, shiftKey: true }, { key: 'k', ctrlKey: true },
+      { key: '/', repeat: true }, { key: '/', isComposing: true },
+    ].every(init => dispatch(document, init));
   });
-  assert.deepEqual(unhandled, [true, true, true]);
+  assert.ok(unhandled);
   assert.equal(await dialog.isVisible(), false);
 
-  for (const shortcut of ['Control+Shift+Space', 'Meta+Shift+Space']) {
+  for (const shortcut of keys) {
     await page.keyboard.press(shortcut);
     await search.and(page.locator(':focus')).waitFor();
+    await page.keyboard.press('/');
+    assert.equal(await search.inputValue(), '/');
     await page.keyboard.press('Escape');
-    await dialog.waitFor({ state: 'hidden' });
+    // Native focus returns before the close event clears the active dialog.
+    await page.locator('dialog.filter-search').waitFor({ state: 'detached' });
     await trigger.and(page.locator(':focus')).waitFor();
   }
+});
+
+test('global filter search can disable slash locally and keeps other shortcuts available', async t => {
+  const page = await start(t, '#/overview?sample=1');
+  await total(page, '3,415');
+  const trigger = button(page, 'Search filters');
+  const dialog = page.getByRole('dialog', { name: 'Search filters' });
+  const slash = dialog.getByRole('checkbox', { name: 'Use / shortcut' });
+  await page.keyboard.press('/');
+  await slash.uncheck();
+  await button(dialog, 'Cancel').click();
+  await dialog.waitFor({ state: 'hidden' });
+  await page.reload();
+  await total(page, '3,415');
+  assert.doesNotMatch(await trigger.getAttribute('title'), /\//);
+  assert.doesNotMatch(await trigger.getAttribute('aria-keyshortcuts'), /\//);
+  await page.keyboard.press('/');
+  assert.equal(await dialog.isVisible(), false);
+  await page.keyboard.press('Control+Shift+F');
+  await slash.check();
+  await button(dialog, 'Cancel').click();
+  await page.locator('dialog.filter-search').waitFor({ state: 'detached' });
+  await page.keyboard.press('/');
+  await dialog.getByRole('searchbox').and(page.locator(':focus')).waitFor();
 });
 
 test('global filter search finds lazy city and exposure values on phones without requerying on typing', async t => {

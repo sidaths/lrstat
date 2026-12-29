@@ -1,5 +1,6 @@
 import { Component, createRef, useLayoutEffect, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { MEDIA_NOUNS } from '../lib/metricPresentation';
+import type { filterSearchShortcuts } from '../lib/filterSearchShortcuts';
 import type { MediaFilter } from '../types/photo';
 import { Bookmark, ChevronDown, Columns2, Pin, Search } from 'lucide-react';
 import { GlobalFilterIcon } from './GlobalFilterIcon';
@@ -13,6 +14,7 @@ export interface FilterSelection {
 export type FilterSelectionDialogKind = 'search' | 'saved' | 'compare';
 
 interface FilterBarLayoutProps {
+  shortcuts: ReturnType<typeof filterSearchShortcuts>;
   selections: FilterSelection[];
   media: MediaFilter;
   counts: { matching: number; eligible: number } | 'pending' | 'failed';
@@ -115,8 +117,6 @@ interface FilterBarLayoutState {
 const PHONE_FILTER_QUERY = '(max-width: 760px)';
 const HOVER_OPEN_DELAY = 150;
 const HOVER_CLOSE_DELAY = 600;
-const SEARCH_SHORTCUT_LABEL = typeof navigator !== 'undefined' && /Mac|iPad|iPhone/.test(navigator.platform)
-  ? '⌘⇧Space' : 'Ctrl+Shift+Space';
 
 function focusVisibleContent(bar: HTMLElement) {
   const main = bar.closest('main');
@@ -323,13 +323,15 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
   };
 
   private readonly openSearchOnShortcut = (event: KeyboardEvent) => {
-    if (event.key !== ' ' || !event.shiftKey || event.metaKey === event.ctrlKey || event.altKey ||
-      event.defaultPrevented || event.repeat || event.isComposing) return;
+    if (event.defaultPrevented || event.repeat || event.isComposing || !this.props.shortcuts.matches(event)) return;
     const target = event.target;
     if ((target instanceof HTMLElement && target.isContentEditable) ||
-      (target instanceof Element && target.closest('input, select, textarea, [role="textbox"]'))) return;
-    if (this.props.activeSelectionDialog || document.fullscreenElement || document.querySelector(
-      'dialog[open], [aria-modal="true"], .sfd-popover:not([hidden]), .sfd-sheet-backdrop, .header-menu'
+      (target instanceof Element && target.closest(
+        'input, select, textarea, [role="textbox"], [role="searchbox"], [role="combobox"]'
+      ))) return;
+    if (this.props.activeSelectionDialog || this.bar.current?.closest('[inert]') ||
+      document.fullscreenElement || document.querySelector(
+      'dialog[open], [aria-modal="true"], .sfd-popover:not([hidden]), .sfd-sheet-backdrop, .header-menu, .chart-popup'
     )) return;
     event.preventDefault();
     this.openSelectionDialog('search');
@@ -526,8 +528,8 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
             <div className="filter-bar-actions">
               <button type="button" className="filter-selection-btn"
                 data-selection-dialog="search" aria-label="Search filters" aria-haspopup="dialog"
-                aria-keyshortcuts="Meta+Shift+Space Control+Shift+Space"
-                title={`Search filters (${SEARCH_SHORTCUT_LABEL})`} onClick={() => this.openSelectionDialog('search')}>
+                aria-keyshortcuts={this.props.shortcuts.aria}
+                title={this.props.shortcuts.title} onClick={() => this.openSelectionDialog('search')}>
                 <Search size={16} aria-hidden="true" />
                 <span>Search</span>
               </button>

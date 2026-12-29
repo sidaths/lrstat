@@ -107,6 +107,16 @@
   gap: 8px;
 }
 
+.filter-search-caption label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-inline-start: auto;
+  font-weight: 400;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
 .filter-search-browse button,
 .filter-search-group [data-choice] {
   display: flex;
