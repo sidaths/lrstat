@@ -11,11 +11,12 @@ export type CullingRate = keyof typeof CULLING_RATES;
 type MetricDefinition = {
   label: string;
   compactLabel?: string;
-  unit: 'entries' | 'days' | '%' | 'ISO' | 'mm' | 'f/' | '×' | 'MP' | 'MB' | 's';
+  unit: 'entries' | 'days' | '/day' | '%' | 'ISO' | 'mm' | 'f/' | '×' | 'MP' | 'MB' | 's';
   aggregateSql: string;
   rankSql?: string;
   rowCountSql?: string;
   eligibleCountSql?: string;
+  denominatorCountSql?: string;
   rateSampleSql?: string;
   decimalPlaces?: number;
 } & (
@@ -23,7 +24,7 @@ type MetricDefinition = {
   // measurement also supplies exactly one raw column for a Y median.
   | { kind: 'measurement'; inputs: readonly [string]; medianLabel: string }
   | { kind: 'filtered_count'; inputs: readonly [string]; plural: string }
-  | { kind: 'count' | 'share' | 'running' | 'rate' | 'distinct' | 'sum'; inputs: readonly string[] }
+  | { kind: 'count' | 'share' | 'running' | 'rate' | 'per_day' | 'distinct' | 'sum'; inputs: readonly string[] }
 );
 
 // Round once in hundredths of a percent. Scaling after division can move
@@ -43,6 +44,19 @@ function rate(key: CullingRate): MetricDefinition {
     label: `${title} (%)`, kind: 'rate', unit: '%', inputs: [column],
     aggregateSql: percentageSql(countSql, 'COUNT(*)'),
     rankSql: `${countSql}::DOUBLE / NULLIF(COUNT(*), 0)`,
+  };
+}
+
+const shootingDays = 'COUNT(DISTINCT capture_date)';
+const flagged = 'COUNT(*) FILTER (WHERE pick IN (-1, 1))';
+
+function perShootingDay(label: string, inputs: readonly string[], numerator: string): MetricDefinition {
+  // Days come from every dated reading in the group, including unpicked days.
+  return {
+    label, inputs, kind: 'per_day', unit: '/day', decimalPlaces: 2,
+    aggregateSql: `${numerator}::DOUBLE / NULLIF(${shootingDays}, 0)`,
+    eligibleCountSql: numerator,
+    denominatorCountSql: shootingDays,
   };
 }
 
@@ -177,8 +191,9 @@ export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
   distinct_days: {
     label: 'Distinct Shooting Days', compactLabel: 'Shooting Days', kind: 'distinct', unit: 'days',
     inputs: ['capture_date'],
-    aggregateSql: 'CAST(COUNT(DISTINCT capture_date) AS DOUBLE)',
+    aggregateSql: `CAST(${shootingDays} AS DOUBLE)`,
   },
+  photos_per_shooting_day: perShootingDay('Photos per Shooting Day', ['capture_date'], 'COUNT(capture_date)'),
   total_megapixels: {
     label: 'Total Megapixels (MP)', kind: 'sum', unit: 'MP',
     inputs: ['megapixels'], aggregateSql: 'SUM(megapixels)', decimalPlaces: 1,
@@ -203,6 +218,15 @@ export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
   reject_count: {
     label: 'Reject Count', plural: 'Rejects', kind: 'filtered_count', unit: 'entries', inputs: ['pick'],
     aggregateSql: 'COUNT(*) FILTER (WHERE pick = -1)',
+  },
+  picks_per_shooting_day: perShootingDay('Picks per Shooting Day', ['pick', 'capture_date'],
+    'COUNT(*) FILTER (WHERE pick = 1 AND capture_date IS NOT NULL)'),
+  flag_coverage: {
+    label: 'Flag Coverage (%)', kind: 'rate', unit: '%', inputs: ['pick'],
+    aggregateSql: percentageSql(flagged, 'COUNT(*)'),
+    rankSql: `${flagged}::DOUBLE / NULLIF(COUNT(*), 0)`,
+    eligibleCountSql: flagged,
+    denominatorCountSql: 'COUNT(*)',
   },
   pick_rate: rate('pick_rate'),
   rated_3_plus_rate: rate('rated_3_plus_rate'),
@@ -306,6 +330,7 @@ export function metricSortOrder(metric: MetricKey, order: SortOrder): SortOrder 
 export function metricSuffix(metric: MetricKey): string {
   const { unit } = METRIC_DEFINITIONS[metric];
   if (unit === 's') return ' s';
+  if (unit === '/day') return ' / day';
   return unit === '%' ? '%' : '';
 }
 

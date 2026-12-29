@@ -87,7 +87,7 @@ function withinX(config: Context) {
 export function denominatorScope(config: ExplorerChartConfig) {
   const kind = METRIC_DEFINITIONS[config.metric].kind;
   if (isCullingRateStack(config)) return `within_${config.xDim}`;
-  if (kind === 'rate') return 'group';
+  if (kind === 'rate' || kind === 'per_day') return 'group';
   if (isCountMetric(config.metric) && config.chartType === stackScales(config)?.share) return `within_${config.xDim}`;
   if (kind !== 'share') return '';
   if (withinX(config)) return `within_${config.xDim}`;
@@ -102,6 +102,9 @@ export function countLabel(config: Context, media: MediaFilter) {
   const kind = METRIC_DEFINITIONS[config.metric]?.kind;
   if (kind === 'filtered_count' && config.chartType.endsWith('_100')) return METRIC_DEFINITIONS[config.metric].label;
   if (isActivityMetric(config.metric)) return METRIC_DEFINITIONS[config.metric].label;
+  if (config.metric === 'flag_coverage') return 'Flagged';
+  if (config.metric === 'picks_per_shooting_day') return 'Dated Picks';
+  if (config.metric === 'photos_per_shooting_day') return `Dated ${capitalize(countUnit(config, media))}`;
   if (config.metric === 'recorded_export_rate') return 'With recorded export';
   if (config.metric === 'median_file_size_mb') return 'Source files measured';
   if (isEditTimeMetric(config.metric)) return `${capitalize(countUnit(config, media))} with an estimate`;
@@ -130,6 +133,7 @@ export function metricLabel(config: ExplorerChartConfig, media: MediaFilter, com
     return config.chartType === stackScales(config)?.share ? `${label} (%)` : label;
   }
   if (metric.kind === 'count') return countLabel(config, media);
+  if (config.metric === 'photos_per_shooting_day') return `${MEDIA_NOUNS[media]} per Shooting Day`;
   if (metric.kind === 'filtered_count' && config.chartType === stackScales(config)?.share) {
     return `Share of ${metric.plural} (%)`;
   }
@@ -177,6 +181,13 @@ export function populationDetail(config: Context, row: Counts, media: MediaFilte
   // A perfect rate for a single shot is otherwise indistinguishable from
   // a perfect rate over an entire trip. Each group's row count is its base.
   const kind = METRIC_DEFINITIONS[config.metric]?.kind;
+  if (kind === 'per_day' && row.eligible_count !== undefined && row.denominator_count !== undefined) {
+    const days = row.denominator_count;
+    if (!days) return 'No valid capture dates in this group';
+    const count = row.eligible_count;
+    const unit = config.metric === 'picks_per_shooting_day' ? 'picks' : countUnit(config, media);
+    return `${count.toLocaleString()} ${count === 1 ? unit.slice(0, -1) : unit} across ${days.toLocaleString()} shooting ${days === 1 ? 'day' : 'days'}`;
+  }
   const groupedRate = kind === 'rate' &&
     config.chartType !== 'world_map' && config.chartType !== 'heatmap';
   const editTime = isEditTimeMetric(config.metric);
@@ -186,6 +197,7 @@ export function populationDetail(config: Context, row: Counts, media: MediaFilte
       (!measured || row.eligible_count === row.row_count)) return '';
   const unit = countUnit(config, media);
   const noun = (row.denominator_count ?? row.row_count) === 1 ? unit.slice(0, -1) : unit;
+  if (config.metric === 'flag_coverage') return `${populationValue(row)} ${noun} flagged`;
   if (config.metric === 'recorded_export_rate') {
     return measured ? `${populationValue(row)} ${noun} with a recorded export` : 'Export metadata unavailable';
   }

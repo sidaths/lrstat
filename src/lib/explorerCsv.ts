@@ -4,7 +4,7 @@ import { formatActivityMedianDate } from './dateFilters';
 import { medianAxis } from './medianRules';
 import { countUnit, denominatorScope } from './metricPresentation';
 import { dimensionLabel } from './explorerOptions';
-import { formatMetricCell, isActivityMetric, isEditTimeMetric } from './metrics';
+import { formatMetricCell, isActivityMetric, isEditTimeMetric, METRIC_DEFINITIONS } from './metrics';
 import { selectedDevelopTools } from './developToolSelection';
 
 const quote = (value: string) => `"${value.replace(/"/g, '""')}"`;
@@ -35,6 +35,7 @@ export function explorerCsv(config: ExplorerChartConfig, rows: readonly Explorer
   const series = config.chartType === 'heatmap' ? config.yDim : config.breakdownDim;
   const activity = isActivityMetric(metric);
   const editTime = isEditTimeMetric(metric);
+  const perDay = METRIC_DEFINITIONS[metric].kind === 'per_day';
   const tools = metric === 'develop_actions' ? selectedDevelopTools(config) : [];
   const activityMedian = activity && medianAxis(config) === 'x';
   const context = activity ? [
@@ -46,6 +47,7 @@ export function explorerCsv(config: ExplorerChartConfig, rows: readonly Explorer
   const header = [
     'x_value', 'series', 'metric_value', 'row_count', 'count_unit',
     'eligible_count', 'denominator_count', 'denominator_scope',
+    ...(perDay ? ['denominator_unit'] : []),
     ...(activity ? ['x_dimension', 'series_dimension', 'develop_tool'] : []),
     ...(activity && config.activityRange ? ['activity_from_utc', 'activity_to_utc'] : []),
     ...(activityMedian ? ['median_date_utc'] : []),
@@ -55,7 +57,8 @@ export function explorerCsv(config: ExplorerChartConfig, rows: readonly Explorer
     quote(row.x_val), quote(row.series_val), formatMetricCell(row.metric_val, 'csv'),
     row.row_count, unit, row.eligible_count,
     scope === 'group' && !(metric === 'recorded_export_rate' && row.metric_val === null)
-      ? row.row_count : row.denominator_count, scope,
+      ? row.denominator_count ?? row.row_count : row.denominator_count, scope,
+    ...(perDay ? ['shooting_days'] : []),
     ...context,
     ...(activityMedian ? [formatActivityMedianDate(row.x_median)] : []),
     ...(editTime ? [metric] : []),

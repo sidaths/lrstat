@@ -1512,10 +1512,12 @@ function eligibleCountSql(metric: MetricKey): string {
   return count ? `, ${count} AS eligible_count` : '';
 }
 
-// Reuse the denominator from the percentage expression, including the
-// pre-limit total carried forward by percentile ranking.
-function denominatorSql(metric: MetricKey, total: string): string {
-  return METRIC_DEFINITIONS[metric].kind === 'share' ? `, ${total} AS denominator_count` : '';
+// Ratios can supply a denominator within each group. Shares use the
+// population before any display limit, even after percentile ranking.
+function denominatorSql(metric: MetricKey, total?: string): string {
+  const { kind, denominatorCountSql } = METRIC_DEFINITIONS[metric];
+  const denominator = denominatorCountSql ?? (kind === 'share' ? total : undefined);
+  return denominator ? `, ${denominator} AS denominator_count` : '';
 }
 
 const atlasRegionSql = `CASE country ${[...atlasNames]
@@ -1559,7 +1561,7 @@ function buildScatterQuery(config: ExplorerChartConfig, filters: GlobalFilters):
   const requestedSize = config.minGroupSize ?? 1;
   const minGroupSize = Number.isSafeInteger(requestedSize) ? Math.max(1, Math.min(requestedSize, MAX_GROUP_SIZE)) : 1;
   const coverage = (metric: MetricKey, axis: 'x' | 'y') => {
-    const { kind, inputs, rowCountSql, eligibleCountSql: explicitCount } = METRIC_DEFINITIONS[metric];
+    const { kind, inputs, rowCountSql, denominatorCountSql, eligibleCountSql: explicitCount } = METRIC_DEFINITIONS[metric];
     const eligible = axis === 'x' ? 'eligible_count' : 'eligible_y_count';
     const denominator = axis === 'x' ? 'denominator_count' : 'denominator_y_count';
     if (metric === 'avg_frame_retained_pct') return [
@@ -1568,7 +1570,7 @@ function buildScatterQuery(config: ExplorerChartConfig, filters: GlobalFilters):
     ];
     if (explicitCount) return [
       `${explicitCount} AS ${eligible}`,
-      `${rowCountSql ?? 'COUNT(*)'} AS ${denominator}`,
+      `${denominatorCountSql ?? rowCountSql ?? 'COUNT(*)'} AS ${denominator}`,
     ];
     if (kind === 'measurement' || kind === 'sum' || kind === 'distinct') return [
       `COUNT(${inputs[0]}) AS ${eligible}`,
@@ -1632,6 +1634,7 @@ export function buildExplorerQuery(
   const measurementFilter = config.metric === 'iso_p10' || config.metric === 'iso_p90' ? VALID_ISO_READING : undefined;
   const activityMedian = activity && reference === 'x';
   const eligibleCount = eligibleCountSql(config.metric);
+  const groupDenominator = denominatorSql(config.metric);
   const minimum = minimumRateGroupSize(config);
   const rateStack = isCullingRateStack(config) ? CULLING_RATES[config.metric] : undefined;
   const isCumulative = kind === 'running';
@@ -1699,7 +1702,7 @@ WITH ${readings}agg AS (
   SELECT
     ${region ? 'MIN(country)' : readings ? 'x_val' : xSpec.selectExpr} AS x_val,
     ${usePieRemainder ? METRIC_DEFINITIONS[config.metric].aggregateSql : metricExpr} AS metric_val,
-    ${rowCountSql} AS row_count${eligibleCount}
+    ${rowCountSql} AS row_count${eligibleCount}${groupDenominator}
   ${readings ? 'FROM readings' : fromSql}
   GROUP BY ${region ?? '1'}${minimum ? `\n  HAVING ${rateSampleSql} >= ${minimum}` : ''}
 )`;
@@ -1761,7 +1764,7 @@ SELECT
   x_val,
   'Total' AS series_val,
   ${metricSelectExpr} AS metric_val,
-  row_count${eligibleCount ? ', eligible_count' : ''}${denominatorSql(config.metric, totalCount)}${pageCount}
+  row_count${eligibleCount ? ', eligible_count' : ''}${groupDenominator ? ', denominator_count' : denominatorSql(config.metric, totalCount)}${pageCount}
 FROM ${usePercentile ? 'filtered' : 'agg'}
 ORDER BY ${orderBy}
 ${usePercentile ? '' : limitSql}`.trim();
@@ -1998,6 +2001,7 @@ export function buildExplorerTablePageQuery(
     population: config.metric === 'recorded_export_rate'
       ? `CASE WHEN metric_val IS NOT NULL THEN ${population} END` : population,
   };
+  if (METRIC_DEFINITIONS[config.metric].kind === 'per_day') values.denominator = 'denominator_count';
   const dimensionOrder = (key: DimensionKey, value: string) => {
     const expr = getDimensionSpec(key, value).orderExpr;
     return expr === value ? `NULLIF(${value}, 'Unknown') COLLATE NOCASE`
@@ -2233,6 +2237,7 @@ ranked_${axis} AS (
 )`;
   };
   const eligible = eligibleCountSql(metric);
+  const groupDenominator = denominatorSql(metric);
   const gridTotal = 'SUM(row_count) OVER ()';
   const value = kind === 'share' ? percentageSql('row_count', gridTotal) : 'metric_val';
   // Aggregate the same observations at three grains before applying either cap.
@@ -2245,7 +2250,7 @@ WITH groups AS (
     GROUPING_ID(x_val, y_val) AS marginal,
     ${metricSql(metric)} AS metric_val,
     ${rankSql} AS rank_value,
-    ${rowCountSql} AS row_count${eligible}
+    ${rowCountSql} AS row_count${eligible}${groupDenominator}
   ${fromSql}
   GROUP BY GROUPING SETS ((x_val, y_val), (x_val), (y_val))
 ),${axisRank('x', x)},${axisRank('y', y)}
@@ -2254,7 +2259,7 @@ UNION ALL BY NAME
 SELECT 1 AS kind, y_val, y_position FROM ranked_y
 UNION ALL BY NAME
 SELECT 2 AS kind, x_val, y_val, x_position, y_position, ${value} AS metric_val,
-    row_count${eligible ? ', eligible_count' : ''}${denominatorSql(metric, gridTotal)}
+    row_count${eligible ? ', eligible_count' : ''}${groupDenominator ? ', denominator_count' : denominatorSql(metric, gridTotal)}
 FROM groups JOIN ranked_x USING (x_val) JOIN ranked_y USING (y_val)
 WHERE marginal = 0
 ORDER BY kind, x_position, y_position

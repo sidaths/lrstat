@@ -91,7 +91,7 @@ export function scatterAxisCoverage(
   if (metric === 'recorded_export_rate' && eligible !== undefined) {
     return `${eligible.toLocaleString()} of ${entries} ${unit} with a recorded export`;
   }
-  if (isEditTimeMetric(metric)) {
+  if (isEditTimeMetric(metric) || METRIC_DEFINITIONS[metric].kind === 'per_day' || metric === 'flag_coverage') {
     return populationDetail({ ...config, metric }, {
       row_count: row.row_count, eligible_count: eligible, denominator_count: denominator,
     }, media);

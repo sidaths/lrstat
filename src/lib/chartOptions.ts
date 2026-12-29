@@ -2944,6 +2944,8 @@ export function buildSeriesOption(
 
   const tooltipLabel = config.metric === 'pick_rate' ? 'Pick rate'
     : kind === 'filtered_count' ? metric.plural
+    : kind === 'per_day' ? 'Daily average'
+    : config.metric === 'flag_coverage' ? 'Flag coverage'
     : config.metric === 'rated_3_plus_rate' ? '3★+ rate'
     : editTime ? metric.compactLabel ?? metric.label : undefined;
   const tooltipBaseOpts: StackedTooltipOptions = {

@@ -47,6 +47,7 @@ export function ExplorerTable({
   const metric = METRIC_DEFINITIONS[config.metric];
   const countShare = isCountMetric(config.metric) && config.chartType.endsWith('_100');
   const isCount = metric?.kind === 'count' && !countShare;
+  const perDay = metric?.kind === 'per_day';
   const editTime = isEditTimeMetric(config.metric);
   const formatValue = editTime ? formatEditTimeValue : metric?.unit === 'MB' ? formatStorageMb
     : (value: number | null) => formatMetricCell(value, 'table');
@@ -74,6 +75,9 @@ export function ExplorerTable({
       : editTime ? 'With an estimate' : populationLabel === `${noun} measured` ? 'Measured' : undefined,
     value: row => unavailableExportRate(row) ? null : row.eligible_count ?? row.row_count,
   });
+  if (perDay) columns.push({
+    id: 'denominator', label: 'Shooting Days', numeric: true, value: row => row.denominator_count ?? null,
+  });
 
   return (
     <ChartTable key={JSON.stringify([config.chartType, config.xDim, seriesDimension, config.metric, config.viewSwitch?.active, media])}
@@ -96,7 +100,9 @@ export function ExplorerTable({
             </td>
             {includeSeries && <td>{row.series_val}</td>}
             <td className="num">{formatValue(row.metric_val)}</td>
-            {!isCount && <td className="num">{unavailableExportRate(row) ? '—' : populationValue(row)}</td>}
+            {!isCount && <td className="num">{perDay ? row.eligible_count?.toLocaleString() ?? '—'
+              : unavailableExportRate(row) ? '—' : populationValue(row)}</td>}
+            {perDay && <td className="num">{row.denominator_count?.toLocaleString() ?? '—'}</td>}
           </tr>
         );
       }}

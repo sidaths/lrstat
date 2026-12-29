@@ -3,7 +3,7 @@ import { activityDateSummary } from '../lib/dateFilters';
 import { formatChartDataSummary, heatmapDisplayAxes } from '../lib/chartOptions';
 import { hasAlphabeticOrder } from '../lib/explorerOptions';
 import { EDIT_TIME_UNAVAILABLE, editTimeNote } from '../lib/metricPresentation';
-import { ACTIVITIES, eventType, isActivityMetric, isEditTimeMetric } from '../lib/metrics';
+import { ACTIVITIES, eventType, isActivityMetric, isEditTimeMetric, METRIC_DEFINITIONS } from '../lib/metrics';
 import {
   canLimitExplorerCategories, isMapChart, minimumRateGroupSize, supportsUnratedExclusion,
   usesSeparateExplorerCategoryLimit,
@@ -47,6 +47,7 @@ function measurementNote(config: ExplorerChartConfig, filters: GlobalFilters): s
   }
   if (config.metric === 'recorded_export_rate') return 'Presence of a recorded last export date';
   if (config.metric === 'median_file_size_mb') return 'One recorded measurement per source file';
+  if (METRIC_DEFINITIONS[config.metric]?.kind === 'per_day') return 'Based on matching entries with valid capture dates';
 }
 
 function measurementMessage(config: ExplorerChartConfig, empty: boolean, noValues: boolean) {
@@ -58,6 +59,9 @@ function measurementMessage(config: ExplorerChartConfig, empty: boolean, noValue
   if (empty && config.metric === 'develop_actions') return 'No matching dated Develop actions for this selection.';
   if (config.metric === 'recorded_export_rate' && noValues && !empty) {
     return 'Export metadata is unavailable in this snapshot. Reimport the Lightroom catalog to refresh it.';
+  }
+  if (METRIC_DEFINITIONS[config.metric]?.kind === 'per_day' && noValues && !empty) {
+    return 'No matching entries have a valid capture date';
   }
   if (config.metric === 'median_file_size_mb' && noValues && !empty) return 'No recorded source file sizes for this selection.';
   if (isEditTimeMetric(config.metric) && noValues && !empty) {

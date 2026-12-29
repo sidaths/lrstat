@@ -321,6 +321,10 @@ export const METRIC_GROUPS: SelectOptionGroup<MetricKey>[] = [
       metricOption('pct', ['% of total', 'percent', 'share', 'ratio']),
       metricOption('cumulative', ['running total', 'growth']),
       metricOption('distinct_days', ['active days', 'calendar']),
+      {
+        ...metricOption('photos_per_shooting_day', ['active days', 'pace', 'daily', 'videos', 'items']),
+        description: 'Matching dated entries divided by the number of capture dates they cover',
+      },
       metricOption('total_megapixels', ['resolution', 'pixels']),
       {
         ...metricOption('total_file_size_mb', ['storage', 'bytes', 'disk', 'total']),
@@ -338,6 +342,14 @@ export const METRIC_GROUPS: SelectOptionGroup<MetricKey>[] = [
     options: [
       metricOption('pick_count', ['flags', 'picked', 'picks', 'total']),
       metricOption('reject_count', ['flags', 'rejected', 'rejects', 'total']),
+      {
+        ...metricOption('picks_per_shooting_day', ['active days', 'picked', 'daily']),
+        description: 'Matching dated picks divided by all matching capture dates',
+      },
+      {
+        ...metricOption('flag_coverage', ['flagged', 'picked', 'rejected', 'unflagged']),
+        description: 'Share of matching entries flagged Picked or Rejected',
+      },
       metricOption('pick_rate', ['flag', 'picked', 'selection']),
       metricOption('rated_3_plus_rate', ['stars', 'rating', 'rate']),
       {
