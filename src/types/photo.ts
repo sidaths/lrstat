@@ -321,6 +321,9 @@ export interface ExplorerViewConfig {
   yDim: DimensionKey; // used when chartType === 'heatmap'
   breakdownDim: DimensionKey | 'none';
   metric: MetricKey;
+  // Explicit metric columns of a standalone table, in display order.
+  // The ranking metric is included even when it is not the first column.
+  tableColumns?: MetricKey[];
   // Keep the original single key for saved views and links.
   developTool?: string;
   developTools?: string[];

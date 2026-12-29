@@ -31,6 +31,7 @@ import { normalizeLensProfiles } from './lensProfiles';
 import { isMedianChoice } from './medianRules';
 import { parseThemePreference, WORKSPACE_STORAGE_KEY } from './theme';
 import { filterKey, readSelectionFilters } from './urlState';
+import { validTableColumns } from './tableColumns';
 
 // This schema changed independently of board preferences.
 export const CLEANUP_RULES_VERSION = 4;
@@ -91,6 +92,10 @@ function validStoredCalendarBreakdowns(value: unknown): boolean {
 function readView(raw: unknown, mode: 'restore' | 'import'): ExplorerViewConfig | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const { calendarBreakdown: legacyBreakdown, ...config } = raw as ExplorerViewConfig & { calendarBreakdown?: unknown };
+  if (config.tableColumns !== undefined && !validTableColumns(config, config.tableColumns)) {
+    if (mode === 'import') return null;
+    delete config.tableColumns;
+  }
   if (config.colorScale !== undefined && config.colorScale !== 'adaptive' && config.colorScale !== 'linear' &&
       !(config.chartType === 'world_map' && config.colorScale === 'log')) {
     if (mode === 'import') return null;

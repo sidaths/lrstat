@@ -6,6 +6,7 @@ import { validActivityRange } from './dateFilters';
 import { selectedDevelopTools } from './developToolSelection';
 import { isMedianChoice } from './medianRules';
 import { ACTIVITIES, eventType, isActivityMetric, isCountMetric, METRIC_DEFINITIONS, metricSortOrder, type CullingRate } from './metrics';
+import { tableMetricCapacity, validTableColumns } from './tableColumns';
 
 export function supportsBreakdown(chart: ChartKind): boolean {
   return !['pie', 'treemap', 'world_map', 'gps_clusters', 'scatter', 'heatmap', 'calendar'].includes(chart);
@@ -23,6 +24,10 @@ export function validCalendarBreakdown(activity: ActivityType, value: unknown): 
 
 export const DEFAULT_GROUP_SIZE = 50;
 export const MAX_GROUP_SIZE = 1_000_000;
+export function defaultExplorerGroupSize(config: Pick<ExplorerChartConfig, 'chartType' | 'tableColumns'>): number {
+  return config.chartType === 'table' && config.tableColumns ? 1 : DEFAULT_GROUP_SIZE;
+}
+
 export function validGroupSize(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 && value <= MAX_GROUP_SIZE;
 }
@@ -130,6 +135,9 @@ export function chartIssue(config: ExplorerChartConfig): string | null {
   }
   const problem = metricIssue(config, config.metric);
   if (problem) return problem;
+  if (config.tableColumns !== undefined && !validTableColumns(config, config.tableColumns)) {
+    return 'Choose supported table columns within the column limit.';
+  }
   if ((xDim === 'develop_tool' || second === 'develop_tool') && config.metric !== 'develop_actions') {
     return 'Choose Develop Actions to group by Develop Tool.';
   }
@@ -287,6 +295,11 @@ export function normalizeExplorerView(config: ExplorerChartConfig): ExplorerChar
     };
   }
   const next = { ...config };
+  if (next.tableColumns && next.breakdownDim === next.xDim) {
+    next.breakdownDim = 'none';
+    delete next.showUnknownBreakdown;
+  }
+  if (!validTableColumns(next, next.tableColumns)) delete next.tableColumns;
   if (!supportsUnratedExclusion(next)) {
     delete next.excludeUnrated;
     delete next.showExcludeUnrated;
@@ -302,7 +315,7 @@ export function normalizeExplorerView(config: ExplorerChartConfig): ExplorerChar
   delete next.developTools;
   if (tools.length === 1) next.developTool = tools[0];
   if (tools.length > 1) next.developTools = [...tools];
-  if (supportsGroupSize(next)) next.minGroupSize ??= DEFAULT_GROUP_SIZE;
+  if (supportsGroupSize(next)) next.minGroupSize ??= defaultExplorerGroupSize(next);
   else {
     delete next.minGroupSize;
     delete next.showThreshold;
@@ -388,6 +401,9 @@ export function editExplorer(
   config: ExplorerChartConfig, patch: Partial<ExplorerChartConfig>
 ): ExplorerChartConfig {
   const updated = { ...config, ...patch };
+  if (config.tableColumns && config.breakdownDim === config.xDim && !Object.hasOwn(patch, 'breakdownDim')) {
+    updated.breakdownDim = 'none';
+  }
   if (patch.chartType && patch.chartType !== config.chartType && patch.metric === undefined &&
       (METRIC_DEFINITIONS[config.metric]?.kind === 'date' || config.metric === 'median_first_export_days') &&
       metricIssue(updated, config.metric)) {
@@ -539,6 +555,13 @@ export function editExplorer(
         updated.topPercentile = yearLimit?.xTopPercentile;
       }
     }
+  }
+  if (updated.chartType === 'table' && config.tableColumns && !Object.hasOwn(patch, 'tableColumns')) {
+    const columns = config.tableColumns.includes(updated.metric) ? config.tableColumns
+      : config.tableColumns.map(metric => metric === config.metric ? updated.metric : metric);
+    // Keep the ranking metric when changing to a narrower table grouping.
+    const remaining = columns.filter(metric => metric !== updated.metric).slice(0, tableMetricCapacity(updated) - 1);
+    updated.tableColumns = columns.filter(metric => metric === updated.metric || remaining.includes(metric));
   }
   return configureExplorer(updated);
 }

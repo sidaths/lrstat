@@ -12,7 +12,7 @@ import {
   CHART_TYPES, CROP_METRICS, DEFAULT_EXPLORER_CONFIG, READABLE_DIMENSIONS, METRICS, SORT_ORDERS,
 } from './explorerOptions';
 import {
-  canOrderExplorerSeries, configureExplorer, explorerLimitTarget, SERIES_ORDERS,
+  canOrderExplorerSeries, configureExplorer, defaultExplorerGroupSize, explorerLimitTarget, SERIES_ORDERS,
   DEFAULT_GROUP_SIZE, supportsBreakdown, supportsGroupSize, supportsUnratedExclusion,
   usesSeparateExplorerCategoryLimit, validCalendarBreakdown, validGroupSize, validHeatmapLimit,
 } from './explorerRules';
@@ -23,6 +23,7 @@ import {
 } from './dateFilters';
 import { isMedianChoice } from './medianRules';
 import { isActivityMetric, type CullingRate } from './metrics';
+import { validTableColumns } from './tableColumns';
 
 export const TAB_TITLES = {
   overview: BUILT_IN_DASHBOARDS.overview.title, gear: BUILT_IN_DASHBOARDS.gear.title, travel: BUILT_IN_DASHBOARDS.travel.title,
@@ -250,7 +251,8 @@ function writeExplorerFields(q: Writer, c: ExplorerViewConfig, prefix: ExplorerV
     q.set(`${prefix}.ym`, y);
   }
   if (supportsGroupSize(c) && (c.minGroupSize === undefined || validGroupSize(c.minGroupSize))) {
-    q.set(`${prefix}.min`, String(c.minGroupSize ?? DEFAULT_GROUP_SIZE), String(DEFAULT_GROUP_SIZE));
+    const defaultSize = defaultExplorerGroupSize(c);
+    q.set(`${prefix}.min`, String(c.minGroupSize ?? defaultSize), String(defaultSize));
     if (c.showThreshold) q.set(`${prefix}.showmin`, '1');
   }
   if (c.chartType === 'scatter') {
@@ -275,6 +277,7 @@ function writeExplorerFields(q: Writer, c: ExplorerViewConfig, prefix: ExplorerV
   }
   const metric = linkMetrics.includes(c.metric) ? c.metric : markUnavailable ? unavailableMetric : null;
   q.set(`${prefix}.m`, metric, d.metric);
+  if (validTableColumns(c, c.tableColumns)) q.set(`${prefix}.cols`, c.tableColumns.join(','));
   if (metric === 'develop_actions') {
     const tools = selectedDevelopTools(c);
     if (tools.length === 1) q.set(`${prefix}.tool`, tools[0]);
@@ -608,6 +611,11 @@ function readExplorerView(q: Reader, prefix: ExplorerViewPrefix): ExplorerViewCo
   }
   // Preserve the existing explanation for legacy saved charts opened in Explorer.
   c.metric = q.choice(`${prefix}.m`, readableMetrics, c.metric);
+  const columns = q.one(`${prefix}.cols`)?.split(',');
+  if (columns) {
+    if (validTableColumns(c, columns)) c.tableColumns = columns;
+    else q.warning = true;
+  }
   if (supportsUnratedExclusion(c)) {
     if (q.flag(`${prefix}.rated`)) c.excludeUnrated = true;
     if (q.flag(`${prefix}.showrated`)) c.showExcludeUnrated = true;
@@ -626,7 +634,7 @@ function readExplorerView(q: Reader, prefix: ExplorerViewPrefix): ExplorerViewCo
     }
   }
   if (supportsGroupSize(c)) {
-    c.minGroupSize = readMinimumGroupSize(q, `${prefix}.min`) ?? DEFAULT_GROUP_SIZE;
+    c.minGroupSize = readMinimumGroupSize(q, `${prefix}.min`) ?? defaultExplorerGroupSize(c);
     if (q.flag(`${prefix}.showmin`)) c.showThreshold = true;
   }
   if (c.chartType === 'scatter') {
