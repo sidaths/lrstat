@@ -2019,6 +2019,9 @@ export function buildExplorerTablePageQuery(
       return [`contains(lower(${expr}), lower(${sqlQuote(filter.trim())}))`];
     }
     if (filter === '—') return [`(${expr}) IS NULL`];
+    if (id === 'metric' && METRIC_DEFINITIONS[config.metric].kind === 'date') {
+      return [`contains(CAST(DATE '1970-01-01' + ${expr}::INTEGER AS VARCHAR), ${sqlQuote(filter.trim())})`];
+    }
     const comparison = parseChartNumber(filter, id === 'metric' ? METRIC_DEFINITIONS[config.metric].unit : undefined);
     if (!comparison) return ['FALSE'];
     if (comparison.bounds) {

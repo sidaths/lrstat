@@ -80,6 +80,7 @@ export function metricIssue(
   }
   if (!Object.hasOwn(METRIC_DEFINITIONS, metric)) return 'Choose a supported metric in Explorer.';
   const { kind } = METRIC_DEFINITIONS[metric];
+  if (kind === 'date' && chartType !== 'table') return 'Choose Data Table to display a date for each group.';
   if (chartType === 'gps_clusters') return metric === 'count' ? null : 'GPS clusters show counts only.';
   if (isActivityMetric(metric) && (chartType === 'scatter' || chartType === 'world_map')) {
     return 'Choose a bar, line, area, heatmap, pie, treemap or table for recorded activity.';
@@ -375,6 +376,12 @@ export function editExplorer(
   config: ExplorerChartConfig, patch: Partial<ExplorerChartConfig>
 ): ExplorerChartConfig {
   const updated = { ...config, ...patch };
+  if (config.metric === 'most_recent_use' && patch.chartType && patch.chartType !== config.chartType && !patch.metric) {
+    updated.metric = 'count';
+  }
+  if (patch.metric === 'most_recent_use' && config.metric !== patch.metric && patch.sortOrder === undefined) {
+    updated.sortOrder = 'metric_desc';
+  }
   if (config.chartType === 'calendar' && updated.chartType === 'calendar' &&
       config.calendarMetric === updated.calendarMetric &&
       (config.activityRange?.from !== updated.activityRange?.from || config.activityRange?.to !== updated.activityRange?.to)) {
@@ -432,9 +439,10 @@ export function editExplorer(
     if (updated.chartType === 'stacked_hbar_100' || updated.chartType === 'stacked_hbar') updated.chartType = 'hbar';
   }
   // A Top N by photo count should re-rank by picks or rejects when selected.
-  // For rates and measurements preserve the existing frequency sort instead.
+  // Date metrics use their own default. Rates and measurements keep frequency.
+  const nextKind = METRIC_DEFINITIONS[updated.metric]?.kind;
   if (updated.metric !== config.metric && (config.metric === 'count' || config.metric === 'pct') &&
-      METRIC_DEFINITIONS[updated.metric]?.kind !== 'filtered_count') {
+      nextKind !== 'filtered_count' && nextKind !== 'date') {
     if (patch.sortOrder === undefined) {
       if (config.sortOrder === 'metric_desc') updated.sortOrder = 'frequency_desc';
       if (config.sortOrder === 'metric_asc') updated.sortOrder = 'frequency_asc';

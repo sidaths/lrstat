@@ -1,4 +1,5 @@
 import type { ActivityType, MediaFilter, MetricKey, SortOrder } from '../types/photo';
+import { formatActivityMedianDate } from './dateFilters';
 
 // Both culling proportions use every row in the group, including unrated
 // entries and rejected photos. Overview also needs the unscaled numerators.
@@ -11,7 +12,7 @@ export type CullingRate = keyof typeof CULLING_RATES;
 type MetricDefinition = {
   label: string;
   compactLabel?: string;
-  unit: 'entries' | 'days' | '/day' | '%' | 'ISO' | 'mm' | 'f/' | '×' | 'MP' | 'MB' | 's';
+  unit: 'entries' | 'days' | '/day' | 'date' | '%' | 'ISO' | 'mm' | 'f/' | '×' | 'MP' | 'MB' | 's';
   aggregateSql: string;
   rankSql?: string;
   rowCountSql?: string;
@@ -24,7 +25,7 @@ type MetricDefinition = {
   // measurement also supplies exactly one raw column for a Y median.
   | { kind: 'measurement'; inputs: readonly [string]; medianLabel: string }
   | { kind: 'filtered_count'; inputs: readonly [string]; plural: string }
-  | { kind: 'count' | 'share' | 'running' | 'rate' | 'per_day' | 'distinct' | 'sum'; inputs: readonly string[] }
+  | { kind: 'count' | 'share' | 'running' | 'rate' | 'per_day' | 'distinct' | 'sum' | 'date'; inputs: readonly string[] }
 );
 
 // Round once in hundredths of a percent. Scaling after division can move
@@ -194,6 +195,11 @@ export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
     aggregateSql: `CAST(${shootingDays} AS DOUBLE)`,
   },
   photos_per_shooting_day: perShootingDay('Photos per Shooting Day', ['capture_date'], 'COUNT(capture_date)'),
+  most_recent_use: {
+    label: 'Most Recent Use', kind: 'date', unit: 'date', inputs: ['capture_date'],
+    aggregateSql: "DATEDIFF('day', DATE '1970-01-01', MAX(capture_date))",
+    eligibleCountSql: 'COUNT(capture_date)',
+  },
   total_megapixels: {
     label: 'Total Megapixels (MP)', kind: 'sum', unit: 'MP',
     inputs: ['megapixels'], aggregateSql: 'SUM(megapixels)', decimalPlaces: 1,
@@ -334,9 +340,10 @@ export function metricSuffix(metric: MetricKey): string {
   return unit === '%' ? '%' : '';
 }
 
-// Tables put units in column headings. CSV must keep the underlying numeric
-// value, even for percentages, and distinguish a missing measurement from 0.
-export function formatMetricCell(value: number | null, target: 'table' | 'csv'): string {
+// Both outputs distinguish missing measurements from zero. Dates use the
+// same ISO representation in the table and CSV, with epoch days for sorting.
+export function formatMetricCell(value: number | null, target: 'table' | 'csv', metric?: MetricKey): string {
   if (value === null) return target === 'csv' ? '' : '—';
+  if (metric === 'most_recent_use') return formatActivityMedianDate(value);
   return target === 'csv' ? String(value) : value.toLocaleString();
 }

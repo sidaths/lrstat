@@ -48,11 +48,12 @@ export function ExplorerTable({
   const countShare = isCountMetric(config.metric) && config.chartType.endsWith('_100');
   const isCount = metric?.kind === 'count' && !countShare;
   const perDay = metric?.kind === 'per_day';
+  const isDate = metric?.kind === 'date';
   const editTime = isEditTimeMetric(config.metric);
   const formatValue = editTime ? formatEditTimeValue : metric?.unit === 'MB' ? formatStorageMb
-    : (value: number | null) => formatMetricCell(value, 'table');
+    : (value: number | null) => formatMetricCell(value, 'table', config.metric);
   const seriesDimension = config.chartType === 'heatmap' ? config.yDim : config.breakdownDim;
-  const includeSeries = showSeries && (!editTime || (seriesDimension !== 'none' && seriesDimension !== config.xDim));
+  const includeSeries = showSeries && (!(editTime || isDate) || (seriesDimension !== 'none' && seriesDimension !== config.xDim));
   const seriesLabel = seriesDimension === 'none' ? 'Series' : dimensionLabel(seriesDimension, config.metric);
   const valueLabel = metricLabel(config, media);
   const populationLabel = countLabel(config, media);
@@ -62,9 +63,13 @@ export function ExplorerTable({
     dimensionColumn('category', dimensionLabel(config.xDim, config.metric), config.xDim, row => row.x_val),
     ...(includeSeries ? [dimensionColumn<ExplorerRow>('series', seriesLabel, seriesDimension, row => row.series_val)] : []),
     {
-      id: 'metric', label: valueLabel, numeric: true,
+      id: 'metric', label: valueLabel, numeric: !isDate,
       shortLabel: valueLabel === COUNT_LABELS[media] ? noun : undefined,
-      unit: countShare ? '%' : metric?.unit, value: row => row.metric_val,
+      unit: countShare ? '%' : metric?.unit, value: row => isDate ? formatValue(row.metric_val) : row.metric_val,
+      ...(isDate && {
+        order: (row: ExplorerRow) => row.metric_val,
+        filterHint: 'Enter a date or part of a date, such as 2025-09. Enter — for missing dates.',
+      }),
       filterValue: config.metric === 'total_file_size_mb'
         ? row => row.metric_val === null ? null : Number(fileSizeFilter.format(row.metric_val)) : undefined,
     },

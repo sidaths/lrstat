@@ -325,6 +325,10 @@ export const METRIC_GROUPS: SelectOptionGroup<MetricKey>[] = [
         ...metricOption('photos_per_shooting_day', ['active days', 'pace', 'daily', 'videos', 'items']),
         description: 'Matching dated entries divided by the number of capture dates they cover',
       },
+      {
+        ...metricOption('most_recent_use', ['last used', 'latest capture', 'recency', 'date']),
+        description: 'Latest valid camera-local capture date in each group',
+      },
       metricOption('total_megapixels', ['resolution', 'pixels']),
       {
         ...metricOption('total_file_size_mb', ['storage', 'bytes', 'disk', 'total']),

@@ -107,6 +107,7 @@ export function countLabel(config: Context, media: MediaFilter) {
   if (config.metric === 'photos_per_shooting_day') return `Dated ${capitalize(countUnit(config, media))}`;
   if (config.metric === 'recorded_export_rate') return 'With recorded export';
   if (config.metric === 'median_file_size_mb') return 'Source files measured';
+  if (kind === 'date') return `Dated ${countUnit(config, media)}`;
   if (isEditTimeMetric(config.metric)) return `${capitalize(countUnit(config, media))} with an estimate`;
   if (kind === 'measurement' || kind === 'sum' || config.metric === 'total_file_size_mb') {
     return `${capitalize(countUnit(config, media))} measured`;

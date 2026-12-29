@@ -54,7 +54,7 @@ export function explorerCsv(config: ExplorerChartConfig, rows: readonly Explorer
     ...(editTime ? ['metric'] : []),
   ];
   return [header.join(','), ...rows.map(row => [
-    quote(row.x_val), quote(row.series_val), formatMetricCell(row.metric_val, 'csv'),
+    quote(row.x_val), quote(row.series_val), formatMetricCell(row.metric_val, 'csv', metric),
     row.row_count, unit, row.eligible_count,
     scope === 'group' && !(metric === 'recorded_export_rate' && row.metric_val === null)
       ? row.denominator_count ?? row.row_count : row.denominator_count, scope,

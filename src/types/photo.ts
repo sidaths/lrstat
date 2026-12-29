@@ -279,6 +279,7 @@ export type MetricKey =
   | 'avg_aperture_35mm'
   | 'avg_crop_factor'
   | 'distinct_days'
+  | 'most_recent_use'
   | 'total_file_size_mb'
   | 'median_file_size_mb'
   | 'total_edit_seconds'

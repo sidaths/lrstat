@@ -48,6 +48,7 @@ function measurementNote(config: ExplorerChartConfig, filters: GlobalFilters): s
   if (config.metric === 'recorded_export_rate') return 'Presence of a recorded last export date';
   if (config.metric === 'median_file_size_mb') return 'One recorded measurement per source file';
   if (METRIC_DEFINITIONS[config.metric]?.kind === 'per_day') return 'Based on matching entries with valid capture dates';
+  if (config.metric === 'most_recent_use') return 'Latest valid camera-local capture date in the current selection';
 }
 
 function measurementMessage(config: ExplorerChartConfig, empty: boolean, noValues: boolean) {
@@ -145,7 +146,7 @@ export function useExplorerPreview(config: ExplorerChartConfig, filters: GlobalF
   const limitNote = (limitedEditTime || limitedShootingDays) && !topCategories ? '' : data.limitNote;
   const summary = scatter ? [scatterSummary(config, rows, media), durationNote].filter(Boolean).join(' · ')
     : table ? `${pagination.total.toLocaleString()} rows` + (note && (minimum || ratedOnly || isActivityMetric(config.metric)
-      || durationNote) ? ` · ${note}` : '')
+      || durationNote || config.metric === 'most_recent_use') ? ` · ${note}` : '')
     : map || calendar ? '' : formatChartDataSummary(config, rows, heatCells, axes, topCategories)
       + (topCategories ? '' : limitNote) + (note ? ` · ${note}` : '');
   const suggestion = plotLimit && suggestPlotLimit(config, plotLimit.columns, plotLimit.rows);
