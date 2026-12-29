@@ -67,13 +67,26 @@ it('isolates one brand per selection even for identical model labels in differen
   const { engine, rawValueAudit, close } = await fixture();
   try {
     const other = { ...decision, id: 'other', cameraRaw: 'NIKON D700', brand: 'Brand B' };
-    await engine.applyCleanupRules(createDefaultCleanupRules(), [decision, other]);
+    const rules = createDefaultCleanupRules();
+    rules.lens.regexes.push({
+      id: 'reported', enabled: true, pattern: '^24\\.0-(70)\\.0 mm f/2\\.8$', replacement: 'Reported zoom \\1',
+    });
+    rules.lens.aliases.push({ id: 'reviewed', enabled: true, from: 'Reported zoom 70', to: 'Reviewed zoom' });
+    rules.lens.postRegexes!.push({
+      id: 'display', enabled: true, pattern: '^Reviewed zoom$', replacement: 'Current zoom',
+    });
+    await engine.applyCleanupRules(rules, [decision, other]);
     const facets = await engine.queryFilterOptions(defaults);
     const a = facets.lenses.find(l => l.brands.includes('Brand A'))!;
     const b = facets.lenses.find(l => l.brands.includes('Brand B'))!;
-    expect(a).toMatchObject({ count: 4 });
-    expect(b).toMatchObject({ count: 1 });
-    expect(a.value).not.toBe(b.value);
+    const model = 'Current zoom';
+    expect(a).toMatchObject({ value: model + ' · Brand A', count: 4 });
+    expect(b).toMatchObject({ value: model + ' · Brand B', count: 1 });
+    for (const { value } of [a, b]) {
+      expect(engine.filterSearchTerms.lenses.get(value)).toEqual(expect.arrayContaining([
+        raw, 'Reported zoom 70', 'Reviewed zoom',
+      ]));
+    }
     expect(await engine.queryFilterCount({ ...defaults, lenses: [a.value] })).toBe(4);
     expect(await engine.queryFilterCount({ ...defaults, lenses: [b.value] })).toBe(1);
     const mixed = { ...defaults, lenses: [a.value], lensBrands: ['Brand B'] };
@@ -101,7 +114,7 @@ it('isolates one brand per selection even for identical model labels in differen
     expect(options.lenses.find(l => l.value === b.value)?.count).toBe(1);
     expect(await engine.queryFilterCount(defaults)).toBe(13);
     const audit = rawValueAudit('lensBrand');
-    expect(audit.filter(r => r.raw_value === raw).map(r => r.cleaned_value).sort()).toEqual(['Brand A', 'Brand B']);
+    expect(audit.filter(r => r.raw_value === model).map(r => r.cleaned_value).sort()).toEqual(['Brand A', 'Brand B']);
     const chart = await engine.queryExplorer({
       chartType: 'table', xDim: 'lens', yDim: 'month', breakdownDim: 'lens_brand',
       metric: 'count', topN: 20, sortOrder: 'metric_desc', hideUnknown: false,
@@ -120,6 +133,8 @@ it('previews whole scopes, rejects overlap and restores saved rules on undo', as
     const choice = { ...decision, model: 'New', body: 'B1', from: '2022-01-01', to: '2022-12-31' };
     expect(await engine.previewLensDecisions([choice, decision])).toEqual([2, 5]);
     await engine.applyCleanupRules(rules, [choice]);
+    expect(engine.filterSearchTerms.lenses.get('New')).toContain('My lens');
+    expect(engine.filterSearchTerms.lensBrands.get('Brand A')).toContain('Old');
     const review = (await engine.queryLensReview()).filter(r => r.lensRaw === raw);
     expect(review).toContainEqual(expect.objectContaining({
       decisionId: 'choice', model: 'New', brand: 'Brand A', count: 2,
@@ -134,6 +149,7 @@ it('previews whole scopes, rejects overlap and restores saved rules on undo', as
       totalShots: 2, unknownLensBrands: 0, inferredLensBrands: 0,
     });
     await engine.applyCleanupRules(rules, [{ ...choice, enabled: false }]);
+    expect(engine.filterSearchTerms.lenses.has('New')).toBe(false);
     expect(await engine.queryFilterCount({ ...defaults, lensBrands: ['Old'] })).toBe(5);
     await engine.applyCleanupRules(rules, [{ ...choice, model: undefined, brand: undefined, unresolved: true }]);
     expect(await engine.queryFilterCount({ ...defaults, lensBrands: ['Old'] })).toBe(3);

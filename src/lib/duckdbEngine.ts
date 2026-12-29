@@ -72,6 +72,7 @@ import {
 import { FOCAL_LENGTH_BUCKET_ORDER, SENSOR_FORMAT_ORDER } from './exifFormat';
 import type { ExposureDistributionRow } from './exposureFacets';
 import { indexGearBrands, type GearBrandRow } from './gearBrands';
+import { indexFilterSearchTerms, indexLensSearchTerms, type LensSearchContext } from './filterSearchTerms';
 import { validateLensDecisions } from './lensProfiles';
 import type { LensBrandInput } from './lensBrandPreview';
 import { lensMetadataKey, resolveLensSpecs } from './lensMetadata';
@@ -86,7 +87,7 @@ import {
 } from './lensSpecsParser';
 import {
   canFormatBrand, groupLensReview, labelLenses, resolveLenses,
-  type LensContext, type LensBodyGroup, type LensLabelInput,
+  type LensBodyGroup, type LensLabelInput,
 } from './lensReview';
 
 export interface LensReviewInput extends LensBrandInput {
@@ -606,6 +607,8 @@ export class DuckDbEngine {
   private rawColumns = new Set<string>();
   private brandIndex = indexGearBrands([]);
   get gearBrands() { return this.brandIndex; }
+  private searchTerms = indexFilterSearchTerms();
+  get filterSearchTerms() { return this.searchTerms; }
   private countryNames: ReadonlySet<string> = new Set();
   get catalogCountries() { return this.countryNames; }
   private needs = buildCleanupNeeds();
@@ -765,6 +768,7 @@ export class DuckDbEngine {
       this.hasData = candidate.hasData;
       this.rawColumns = candidate.rawColumns;
       this.brandIndex = candidate.brandIndex;
+      this.searchTerms = candidate.searchTerms;
       this.countryNames = candidate.countryNames;
       this.needs = candidate.needs;
       this.lensLookup = candidate.lensLookup;
@@ -924,6 +928,7 @@ export class DuckDbEngine {
     this.hasData = false;
     this.rawColumns = new Set();
     this.brandIndex = indexGearBrands([]);
+    this.searchTerms = indexFilterSearchTerms();
     this.countryNames = new Set();
     this.needs = buildCleanupNeeds();
     this.lensLookup = undefined;
@@ -1018,16 +1023,16 @@ export class DuckDbEngine {
         await conn.query('DROP TABLE rename_filter_before');
       }
       const { identities, lensSpecsByKey } = lenses;
-      // Both lookups already cover the full snapshot, including undated
-      // items and copies excluded from facets. Reuse them instead of two
-      // full scans for brands. Only country labels need a distinct read.
+      // Reuse the distinct lookups for the whole snapshot, including
+      // undated items and copies excluded from facets.
       const brands = indexGearBrands([
         ...cameras.map(({ name, brand }): GearBrandRow => ({ kind: 'cameras', model: name, brand })),
         ...identities.map(({ chartName, brand }): GearBrandRow => ({ kind: 'lenses', model: chartName, brand })),
       ]);
-      const countries = await this.executeRows<Pick<CountryValue, 'raw' | 'name'>>(`
-        SELECT DISTINCT COALESCE(country_raw, '') AS raw, country AS name FROM photos_clean
+      const countries = await this.executeRows<Omit<CountryValue, 'count'>>(`
+        SELECT COALESCE(country_raw, '') AS raw, rx_val AS key, country AS name FROM ctry_map
       `, 'country:labels');
+      const searchTerms = indexFilterSearchTerms(cameras, countries, lenses.searchTerms);
       const needs = buildCleanupNeeds(cameras, identities.map(row => ({
         ...row, maker: row.beforeFormatting,
         specs: lensSpecsByKey.get(lensMetadataKey(row.cameraRaw, row.lensRaw, row.decisionId)),
@@ -1035,6 +1040,7 @@ export class DuckDbEngine {
       persist?.();
       await conn.query('COMMIT');
       this.brandIndex = brands;
+      this.searchTerms = searchTerms;
       this.countryNames = new Set(countries.map(country => country.name));
       this.needs = needs;
       this.lensLookup = lenses;
@@ -1126,7 +1132,7 @@ export class DuckDbEngine {
     overrides: readonly LensSpecOverride[], cameraMountsByRaw: ReadonlyMap<string, string>,
     lensDb: readonly LensReference[] | null, signature: string,
   ) {
-    const contexts = await this.executeRows<LensContext & { min_f: number | null; max_f: number | null }>(
+    const contexts = await this.executeRows<LensSearchContext & { min_f: number | null; max_f: number | null }>(
       buildLensContextSql(rules, decisions), 'lens:contexts',
     );
     const identities = await this.resolveLensLabels(
@@ -1176,7 +1182,8 @@ export class DuckDbEngine {
       });
       await conn.query(`INSERT INTO lens_map VALUES (${values.join('), (')})`);
     }
-    return { signature, lensDb, identities, lensSpecsByKey };
+    const searchTerms = indexLensSearchTerms(contexts, identities);
+    return { signature, lensDb, identities, lensSpecsByKey, searchTerms };
   }
 
   async exportCurrentParquet(embeddedMeta?: EmbeddedSnapshotMetadata | null): Promise<Uint8Array> {

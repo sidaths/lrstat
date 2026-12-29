@@ -15,6 +15,7 @@ import {
   type FilterDropdownValue,
   type FilterSectionConfig,
 } from '../lib/filterDropdownState';
+import type { FilterSearchTerms } from '../lib/filterSearchTerms';
 import { createDefaultFilters } from '../lib/catalogFilters';
 import {
   createDateFilters, formatDateFilter, formatIsoYear, yearSetFilter,
@@ -55,20 +56,24 @@ function gearPicker(
   brandOptions: FilterOptions['cameraBrands'],
   modelOptions: FilterOptions['cameras'],
   modelBrands: ModelBrands,
+  searchTerms: FilterSearchTerms,
   brands: string[],
   models: string[],
   excluded: string[],
   matchNone: boolean
 ) {
   const label = gear === 'camera' ? 'Camera Models' : 'Lens Models';
+  const fields = GEAR_FILTER_FIELDS[gear];
+  const brandTerms = searchTerms[fields.brands];
+  const modelTerms = searchTerms[fields.models];
   const sections: FilterSectionConfig[] = [
     {
       id: 'brands', kind: 'checkbox', gear: 'brand', label: 'Brands',
-      options: brandOptions.map(b => ({ ...b, label: b.value })),
+      options: brandOptions.map(b => ({ ...b, label: b.value, keywords: brandTerms.get(b.value) })),
     },
     {
       id: 'models', kind: 'checkbox', gear: 'model', label, modelBrands,
-      options: modelOptions.map(m => ({ ...m, label: m.value })),
+      options: modelOptions.map(m => ({ ...m, label: m.value, keywords: modelTerms.get(m.value) })),
     },
   ];
   const value: FilterDropdownValue = {
@@ -461,17 +466,17 @@ export function GlobalFilterBar({
   const lensSpecsSummary = describeLensSpecs(filters);
 
   // 4. A brand follows new catalog members. An explicit model list stays fixed.
-  const { gearBrands } = duckdbEngine;
+  const { gearBrands, filterSearchTerms } = duckdbEngine;
   const camera = useMemo(() => gearPicker(
-    'camera', options.cameraBrands, options.cameras, gearBrands.cameras, filters.cameraBrands,
+    'camera', options.cameraBrands, options.cameras, gearBrands.cameras, filterSearchTerms, filters.cameraBrands,
     filters.cameras, filters.excludedCameras, filters.camerasMatchNone
-  ), [options.cameraBrands, options.cameras, gearBrands.cameras, filters.cameraBrands,
+  ), [options.cameraBrands, options.cameras, gearBrands.cameras, filterSearchTerms, filters.cameraBrands,
     filters.cameras, filters.excludedCameras, filters.camerasMatchNone]);
 
   const lens = useMemo(() => gearPicker(
-    'lens', options.lensBrands, options.lenses, gearBrands.lenses, filters.lensBrands,
+    'lens', options.lensBrands, options.lenses, gearBrands.lenses, filterSearchTerms, filters.lensBrands,
     filters.lenses, filters.excludedLenses, filters.lensesMatchNone
-  ), [options.lensBrands, options.lenses, gearBrands.lenses, filters.lensBrands,
+  ), [options.lensBrands, options.lenses, gearBrands.lenses, filterSearchTerms, filters.lensBrands,
     filters.lenses, filters.excludedLenses, filters.lensesMatchNone]);
 
   const applyCameraDraft = (draft: FilterDropdownValue): GlobalFilters => {
@@ -499,9 +504,9 @@ export function GlobalFilterBar({
         label: 'Countries',
         unrestricted: { label: 'All countries' },
         options: options.countries.map((c) => ({
-          value: c.value,
+          ...c,
           label: c.value,
-          count: c.count,
+          keywords: filterSearchTerms.countries.get(c.value),
         })),
       },
       {
@@ -553,7 +558,7 @@ export function GlobalFilterBar({
       });
     }
     return secs;
-  }, [filters.locationBounds, options.countries, options.gpsCounts]);
+  }, [filterSearchTerms.countries, filters.locationBounds, options.countries, options.gpsCounts]);
 
   const locationValue = useMemo<FilterDropdownValue>(() => {
     const val: FilterDropdownValue = {

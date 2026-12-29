@@ -10,7 +10,7 @@ export interface FilterOptionItem {
   accessibleLabel?: string;
   group?: string;
   count?: number;
-  keywords?: string[];
+  keywords?: readonly string[];
   brands?: string[];
 }
 

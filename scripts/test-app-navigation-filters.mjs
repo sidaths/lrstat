@@ -685,6 +685,48 @@ test('the phone Exposure sheet reveals ISO ranges in numerical order', async t =
   assert.equal(await checkedZero.count(), 0);
 });
 
+test('camera cleanup names find one selectable and excludable camera model', async t => {
+  const sample = '#/overview?sample=1';
+  const page = await start(t, sample);
+  await total(page, '3,415');
+  const trigger = button(page, 'Camera Models: All cameras');
+  const picker = page.getByRole('dialog', { name: 'Camera Models filter' });
+  const search = picker.getByRole('textbox', { name: 'Search camera models options' });
+  const models = picker.getByRole('group', { name: 'Camera Models', exact: true });
+  const name = 'Sony α7R III';
+  const sony = countedCheckbox(models, name);
+  const parameters = () => new URLSearchParams(hash(page).split('?')[1]);
+
+  await trigger.click();
+  for (const term of ['ILCE-7RM3', 'Sony Alpha 7R III', 'Sony a7R III', name]) {
+    await search.fill(term);
+    await sony.waitFor();
+    assert.equal(await models.getByRole('checkbox').count(), 1, term);
+  }
+  await search.fill('ILCE-7RM3');
+  await button(models, 'Select shown').click();
+  assert.ok(await sony.isChecked());
+  await button(picker, 'Cancel').click();
+  assert.equal(hash(page), sample);
+
+  await trigger.click();
+  await search.fill('Sony a7R III');
+  await sony.waitFor();
+  await search.press('Enter');
+  await total(page, '603');
+  assert.deepEqual(parameters().getAll('cam'), [name]);
+  assert.equal(parameters().has('cbrand'), false);
+
+  await button(page, 'Reset camera models filter').click();
+  await trigger.click();
+  await search.fill('Sony Alpha 7R III');
+  await button(models, 'Exclude ' + name).click();
+  await button(picker, 'Apply').click();
+  await total(page, '2,812');
+  assert.equal(parameters().has('cam'), false);
+  assert.deepEqual(parameters().getAll('cam.exclude'), [name]);
+});
+
 test('clearing camera inclusions preserves explicit model exclusions', async t => {
   const page = await start(t, '#/overview?sample=1&cbrand=Canon&cam.exclude=Canon+EOS+5D+Mark+IV');
   const buttonForCamera = page.getByRole('button', { name: /^Camera Models: Canon/ });

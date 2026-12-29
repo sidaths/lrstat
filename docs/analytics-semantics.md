@@ -400,6 +400,10 @@ facet such as Media can therefore show more items in total than the selected
 view. Year choices span the available years independently of the selected
 range.
 
+Camera, lens, brand and country searches recognize spellings from the active catalog's cleanup stages. A recorded camera such as `ILCE-1` can match its database name `Sony Alpha 1`, its display name `Sony α1` or the keyboard spelling `Sony a1`. Merged spellings find one option with its full count. If a lens report has different identifications by camera, body or date, search can find each of the resulting labels. Enter, bulk selection, exclusions and links use the displayed values.
+
+Build [search terms](../src/lib/filterSearchTerms.ts) from distinct camera, lens and country lookups at cleanup time. Use DuckDB's actual initial replacement keys, exact names and formatting results, including lens names before identification or a personal decision. Keep earlier maker labels separate from model spellings so a model search cannot select the whole brand. Publish the index with the cleanup transaction and reuse it while typing. The index covers the current rules and recorded spellings. It excludes past edits, unused mappings, map region aliases and numeric crop overrides.
+
 **Dates** uses inclusive capture dates. The first click starts a range
 and pauses the matching count and Apply until the second click. Selecting
 the same day twice chooses that day. Selecting an earlier day second puts

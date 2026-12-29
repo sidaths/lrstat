@@ -284,10 +284,12 @@ SELECT
   p.camera_raw AS "cameraRaw",
   p.lens_raw AS "lensRaw",
   p.choice_id AS "decisionId",
+  lm.rx_val AS key,
+  lm.mid_lens AS mid,
   lm.lens AS model,
   ${forReview
-    ? `lm.rx_val AS key, lm.mid_lens AS mid, ${brand} AS "patternIndex", p.n AS count`
-    : `COALESCE(ab.to_val, ${brand}) AS brand, p.min_f, p.max_f`}
+    ? `${brand} AS "patternIndex", p.n AS count`
+    : `${brand} AS "brandPattern", COALESCE(ab.to_val, "brandPattern") AS brand, p.min_f, p.max_f`}
 FROM (${observed}) p
 JOIN lens_clean lm ON lm.lens_raw = p.lens_raw
 ${forReview
@@ -400,26 +402,28 @@ export function buildCleanupViewSql(
     'CASE WHEN p.aperture IS NOT NULL AND p.aperture > 0 AND cm_db.crop_factor IS NOT NULL AND cm_db.crop_factor > 0 THEN ROUND(p.aperture * cm_db.crop_factor, 2) ELSE NULL END';
 
   return `
-CREATE OR REPLACE TABLE photos_clean AS
+-- Keep the distinct country spellings for filter search and cleanup review.
+-- Reading this lookup avoids grouping the whole cleaned catalog again.
+CREATE OR REPLACE TEMP TABLE ctry_map AS
 WITH
   distinct_ctry AS (
     SELECT DISTINCT country_raw FROM photos_raw
   ),
   ctry_rx AS (
     SELECT country_raw, ${ctryRxExpr} AS rx_val FROM distinct_ctry
-  ),
-  ctry_map AS (
-    SELECT
-      c.country_raw,
-      CASE WHEN regexp_full_match(COALESCE(a.to_val, c.rx_val), '${missingPlace}', 'i')
-        THEN 'Unknown' ELSE COALESCE(a.to_val, c.rx_val) END AS country
-    FROM ctry_rx c
-    LEFT JOIN (
-      SELECT from_val, FIRST(to_val) AS to_val FROM alias_country GROUP BY from_val
-    ) a ON a.from_val = c.rx_val
-      AND NOT regexp_full_match(c.country_raw, '${missingPlace}', 'i')
-      AND NOT regexp_full_match(c.rx_val, '${missingPlace}', 'i')
-  ),
+  )
+SELECT c.country_raw, c.rx_val,
+  CASE WHEN regexp_full_match(COALESCE(a.to_val, c.rx_val), '${missingPlace}', 'i')
+    THEN 'Unknown' ELSE COALESCE(a.to_val, c.rx_val) END AS country
+FROM ctry_rx c
+LEFT JOIN (
+  SELECT from_val, FIRST(to_val) AS to_val FROM alias_country GROUP BY from_val
+) a ON a.from_val = c.rx_val
+  AND NOT regexp_full_match(c.country_raw, '${missingPlace}', 'i')
+  AND NOT regexp_full_match(c.rx_val, '${missingPlace}', 'i');
+
+CREATE OR REPLACE TABLE photos_clean AS
+WITH
   ${validatedCaptureSql()},
   enriched AS (
 SELECT

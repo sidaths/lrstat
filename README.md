@@ -112,6 +112,8 @@ workspace** and load it the same way.
 
 Choose one or more shoots under **Media → Shoots / Folders**. To filter videos by extension, choose **Videos only** or **Photos + Videos** and select formats such as MP4 or MOV. **Ratings & Tags** lets you select several keywords along with a collection, ratings, flags and color labels. An item can match any selected keyword and any selected shoot. Search finds names beyond the first page. Selections from Travel and Culling appear in the same filters. [How LRStat counts these choices](docs/analytics-semantics.md#filter-options)
 
+Search **Camera Models**, **Lenses** and **Locations** by the recorded name, a name from Cleanup or the current label. For example, try `ILCE-7RM3`, `Sony Alpha 7R III` or `Sony a7R III` in the sample. All three find **Sony α7R III**. Selecting it includes every photo grouped under that name.
+
 In a picker with several groups, scroll up past the first group to reveal **Collapse all** and **Expand all**. Each action shows how many groups it controls.
 
 In **Lens Specs**, select one or more **Primary Focal Class (35mm equiv.)**
