@@ -63,7 +63,7 @@ export function supportsUnratedExclusion(config: ExplorerChartConfig): boolean {
 export const SERIES_ORDERS = ['frequency', 'dim_asc', 'dim_desc'] as const satisfies readonly SeriesOrder[];
 
 const cumulativeAxes = new Set<DimensionKey>([
-  'year', 'year_month', 'month', 'day_of_week', 'hour', 'rating', 'crop_factor',
+  'year', 'year_month', 'capture_date', 'month', 'day_of_week', 'hour', 'rating', 'crop_factor',
   'last_export_month', 'last_export_date',
   'sensor_format', 'focal_length_bucket', 'focal_length_35mm_bucket', 'iso_bucket',
   'shutter_bucket', 'aperture_bucket', 'aperture_35mm_bucket',
@@ -485,6 +485,32 @@ export function editExplorer(
       updated.topN = config.xTopN;
     } else {
       updated.topMode = 'all';
+    }
+  }
+  if (updated.xDim === 'capture_date' && config.xDim !== updated.xDim &&
+      (updated.chartType === 'bar' || updated.chartType === 'hbar' || updated.chartType.startsWith('stacked_')) &&
+      canLimitExplorerCategories(updated)) {
+    if (patch.sortOrder === undefined && config.sortOrder === DEFAULT_EXPLORER_CONFIG.sortOrder) {
+      updated.sortOrder = 'metric_desc';
+    }
+    const uncappedBreakdown = from === 'series' && config.xTopN === undefined && config.xTopMode !== 'percentile';
+    if (config.xDim === 'year' || !canLimitExplorerCategories(config) || uncappedBreakdown) {
+      // Start a day bar with a bounded result when changing from an
+      // uncapped category axis. Carry over an explicit annual limit.
+      const yearLimit = config.xDim === 'year' ? config : undefined;
+      const percentile = yearLimit?.xTopMode === 'percentile';
+      const count = yearLimit?.xTopN ?? DEFAULT_EXPLORER_CONFIG.topN;
+      if (usesSeparateExplorerCategoryLimit(updated)) {
+        if (!Object.hasOwn(patch, 'xTopN') && !Object.hasOwn(patch, 'xTopMode')) {
+          updated.xTopN = percentile ? undefined : count;
+          updated.xTopMode = percentile ? 'percentile' : undefined;
+          updated.xTopPercentile = yearLimit?.xTopPercentile;
+        }
+      } else if (patch.topMode === undefined && patch.topN === undefined) {
+        updated.topN = count;
+        updated.topMode = percentile ? 'percentile' : 'count';
+        updated.topPercentile = yearLimit?.xTopPercentile;
+      }
     }
   }
   return configureExplorer(updated);

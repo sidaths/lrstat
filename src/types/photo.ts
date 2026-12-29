@@ -185,6 +185,7 @@ export type ChartKind =
 export type DimensionKey =
   | 'year'
   | 'capture_year'
+  | 'capture_date'
   | 'year_month'
   | 'last_export_month'
   | 'last_export_date'

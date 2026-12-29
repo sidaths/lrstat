@@ -94,6 +94,10 @@ export const DIMENSION_GROUPS: SelectOptionGroup<DimensionKey>[] = [
     options: [
       { value: 'capture_year', label: 'Capture Year', description: 'Year the photo was taken on the camera clock' },
       {
+        value: 'capture_date', label: 'Capture Date', keywords: ['date', 'daily', 'shooting day', 'calendar'],
+        description: 'Day the photo was taken on the camera clock',
+      },
+      {
         value: 'last_export_month', label: 'Last Export Month (UTC)', keywords: ['monthly', 'output'],
         description: 'Year and month of the latest export recorded for each item',
       },
@@ -395,7 +399,9 @@ export function hasAlphabeticOrder(dimension: DimensionKey | 'none'): boolean {
 function dimensionLabels(dimension: DimensionKey | 'none') {
   if (hasAlphabeticOrder(dimension)) return ['Alphabetic A–Z', 'Alphabetic Z–A'];
   if (dimension === 'year' || dimension === 'capture_year' || dimension === 'year_month' ||
-      dimension === 'last_export_month' || dimension === 'last_export_date') return ['Oldest first', 'Newest first'];
+      dimension === 'capture_date' || dimension === 'last_export_month' || dimension === 'last_export_date') {
+    return ['Oldest first', 'Newest first'];
+  }
   return ['Ascending', 'Descending'];
 }
 

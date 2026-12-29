@@ -1016,6 +1016,7 @@ export function applyResponsiveHorizontalGrid(option: EChartsOption, containerWi
 const DIMENSION_COUNT_NOUNS: Record<DimensionKey, [string, string]> = {
   year: ['year', 'years'],
   capture_year: ['capture year', 'capture years'],
+  capture_date: ['shooting day', 'shooting days'],
   year_month: ['month', 'months'],
   last_export_month: ['export month', 'export months'],
   last_export_date: ['export date', 'export dates'],
@@ -2514,7 +2515,8 @@ const seriesLabelOrder = new Intl.Collator(undefined, { numeric: true, sensitivi
 export function defaultSeriesOrder(dimension: SeriesConfig['breakdownDim']) {
   if (!dimension || dimension === 'none') return 'frequency';
   return DEFAULT_BREAKDOWN_VALUE_ORDER[dimension] || dimension === 'year' || dimension === 'capture_year' || dimension === 'year_month' ||
-    dimension === 'last_export_month' || dimension === 'last_export_date' || dimension === 'hour' || dimension === 'process_version'
+    dimension === 'capture_date' || dimension === 'last_export_month' || dimension === 'last_export_date' ||
+    dimension === 'hour' || dimension === 'process_version'
     ? 'dim_asc' : 'frequency';
 }
 
@@ -2530,7 +2532,7 @@ export function naturalSeriesRank(dimension: SeriesConfig['breakdownDim']): ((na
   if (dimension === 'exposure_compensation_thirds' || dimension === 'nonzero_compensation_thirds') {
     return name => Number.isFinite(Number(name)) ? Number(name) : UNRANKED_SERIES;
   }
-  if (dimension === 'last_export_date') return name => {
+  if (dimension === 'capture_date' || dimension === 'last_export_date') return name => {
     const timestamp = Date.parse(name);
     return Number.isFinite(timestamp) ? timestamp : UNRANKED_SERIES;
   };
@@ -3061,7 +3063,7 @@ export function heatmapAxisLabels(
   // SQL rows arrive in X then Y order. The oldest capture can appear for
   // the first time in a much later edit, so sort the two axes independently.
   if (dimension === 'year' || dimension === 'capture_year' || dimension === 'year_month' ||
-      dimension === 'last_export_date' || dimension === 'last_export_month' || dimension === 'hour') {
+      dimension === 'capture_date' || dimension === 'last_export_date' || dimension === 'last_export_month' || dimension === 'hour') {
     const rank = naturalSeriesRank(dimension)!;
     labels.sort((a, b) => rank(a) - rank(b));
   }

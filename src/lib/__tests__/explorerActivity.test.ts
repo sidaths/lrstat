@@ -78,6 +78,14 @@ beforeAll(async () => {
   return catalog.close;
 });
 
+it('includes exports recorded on later dates under the source capture date', async () => {
+  const rows = await engine.queryExplorer({
+    ...annual, xDim: 'capture_date', sortOrder: 'metric_desc',
+    activityRange: { from: '2024-01-01', to: null },
+  }, selected);
+  expect(rows).toEqual([{ x_val: '2020-03-02', series_val: 'Total', metric_val: 3, row_count: 3 }]);
+});
+
 it.each(['bar', 'line', 'area', 'table', 'pie', 'treemap'] as const)(
   'sums repeated exports by UTC event year for %s while selecting photos by capture year', async chartType => {
     const config = { ...annual, chartType };

@@ -63,6 +63,16 @@ it('intersects exact dates and preserves the full precision of either bound', ()
     .toMatchObject({ yearFrom: 2024, yearTo: 2024, years: [] });
 });
 
+it('narrows a capture date only when it belongs to the current date selection', () => {
+  const chart = { xDim: 'capture_date' } as const;
+  const dates = [row('2024-02-29'), row('2024-02-28'), row('2024-03-07'), row('2023-02-29')];
+  expect([...points(dates, { dateFrom: '2024-02-29', dateTo: '2024-03-06' }, chart)!]).toMatchObject([
+    ['2024-02-29', { dateFrom: '2024-02-29', dateTo: '2024-02-29', yearFrom: null, yearTo: null, years: [] }],
+  ]);
+  expect(points(dates, { dateFrom: '2024-02-29', dateTo: '2024-02-29' }, chart)?.size).toBe(0);
+  expect(points(dates, { years: [2022, 2025] }, chart)?.size).toBe(0);
+});
+
 it('narrows saved Develop tools without broadening an existing edit filter', () => {
   const chart = { xDim: 'saved_develop_tool', chartType: 'table' } as const;
   const rows = [row('Global Exposure'), row('Local Texture'), row('Unknown')];

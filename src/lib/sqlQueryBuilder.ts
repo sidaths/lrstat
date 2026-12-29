@@ -837,6 +837,12 @@ export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val', activity 
   switch (dim) {
     case 'capture_year':
       return getDimensionSpec('year', alias);
+    case 'capture_date':
+      return {
+        selectExpr: 'capture_date::VARCHAR',
+        orderExpr: alias,
+        populationFilterExpr: 'capture_date IS NOT NULL',
+      };
     case 'year': {
       const year = activity ? 'YEAR(activity_time)' : 'year';
       return {

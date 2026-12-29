@@ -668,6 +668,8 @@ categories in the selected sort order. This lets dashboard cards, Explorer
 and its CSV use the same rows. Fixed axes such as hours and EXIF buckets
 have their own ordering and ignore the ranking control.
 
+**Capture Date** groups the filtered selection by validated local camera day, including when measuring Develop or Export activity. Each group requires a valid date even when the global selection includes undated items. Moving from an uncapped annual or split bar to Capture Date starts with ten days and ranks by the current metric when the previous sort was oldest first. The date and series limits stay independent with a breakdown. Top N in metric order chooses and displays days by that metric, using the earlier date to break ties. Cumulative Count uses every matching capture date in its running total. Selecting a day in a single-series Capture Date bar narrows the global date filter to that day.
+
 Changing a chart to Doughnut carries over the primary category limit and sort when the chart has an explicit category choice. Otherwise, it starts with the ten largest categories and groups the rest in Other. Category limits also work for fixed axes in a doughnut. Turn off **Group remaining categories in Other** to show only the selected categories. The legend, table and CSV use a distinct remainder label if the data already contain a category named Other. The remainder adds unrounded amounts of the displayed metric and preserves the count unit. For example, a photo with two omitted keywords contributes two keyword assignments. Existing doughnuts keep their saved selection.
 
 Choose the primary categories before ranking breakdown series. With cities

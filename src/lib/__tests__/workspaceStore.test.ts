@@ -327,6 +327,19 @@ it('restores and imports saved charts with separate primary category limits', ()
   expect(parseWorkspaceImport(json, createDefaultWorkspace()).dashboards[0].charts).toEqual(current.dashboards[0].charts);
 });
 
+it('keeps a saved capture date rank and limit when restoring or importing', () => {
+  const current = workspaceWithLegacyDashboard();
+  const [chart] = current.dashboards[0].charts;
+  chart.config = {
+    ...chart.config, chartType: 'hbar', xDim: 'capture_date', breakdownDim: 'none', metric: 'count',
+    sortOrder: 'metric_desc', topMode: 'count', topN: 7,
+  };
+  const json = JSON.stringify(current);
+  vi.stubGlobal('localStorage', { getItem: () => json });
+  expect(loadWorkspace().dashboards[0].charts[0].config).toEqual(chart.config);
+  expect(parseWorkspaceImport(json, createDefaultWorkspace()).dashboards[0].charts[0].config).toEqual(chart.config);
+});
+
 it.each([
   [{ xTopN: 0, topN: 1 }, { xTopN: 1, topN: 2 }],
   [{ xTopN: -25, topN: 80 }, { xTopN: 1, topN: 50 }],

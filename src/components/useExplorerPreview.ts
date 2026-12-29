@@ -135,13 +135,15 @@ export function useExplorerPreview(config: ExplorerChartConfig, filters: GlobalF
     'dataZoom' in option && option.dataZoom ? 'Browse the bars with the row controls, scrollbar or arrow keys' : undefined,
   ].filter(Boolean).join(' · ');
   const limitedEditTime = !!durationNote && topLimitReached && config.breakdownDim === 'none';
-  const topEditTime = limitedEditTime && config.sortOrder === 'metric_desc';
-  const limitNote = limitedEditTime && !topEditTime ? '' : data.limitNote;
+  const limitedShootingDays = config.xDim === 'capture_date' && topLimitReached;
+  const topCategories = (limitedEditTime || limitedShootingDays) && config.sortOrder === 'metric_desc'
+    || limitedShootingDays && config.sortOrder === 'frequency_desc';
+  const limitNote = (limitedEditTime || limitedShootingDays) && !topCategories ? '' : data.limitNote;
   const summary = scatter ? [scatterSummary(config, rows, media), durationNote].filter(Boolean).join(' · ')
     : table ? `${pagination.total.toLocaleString()} rows` + (note && (minimum || ratedOnly || isActivityMetric(config.metric)
       || durationNote) ? ` · ${note}` : '')
-    : map || calendar ? '' : formatChartDataSummary(config, rows, heatCells, axes, topEditTime)
-      + (topEditTime ? '' : limitNote) + (note ? ` · ${note}` : '');
+    : map || calendar ? '' : formatChartDataSummary(config, rows, heatCells, axes, topCategories)
+      + (topCategories ? '' : limitNote) + (note ? ` · ${note}` : '');
   const suggestion = plotLimit && suggestPlotLimit(config, plotLimit.columns, plotLimit.rows);
   return { ...data, limitNote, scatter, table, map, calendar, option, summary, emptyMessage, suggestion, measurementNote: note };
 }

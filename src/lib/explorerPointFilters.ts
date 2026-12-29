@@ -1,5 +1,5 @@
 import type { ExplorerChartConfig, GlobalFilters } from '../types/photo';
-import { createDateFilters, formatIsoYear, isDateFilterYear, resolveDatePreset } from './dateFilters';
+import { createDateFilters, formatIsoYear, isDateFilterYear, parseIsoDate, resolveDatePreset } from './dateFilters';
 import type { ExplorerRow } from './duckdbEngine';
 import { coveredByBrand, type GearBrands } from './gearBrands';
 import { isCullingRateStack } from './explorerRules';
@@ -24,6 +24,21 @@ function narrowToYear(filters: GlobalFilters, label: string): Partial<GlobalFilt
   return createDateFilters({ yearFrom: year, yearTo: year });
 }
 
+function narrowToDay(filters: GlobalFilters, label: string): Partial<GlobalFilters> | undefined {
+  const date = parseIsoDate(label);
+  if (!date) return undefined;
+  const year = date.getUTCFullYear();
+  const { dateFrom, dateTo } = filters.datePreset ? resolveDatePreset(filters.datePreset) : filters;
+  if (!filters.datePreset && filters.years.length > 0) {
+    if (!filters.years.includes(year)) return undefined;
+  } else {
+    if ((dateFrom ? label < dateFrom : filters.yearFrom !== null && year < filters.yearFrom) ||
+        (dateTo ? label > dateTo : filters.yearTo !== null && year > filters.yearTo)) return undefined;
+    if (label === dateFrom && label === dateTo) return undefined;
+  }
+  return createDateFilters({ dateFrom: label, dateTo: label });
+}
+
 export function explorerPointFilters(
   config: ExplorerChartConfig, rows: readonly ExplorerRow[], filters: GlobalFilters, brands: GearBrands,
 ): ReadonlyMap<string, Partial<GlobalFilters>> | undefined {
@@ -35,10 +50,10 @@ export function explorerPointFilters(
   // Annual rate stacks use the same gear population throughout. Other
   // segments and cumulative bars can represent a different population.
   if ((!rateStack && !singleSeries)
-    // A global year filter would narrow capture dates, not activity dates.
+    // Year follows the event clock. Capture Date always follows the camera clock.
     || (xDim === 'year' && isActivityMetric(metric))
     || METRIC_DEFINITIONS[metric]?.kind === 'running'
-    || (xDim !== 'camera' && xDim !== 'lens' && xDim !== 'year' && !savedTools)) return undefined;
+    || (xDim !== 'camera' && xDim !== 'lens' && xDim !== 'year' && xDim !== 'capture_date' && !savedTools)) return undefined;
   if (savedTools && (filters.editStatus !== 'all' || filters.editFeaturesMatchNone)) return undefined;
 
   const gear = xDim === 'lens' ? 'lenses' : 'cameras';
@@ -50,6 +65,9 @@ export function explorerPointFilters(
       || !name.trim() || name.trim().toLowerCase() === 'unknown' || name.includes('\0')) continue;
     if (xDim === 'year') {
       const patch = narrowToYear(filters, name);
+      if (patch) actions.set(name, patch);
+    } else if (xDim === 'capture_date') {
+      const patch = narrowToDay(filters, name);
       if (patch) actions.set(name, patch);
     } else if (xDim === 'saved_develop_tool') {
       const tool = savedToolsByLabel.get(name);

@@ -215,6 +215,8 @@ Presets match the subject you selected. Try
 **Focal Length and Picks** to compare how often you used each focal length
 with how often you flagged those photos as picks.
 
+For your busiest shooting days, choose **Bar (Vertical)** or **Bar (Horizontal)**, set **Primary Dimension** to **Capture Date**, then choose **Photo Count**, **Most frequent first** and **Top N**. Select a bar in a single-series chart to filter the catalog to that date. Use **Oldest first** or **Newest first** to browse dates in order.
+
 **Captures** uses the camera clock for capture axes. It offers item counts,
 photographic measurements, saved settings and lifetime edit time estimates.
 **Develop** uses the UTC time of each recorded tool action. **Exports**
