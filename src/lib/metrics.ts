@@ -145,6 +145,16 @@ export function isEditTimeMetric(metric: MetricKey): metric is keyof typeof edit
   return Object.hasOwn(editTimeMetrics, metric);
 }
 
+export const VALID_ISO_READING = 'iso > 0 AND isfinite(iso)';
+
+function isoQuantile(label: string, fraction: number): MetricDefinition {
+  return {
+    label, kind: 'measurement', unit: 'ISO', medianLabel: 'Median photo ISO', inputs: ['iso'],
+    aggregateSql: `QUANTILE_CONT(iso::DOUBLE, ${fraction}) FILTER (WHERE ${VALID_ISO_READING})`,
+    eligibleCountSql: `COUNT(*) FILTER (WHERE ${VALID_ISO_READING})`, decimalPlaces: 1,
+  };
+}
+
 export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
   cropped_count: {
     label: 'Cropped Count', plural: 'Crops', kind: 'filtered_count', unit: 'entries', inputs: ['is_cropped'],
@@ -219,6 +229,8 @@ export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
     medianLabel: 'Median photo ISO',
     inputs: ['iso'], aggregateSql: 'MEDIAN(iso)', decimalPlaces: 1,
   },
+  iso_p10: isoQuantile('ISO P10', 0.1),
+  iso_p90: isoQuantile('ISO P90', 0.9),
   avg_focal_length_35mm: {
     label: 'Average Focal Length (35mm)', compactLabel: 'Avg Focal Length (35mm)',
     medianLabel: 'Median photo focal length (35mm)',

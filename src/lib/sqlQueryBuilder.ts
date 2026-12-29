@@ -39,7 +39,7 @@ import { medianAxis } from './medianRules';
 import type { LensSource } from './lensReview';
 import {
   CROPPED_COUNT_SQL, CULLING_RATES, DEVELOP_TOOL_ACTION_BUCKETS, MEASURED_CROPS_SQL, METRIC_DEFINITIONS,
-  isActivityMetric, isCountMetric, metricSortOrder, metricSql, percentageSql, STANDARD_EDIT_GAP_SECONDS,
+  isActivityMetric, isCountMetric, metricSortOrder, metricSql, percentageSql, STANDARD_EDIT_GAP_SECONDS, VALID_ISO_READING,
 } from './metrics';
 import {
   APERTURE_BUCKET_ORDER,
@@ -1467,13 +1467,14 @@ remainder_label AS (
 function measurementMedianSql(
   input: string,
   source: string,
-  { bySeries, deduplicate }: { bySeries: boolean; deduplicate: boolean }
+  { bySeries, deduplicate, filter }: { bySeries: boolean; deduplicate: boolean; filter?: string }
 ): string {
   const key = bySeries ? 'series_val, ' : '';
   const readings = deduplicate
     ? `(SELECT DISTINCT ${key}id, ${input} FROM ${source})`
     : source;
-  return `SELECT ${key}MEDIAN(${input}) AS y_median FROM ${readings}${bySeries ? ' GROUP BY series_val' : ''}`;
+  const aggregate = `MEDIAN(${input})${filter ? ` FILTER (WHERE ${filter})` : ''}`;
+  return `SELECT ${key}${aggregate} AS y_median FROM ${readings}${bySeries ? ' GROUP BY series_val' : ''}`;
 }
 
 // Accumulate the stored event weights per UTC hour. The two middle ranks
@@ -1628,6 +1629,7 @@ export function buildExplorerQuery(
   const metricExpr = metricSql(config.metric);
   const reference = medianAxis(config);
   const measurement = reference === 'y' ? inputs[0] : undefined;
+  const measurementFilter = config.metric === 'iso_p10' || config.metric === 'iso_p90' ? VALID_ISO_READING : undefined;
   const activityMedian = activity && reference === 'x';
   const eligibleCount = eligibleCountSql(config.metric);
   const minimum = minimumRateGroupSize(config);
@@ -1778,7 +1780,7 @@ ORDER BY ${orderBy}
 `.trim();
     if (!measurement) return `${groups}${percentile}\n${cells}`.trim();
     const median = measurementMedianSql(measurement, medianSource, {
-      bySeries: false, deduplicate: !!xSpec.unnestColumn,
+      bySeries: false, deduplicate: !!xSpec.unnestColumn, filter: measurementFilter,
     });
     return `
 ${groups}${percentile},
@@ -1965,7 +1967,9 @@ ${ranked},
 displayed AS (${cells}
 ),
 medians AS (
-  ${measurementMedianSql(measurement, 'bucketed', { bySeries: true, deduplicate: repeatedReadings })}
+  ${measurementMedianSql(measurement, 'bucketed', {
+    bySeries: true, deduplicate: repeatedReadings, filter: measurementFilter,
+  })}
 )
 SELECT b.x_val, b.series_val, b.remainder_label, b.metric_val, b.row_count,
   b.eligible_count, m.y_median

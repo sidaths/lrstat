@@ -268,6 +268,8 @@ export type MetricKey =
   | 'edited_rate'
   | 'avg_iso'
   | 'median_iso'
+  | 'iso_p10'
+  | 'iso_p90'
   | 'avg_focal_length'
   | 'avg_focal_length_35mm'
   | 'avg_aperture'
