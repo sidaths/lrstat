@@ -369,6 +369,7 @@ export interface ExplorerRow extends PopulationCounts {
   denominator_y_count?: number;
   cropped_count?: number;
   measured_crops?: number;
+  negative_delay_count?: number;
   x_median?: number | null;
   y_median?: number | null;
 }
@@ -385,6 +386,7 @@ function explorerRow(row: ExplorerSqlRow): ExplorerRow {
     ...(row.remainder_label == null ? {} : { series_is_remainder: true }),
     metric_val: row.metric_val === null ? null : Number(row.metric_val),
     ...(row.x_median === undefined ? {} : { x_median: row.x_median === null ? null : Number(row.x_median) }),
+    ...(row.negative_delay_count == null ? {} : { negative_delay_count: Number(row.negative_delay_count) }),
     ...populationCounts(row),
   };
   if (row.metric_y_val !== undefined) {
@@ -1875,7 +1877,7 @@ export class DuckDbEngine {
     if (this.hasData) this.checkActivitySource(config);
     const rows = this.hasData
       ? await this.chartRows<ExplorerSqlRow & { total_rows: number }>(
-          buildExplorerTablePageQuery(config, filters, pageIndex, query), 'explorer:tablePage'
+          buildExplorerTablePageQuery(config, filters, pageIndex, query, this.rawColumns.has('activity_hours')), 'explorer:tablePage'
         )
       : [];
     return { rows: rows.map(explorerRow), totalRows: Number(rows[0]?.total_rows ?? 0) };
@@ -1887,7 +1889,7 @@ export class DuckDbEngine {
   ): Promise<ExplorerRow[]> {
     if (!this.hasData) return [];
     this.checkActivitySource(config);
-    const sql = buildExplorerQuery(config, filters);
+    const sql = buildExplorerQuery(config, filters, undefined, this.rawColumns.has('activity_hours'));
     const label = config.chartType === 'scatter' ? `explorer:scatter:${config.xDim}:${config.metric}×${config.yMetric ?? 'count'}`
       : `explorer:${config.xDim}${config.breakdownDim !== 'none' ? `×${config.breakdownDim}` : ''}:${config.metric}`;
     const medianSql = buildAreaExactMedianQuery(config, filters);

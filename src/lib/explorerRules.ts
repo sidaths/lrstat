@@ -81,6 +81,9 @@ export function metricIssue(
   if (!Object.hasOwn(METRIC_DEFINITIONS, metric)) return 'Choose a supported metric in Explorer.';
   const { kind } = METRIC_DEFINITIONS[metric];
   if (kind === 'date' && chartType !== 'table') return 'Choose Data Table to display a date for each group.';
+  if (metric === 'median_first_export_days' && !['bar', 'hbar', 'line', 'area', 'table'].includes(chartType)) {
+    return 'Choose a grouped bar, line, area or data table for export delays.';
+  }
   if (chartType === 'gps_clusters') return metric === 'count' ? null : 'GPS clusters show counts only.';
   if (isActivityMetric(metric) && (chartType === 'scatter' || chartType === 'world_map')) {
     return 'Choose a bar, line, area, heatmap, pie, treemap or table for recorded activity.';
@@ -379,7 +382,9 @@ export function editExplorer(
   config: ExplorerChartConfig, patch: Partial<ExplorerChartConfig>
 ): ExplorerChartConfig {
   const updated = { ...config, ...patch };
-  if (config.metric === 'most_recent_use' && patch.chartType && patch.chartType !== config.chartType && !patch.metric) {
+  if (patch.chartType && patch.chartType !== config.chartType && patch.metric === undefined &&
+      (METRIC_DEFINITIONS[config.metric]?.kind === 'date' || config.metric === 'median_first_export_days') &&
+      metricIssue(updated, config.metric)) {
     updated.metric = 'count';
   }
   if (patch.metric === 'most_recent_use' && config.metric !== patch.metric && patch.sortOrder === undefined) {

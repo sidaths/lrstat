@@ -364,6 +364,10 @@ export const METRIC_GROUPS: SelectOptionGroup<MetricKey>[] = [
         ...metricOption('recorded_export_rate', ['output', 'delivery', 'share']),
         description: 'Share of matching items with a recorded last export date',
       },
+      {
+        ...metricOption('median_first_export_days', ['turnaround', 'delivery', 'first export', 'median', 'delay']),
+        description: 'Median calendar days from camera-local capture to the earliest UTC export in retained history',
+      },
     ],
   },
   {

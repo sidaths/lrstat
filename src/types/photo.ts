@@ -266,6 +266,7 @@ export type MetricKey =
   | 'pick_rate'
   | 'rated_3_plus_rate'
   | 'recorded_export_rate'
+  | 'median_first_export_days'
   | 'export_events'
   | 'develop_actions'
   | 'edited_rate'

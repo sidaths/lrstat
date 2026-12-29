@@ -11,7 +11,7 @@ import { formatEditDuration } from './snapshotMeta';
 
 type Context = Pick<ExplorerChartConfig, 'chartType' | 'metric'> &
   Partial<Pick<ExplorerChartConfig, 'xDim' | 'breakdownDim' | 'yDim'>>;
-type Counts = Partial<PopulationCounts>;
+type Counts = Partial<PopulationCounts> & Pick<ExplorerRow, 'negative_delay_count'>;
 
 // These dimensions expand a list per photo. Two list dimensions form
 // every pair within that photo, independently of axis order.
@@ -47,6 +47,7 @@ export function countUnit(config: Context, media: MediaFilter) {
   if (isActivityMetric(config.metric)) return activityUnit(eventType(config.metric), media);
   if (config.metric === 'median_file_size_mb') return 'source files';
   if (config.metric === 'total_video_minutes') return membershipUnit(config) ?? 'videos';
+  if (config.metric === 'median_first_export_days') return activityUnit('captures', media);
   return membershipUnit(config) ?? activityUnit('captures', media);
 }
 
@@ -110,6 +111,7 @@ export function countLabel(config: Context, media: MediaFilter) {
   if (config.metric === 'median_file_size_mb') return 'Source files measured';
   if (kind === 'date') return `Dated ${countUnit(config, media)}`;
   if (config.metric === 'total_video_minutes') return 'With recorded duration';
+  if (config.metric === 'median_first_export_days') return 'With valid delay';
   if (isEditTimeMetric(config.metric)) return `${capitalize(countUnit(config, media))} with an estimate`;
   if (kind === 'measurement' || kind === 'sum' || config.metric === 'total_file_size_mb') {
     return `${capitalize(countUnit(config, media))} measured`;
@@ -185,6 +187,11 @@ export function populationValue(row: Counts) {
 // complete photographic measurements terse, but always identify memberships.
 export function populationDetail(config: Context, row: Counts, media: MediaFilter = 'photos') {
   if (row.row_count === undefined) return '';
+  if (config.metric === 'median_first_export_days') {
+    const excluded = row.negative_delay_count ?? 0;
+    const qualifier = excluded > 0 ? ` · ${excluded.toLocaleString()} excluded (export before capture)` : '';
+    return `${populationValue(row)} ${activityUnit('captures', media, row.row_count)} with a valid delay${qualifier}`;
+  }
   const measured = row.eligible_count !== undefined;
   // A perfect rate for a single shot is otherwise indistinguishable from
   // a perfect rate over an entire trip. Each group's row count is its base.

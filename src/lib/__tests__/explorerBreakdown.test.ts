@@ -80,6 +80,7 @@ describe('Explorer breakdown analytics', () => {
     const expected: Partial<Record<MetricKey, number | null>> = {
       count: 3, pct: 60, cumulative: 3, distinct_days: 3, total_megapixels: 72, total_file_size_mb: 36,
       median_file_size_mb: 12, recorded_export_rate: 0,
+      median_first_export_days: 59, // 5 January to 5 March, despite two exports in the same hour.
       total_video_minutes: 0.2,
       most_recent_use: Date.UTC(2022, 9, 10) / 86_400_000,
       photos_per_shooting_day: 1, picks_per_shooting_day: 0.67, flag_coverage: 66.67,

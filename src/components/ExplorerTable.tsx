@@ -50,10 +50,12 @@ export function ExplorerTable({
   const perDay = metric?.kind === 'per_day';
   const isDate = metric?.kind === 'date';
   const editTime = isEditTimeMetric(config.metric);
+  const exportDelay = config.metric === 'median_first_export_days';
   const formatValue = editTime ? formatEditTimeValue : metric?.unit === 'MB' ? formatStorageMb
     : (value: number | null) => formatMetricCell(value, 'table', config.metric);
   const seriesDimension = config.chartType === 'heatmap' ? config.yDim : config.breakdownDim;
-  const includeSeries = showSeries && (!(editTime || isDate) || (seriesDimension !== 'none' && seriesDimension !== config.xDim));
+  const includeSeries = showSeries && (!(editTime || isDate || exportDelay) ||
+    (seriesDimension !== 'none' && seriesDimension !== config.xDim));
   const seriesLabel = seriesDimension === 'none' ? 'Series' : dimensionLabel(seriesDimension, config.metric);
   const valueLabel = metricLabel(config, media);
   const populationLabel = countLabel(config, media);
@@ -83,6 +85,10 @@ export function ExplorerTable({
   if (perDay) columns.push({
     id: 'denominator', label: 'Shooting Days', numeric: true, value: row => row.denominator_count ?? null,
   });
+  if (exportDelay) columns.push({
+    id: 'negative_delay', label: 'Items with export before capture', shortLabel: 'Excluded',
+    numeric: true, value: row => row.negative_delay_count ?? 0,
+  });
 
   return (
     <ChartTable key={JSON.stringify([config.chartType, config.xDim, seriesDimension, config.metric, config.viewSwitch?.active, media])}
@@ -108,6 +114,7 @@ export function ExplorerTable({
             {!isCount && <td className="num">{perDay ? row.eligible_count?.toLocaleString() ?? '—'
               : unavailableExportRate(row) ? '—' : populationValue(row)}</td>}
             {perDay && <td className="num">{row.denominator_count?.toLocaleString() ?? '—'}</td>}
+            {exportDelay && <td className="num">{(row.negative_delay_count ?? 0).toLocaleString()}</td>}
           </tr>
         );
       }}

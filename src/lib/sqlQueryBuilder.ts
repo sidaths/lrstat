@@ -26,7 +26,7 @@ import type {
   SortOrder,
 } from '../types/photo';
 import { LOCATION_SOURCE_LABELS, OFFLINE_GPS_SOURCES } from '../types/photo';
-import { buildActivityEventSource } from './activityEventQuery';
+import { buildActivityEventSource, buildFirstExportDelaySource } from './activityEventQuery';
 import { atlasNames } from './atlasCountry';
 import { DEVELOP_TOOL_LABELS } from './developToolLabels';
 import { selectedDevelopTools } from './developToolSelection';
@@ -1254,10 +1254,11 @@ export function filteredPhotoSource(filters: GlobalFilters): string {
 
 function explorerSource(
   filters: GlobalFilters, metric: MetricKey, dims: DimensionKey[], tools: readonly string[], range?: ActivityDateRange,
-  padToolSeries = false,
+  padToolSeries = false, hasActivityHours = true,
 ): string {
   const photos = filteredPhotoSource(filters);
   if (metric === 'total_video_minutes') return `(SELECT * FROM ${photos} WHERE is_video)`;
+  if (metric === 'median_first_export_days') return buildFirstExportDelaySource(photos, hasActivityHours);
   if (!isActivityMetric(metric)) return photos;
 
   // The photo selection, including capture date, happens before expanding
@@ -1612,7 +1613,8 @@ ${limit}`.trim();
 export function buildExplorerQuery(
   config: ExplorerChartConfig,
   filters: GlobalFilters,
-  pageIndex?: number
+  pageIndex?: number,
+  hasActivityHours = true,
 ): string {
   // Paging applies to the final groups, after ranking, percentages and
   // running totals. Omitting the page gives CSV exactly the same ordering.
@@ -1630,7 +1632,7 @@ export function buildExplorerQuery(
     ? config.breakdownDim : undefined;
   const tools = selectedDevelopTools(config);
   const source = explorerSource(filters, config.metric, breakdown ? [config.xDim, breakdown] : [config.xDim],
-    tools, config.activityRange, breakdown === 'develop_tool');
+    tools, config.activityRange, breakdown === 'develop_tool', hasActivityHours);
   const xSpec = getDimensionSpec(config.xDim, 'x_val', activity);
   const { kind, inputs, rowCountSql = 'COUNT(*)', rateSampleSql = 'COUNT(*)' } = METRIC_DEFINITIONS[config.metric];
   const metricExpr = metricSql(config.metric);
@@ -1640,6 +1642,10 @@ export function buildExplorerQuery(
   const activityMedian = activity && reference === 'x';
   const eligibleCount = eligibleCountSql(config.metric);
   const groupDenominator = denominatorSql(config.metric);
+  const exportDelay = config.metric === 'median_first_export_days';
+  const negativeDelays = exportDelay
+    ? ', COUNT(*) FILTER (WHERE first_export_precedes_capture) AS negative_delay_count' : '';
+  const negativeDelayColumn = exportDelay ? ', negative_delay_count' : '';
   const minimum = minimumRateGroupSize(config);
   const rateStack = isCullingRateStack(config) ? CULLING_RATES[config.metric] : undefined;
   const isCumulative = kind === 'running';
@@ -1689,10 +1695,11 @@ export function buildExplorerQuery(
 
     // Keep the original readings available until the chart's category
     // order and limits have been applied. The normal query skips this CTE.
+    const uniqueDelays = exportDelay && !!xSpec.unnestColumn;
     const readingColumns = activityMedian ? 'activity_time, activity_count'
-      : measurement ? `${measurement}${xSpec.unnestColumn ? ', id' : ''}` : '';
+      : measurement || uniqueDelays ? `${inputs.join(', ')}${xSpec.unnestColumn ? ', id' : ''}` : '';
     const readings = readingColumns ? `readings AS (
-  SELECT ${xSpec.selectExpr} AS x_val, ${readingColumns}
+  SELECT ${uniqueDelays ? 'DISTINCT ' : ''}${xSpec.selectExpr} AS x_val, ${readingColumns}
   ${fromSql}
 ),
 ` : '';
@@ -1707,7 +1714,7 @@ WITH ${readings}agg AS (
   SELECT
     ${region ? 'MIN(country)' : readings ? 'x_val' : xSpec.selectExpr} AS x_val,
     ${usePieRemainder ? METRIC_DEFINITIONS[config.metric].aggregateSql : metricExpr} AS metric_val,
-    ${rowCountSql} AS row_count${eligibleCount}${groupDenominator}
+    ${rowCountSql} AS row_count${eligibleCount}${groupDenominator}${negativeDelays}
   ${readings ? 'FROM readings' : fromSql}
   GROUP BY ${region ?? '1'}${minimum ? `\n  HAVING ${rateSampleSql} >= ${minimum}` : ''}
 )`;
@@ -1769,7 +1776,7 @@ SELECT
   x_val,
   'Total' AS series_val,
   ${metricSelectExpr} AS metric_val,
-  row_count${eligibleCount ? ', eligible_count' : ''}${groupDenominator ? ', denominator_count' : denominatorSql(config.metric, totalCount)}${pageCount}
+  row_count${eligibleCount ? ', eligible_count' : ''}${negativeDelayColumn}${groupDenominator ? ', denominator_count' : denominatorSql(config.metric, totalCount)}${pageCount}
 FROM ${usePercentile ? 'filtered' : 'agg'}
 ORDER BY ${orderBy}
 ${usePercentile ? '' : limitSql}`.trim();
@@ -1812,11 +1819,12 @@ ORDER BY ${orderBy}
   const useXPercentile = canRankX && config.xTopMode === 'percentile';
   const useXCount = canRankX && !useXPercentile && config.xTopN !== undefined;
   const rankXCategories = useXPercentile || useXCount;
-  const rankUniqueEntries = bSpec.unnestColumn !== undefined && (sortByValue || rankXCategories);
+  const repeatedReadings = !!(xSpec.unnestColumn || bSpec.unnestColumn);
+  const uniqueDelays = exportDelay && repeatedReadings;
+  const rankUniqueEntries = (bSpec.unnestColumn !== undefined || uniqueDelays) && (sortByValue || rankXCategories);
 
   const columns = [...inputs, `${xSpec.selectExpr} AS x_val`];
-  const repeatedReadings = !!(xSpec.unnestColumn || bSpec.unnestColumn);
-  if (rankUniqueEntries || ((measurement || activityMedian) && repeatedReadings)) columns.push('id');
+  if (rankUniqueEntries || uniqueDelays || ((measurement || activityMedian) && repeatedReadings)) columns.push('id');
   // Remove repeated memberships from X ranking without collapsing activity
   // from the same photo in different hours or with different tools.
   if ((rankUniqueEntries && activity) || activityMedian) columns.push('activity_time');
@@ -1938,14 +1946,16 @@ x_totals AS (
     : kind === 'share' ? percentageSql('COUNT(*)', withinX) : metricExpr;
   const population = rateStack ? `, ${rateStack.countSql} AS eligible_count, ${withinX} AS denominator_count`
     : eligibleCount + denominatorSql(config.metric, withinX);
+  // An item assigned to several dropped labels contributes to Other once.
+  const cellSource = uniqueDelays ? '(SELECT DISTINCT ON (x_val, series_val, id) * FROM bucketed)' : 'bucketed';
   const cells = `
 SELECT
   b.x_val,
   b.series_val${measurement ? sortColumns : ''},
   ${remainderLabel('b')},
   ${cellMetric} AS metric_val,
-  CAST(${rowCountSql} AS DOUBLE) AS row_count${population}${pageCount}
-FROM bucketed b
+  CAST(${rowCountSql} AS DOUBLE) AS row_count${population}${negativeDelays}${pageCount}
+FROM ${cellSource} b
 ${sortByValue ? 'JOIN x_totals t ON t.x_val IS NOT DISTINCT FROM b.x_val' : ''}
 GROUP BY b.x_val, b.series_val${sortColumns}`;
   if (activityMedian) {
@@ -1980,7 +1990,7 @@ medians AS (
   })}
 )
 SELECT b.x_val, b.series_val, b.remainder_label, b.metric_val, b.row_count,
-  b.eligible_count, m.y_median
+  b.eligible_count${negativeDelayColumn}, m.y_median
 FROM displayed b
 JOIN medians m ON m.series_val IS NOT DISTINCT FROM b.series_val
 ORDER BY ${orderBy}
@@ -1990,9 +2000,11 @@ ORDER BY ${orderBy}
 // Column controls operate on complete chart groups, after measures, limits
 // and remainder labels are resolved. Return only the requested page to React.
 export function buildExplorerTablePageQuery(
-  config: ExplorerChartConfig, filters: GlobalFilters, pageIndex: number, query?: ChartTableQuery,
+  config: ExplorerChartConfig, filters: GlobalFilters, pageIndex: number, query?: ChartTableQuery, hasActivityHours = true,
 ): string {
-  if (!query || (!query.sort && !Object.keys(query.filters).length)) return buildExplorerQuery(config, filters, pageIndex);
+  if (!query || (!query.sort && !Object.keys(query.filters).length)) {
+    return buildExplorerQuery(config, filters, pageIndex, hasActivityHours);
+  }
   if (config.chartType !== 'table' || !Number.isSafeInteger(pageIndex) || pageIndex < 0) {
     throw new Error('Expected a data table and a non-negative page index.');
   }
@@ -2005,6 +2017,7 @@ export function buildExplorerTablePageQuery(
     category: x, series, metric: 'metric_val',
     population: config.metric === 'recorded_export_rate'
       ? `CASE WHEN metric_val IS NOT NULL THEN ${population} END` : population,
+    ...(config.metric === 'median_first_export_days' && { negative_delay: 'negative_delay_count' }),
   };
   if (METRIC_DEFINITIONS[config.metric].kind === 'per_day') values.denominator = 'denominator_count';
   const dimensionOrder = (key: DimensionKey, value: string) => {
@@ -2041,7 +2054,7 @@ export function buildExplorerTablePageQuery(
   return `
 WITH chart_table AS (
   SELECT *, ROW_NUMBER() OVER () AS display_order
-  FROM (${buildExplorerQuery(config, filters)})
+  FROM (${buildExplorerQuery(config, filters, undefined, hasActivityHours)})
 )
 SELECT * EXCLUDE (display_order), COUNT(*) OVER () AS total_rows
 FROM chart_table

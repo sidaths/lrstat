@@ -1604,6 +1604,7 @@ function formatMeasurementMedian(
     case 'f/': return `f/${rounded}`;
     case '×': return `${rounded}×`;
     case 's': return formatEditTimeValue(value);
+    case 'days': return `${rounded} ${rounded === 1 ? 'day' : 'days'}`;
     default: return `${rounded} ${unit}`;
   }
 }
@@ -2570,6 +2571,7 @@ export function buildSeriesOption(
   const inlinePickDetails = rateStack && config.metric === 'pick_rate';
   const { kind, unit } = metric;
   const editTime = isEditTimeMetric(config.metric);
+  const exportDelay = config.metric === 'median_first_export_days';
   const countShares = isStacked100 && (isCountMetric(config.metric) || kind === 'share');
   // Dashboards supply counts. Explorer may already have computed the
   // shares for its table and export. Never normalize a percentage twice.
@@ -2613,9 +2615,10 @@ export function buildSeriesOption(
   }
 
   const memberships = kind === 'count' && membershipUnit(config);
-  const ySuffix = isStacked100 ? '%' : metricSuffix(config.metric);
+  const ySuffix = isStacked100 ? '%' : exportDelay ? ' d' : metricSuffix(config.metric);
   const formatAmount = editTime ? formatEditTimeValue : unit === 'MB' ? formatStorageMb
-    : unit === 'min' ? (value: number) => `${value.toLocaleString()} min` : undefined;
+    : unit === 'min' ? (value: number) => `${value.toLocaleString()} min`
+    : exportDelay ? (value: number) => formatMeasurementMedian(value, unit) : undefined;
   const formatTooltipValue = !isStacked100 && formatAmount ? formatAmount
     : ySuffix ? (value: number) => `${value}${ySuffix}` : undefined;
 
@@ -2792,7 +2795,7 @@ export function buildSeriesOption(
       // ECharts uses '-' for an empty observation. A missing group only
       // implies zero for counts and their shares, never for an EXIF value.
       if (raw === undefined) {
-        return unit === 'entries' || unit === 'days' || kind === 'share' ? 0 : '-';
+        return unit === 'entries' || (unit === 'days' && !exportDelay) || kind === 'share' ? 0 : '-';
       }
       if (isStacked100 && !countShares) {
         return countPercentage(raw, colSums.get(cat) ?? 0);
@@ -2903,7 +2906,7 @@ export function buildSeriesOption(
     },
   };
 
-  const integerTicks = !isStacked100 && (unit === 'entries' || unit === 'days');
+  const integerTicks = !isStacked100 && (unit === 'entries' || (unit === 'days' && !exportDelay));
   const evenlySpacedCountTicks = integerTicks && isHorizontal && config.xDim === 'color_label';
   let durationAxis;
   if (editTime && !isStacked100) {
@@ -2948,6 +2951,7 @@ export function buildSeriesOption(
     : kind === 'per_day' ? 'Daily average'
     : config.metric === 'flag_coverage' ? 'Flag coverage'
     : config.metric === 'rated_3_plus_rate' ? '3★+ rate'
+    : exportDelay ? 'Median delay'
     : editTime ? metric.compactLabel ?? metric.label : undefined;
   const tooltipBaseOpts: StackedTooltipOptions = {
     tc,

@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { activityDateSummary } from '../lib/dateFilters';
 import { formatChartDataSummary, heatmapDisplayAxes } from '../lib/chartOptions';
+import { duckdbEngine } from '../lib/duckdbEngine';
 import { hasAlphabeticOrder } from '../lib/explorerOptions';
 import { captureMeasurementUnavailable, EDIT_TIME_UNAVAILABLE, editTimeNote } from '../lib/metricPresentation';
 import { ACTIVITIES, eventType, isActivityMetric, isEditTimeMetric, METRIC_DEFINITIONS } from '../lib/metrics';
@@ -21,6 +22,12 @@ function usesDimension(config: ExplorerChartConfig, dimension: ExplorerChartConf
 }
 
 function measurementNote(config: ExplorerChartConfig, filters: GlobalFilters): string | undefined {
+  if (config.metric === 'median_first_export_days') {
+    const availability = duckdbEngine.activityCapabilities().exports
+      ? 'Dates come from retained Export history and can be incomplete. Exports dated before capture are excluded.'
+      : 'Dated export history is unavailable in this snapshot. Reimport the Lightroom catalog to include retained history.';
+    return `Median calendar-day estimate from camera-local capture to the first recorded UTC export. ${availability}`;
+  }
   const tools = usesDimension(config, 'saved_develop_tool');
   const masks = usesDimension(config, 'saved_mask_type');
   if (isActivityMetric(config.metric)) {
@@ -68,6 +75,9 @@ function measurementMessage(config: ExplorerChartConfig, empty: boolean, noValue
     if (unavailable) return unavailable;
   }
   if (config.metric === 'median_file_size_mb' && noValues && !empty) return 'No recorded source file sizes for this selection.';
+  if (config.metric === 'median_first_export_days' && noValues && !empty) {
+    return 'No valid capture-to-export delays in this selection.';
+  }
   if (isEditTimeMetric(config.metric) && noValues && !empty) {
     return EDIT_TIME_UNAVAILABLE;
   }
@@ -151,7 +161,7 @@ export function useExplorerPreview(config: ExplorerChartConfig, filters: GlobalF
   const limitNote = (limitedEditTime || limitedShootingDays) && !topCategories ? '' : data.limitNote;
   const summary = scatter ? [scatterSummary(config, rows, media), durationNote].filter(Boolean).join(' · ')
     : table ? `${pagination.total.toLocaleString()} rows` + (note && (minimum || ratedOnly || isActivityMetric(config.metric)
-      || durationNote || config.metric === 'most_recent_use') ? ` · ${note}` : '')
+      || durationNote || config.metric === 'most_recent_use' || config.metric === 'median_first_export_days') ? ` · ${note}` : '')
     : map || calendar ? '' : formatChartDataSummary(config, rows, heatCells, axes, topCategories)
       + (topCategories ? '' : limitNote) + (note ? ` · ${note}` : '');
   const suggestion = plotLimit && suggestPlotLimit(config, plotLimit.columns, plotLimit.rows);

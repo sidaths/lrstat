@@ -21,9 +21,9 @@ type MetricDefinition = {
   rateSampleSql?: string;
   decimalPlaces?: number;
 } & (
-  // Breakdowns project these inputs before grouping. Each photographic
-  // measurement also supplies exactly one raw column for a Y median.
-  | { kind: 'measurement'; inputs: readonly [string]; medianLabel: string }
+  // Breakdowns project these inputs before grouping. The first column
+  // supplies the per-item reading for a measurement's Y median.
+  | { kind: 'measurement'; inputs: readonly [string, ...string[]]; medianLabel: string }
   | { kind: 'filtered_count'; inputs: readonly [string]; plural: string }
   | { kind: 'count' | 'share' | 'running' | 'rate' | 'per_day' | 'distinct' | 'sum' | 'date'; inputs: readonly string[] }
 );
@@ -247,6 +247,11 @@ export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
     rankSql: `${recordedExports}::DOUBLE / NULLIF(${recordedExportSample}, 0)`,
     eligibleCountSql: `CASE WHEN ${recordedExportSample} > 0 THEN ${recordedExports} END`,
     rateSampleSql: recordedExportSample,
+  },
+  median_first_export_days: {
+    label: 'Median Time to First Recorded Export (days)', compactLabel: 'Median Time to First Recorded Export',
+    kind: 'measurement', unit: 'days', inputs: ['first_export_delay_days', 'first_export_precedes_capture'],
+    aggregateSql: 'MEDIAN(first_export_delay_days)', medianLabel: 'Median time to first export',
   },
   ...editTimeMetrics,
   edited_rate: {
