@@ -5,7 +5,7 @@ import {
   checkboxValue, resolveCheckbox, type CheckboxSectionConfig, type FilterDropdownValue,
 } from '../lib/filterDropdownState';
 import type { GlobalFilters } from '../types/photo';
-import { SearchableFilterDropdown } from './SearchableFilterDropdown';
+import type { FilterPicker } from './filterPicker';
 
 const FIELDS = [
   { key: 'isoBuckets', label: 'ISO', noun: 'ISO values', keywords: ['ISO', 'sensitivity'] },
@@ -55,11 +55,7 @@ function exposureSelection(draft: FilterDropdownValue): ExposureSelection {
   };
 }
 
-export function ExposureFilter({ filters, summary, onChange }: {
-  filters: GlobalFilters;
-  summary: string;
-  onChange: (next: GlobalFilters) => void;
-}) {
+export function useExposurePicker(filters: GlobalFilters) {
   const value = useMemo(() => {
     const result: FilterDropdownValue = {};
     for (const { key } of FIELDS) {
@@ -83,21 +79,16 @@ export function ExposureFilter({ filters, summary, onChange }: {
     };
   }, [filters]);
 
-  const applyDraft = (draft: FilterDropdownValue): GlobalFilters => ({
-    ...filters, ...exposureSelection(draft),
-  });
-
-  return (
-    <SearchableFilterDropdown
-      id="exposure"
-      label="Exposure"
-      summary={summary || defaultSummary}
-      defaultSummary={defaultSummary}
-      sections={baseSections}
-      loadDraftOptions={loadDraftOptions}
-      value={value}
-      searchPlaceholder="Search ISO, aperture or shutter…"
-      onApply={draft => onChange(applyDraft(draft))}
-    />
-  );
+  return {
+    id: 'exposure',
+    group: 'exposure',
+    label: 'Exposure',
+    summary: exposureSummary(filters) || defaultSummary,
+    defaultSummary,
+    sections: baseSections,
+    loadDraftOptions,
+    value,
+    searchPlaceholder: 'Search ISO, aperture or shutter…',
+    apply: (draft, base = filters) => ({ ...base, ...exposureSelection(draft) }),
+  } satisfies FilterPicker;
 }

@@ -82,7 +82,7 @@ export function editPicker(filters: GlobalFilters, counts: FilterOptions['editCo
     ...(filters.developKpis.length > 0 && { kpis: checkboxValue(filters.developKpis, false) }),
   };
 
-  function apply(draft: FilterDropdownValue): GlobalFilters {
+  function apply(draft: FilterDropdownValue, base = filters): GlobalFilters {
     const editStatus = draft.status?.kind === 'radio' ? draft.status.value as EditStatusFilter : 'all';
     const features = resolveCheckbox(draft.features);
     const styles = resolveCheckbox(draft.styles).selected;
@@ -91,13 +91,13 @@ export function editPicker(filters: GlobalFilters, counts: FilterOptions['editCo
     const keepLegacyStyle = legacyStyle && styles.includes(legacyStyle) &&
       !features.selected.length && !features.matchNone;
     return {
-      ...filters,
+      ...base,
       editStatus,
       editFeatures: keepLegacyStyle ? [legacyStyle] : features.selected as EditFeatureKey[],
       editFeaturesMatchNone: features.matchNone,
       developKpis: resolveCheckbox(draft.kpis).selected as DevelopKpiKey[],
-      onlyHdr: styles.includes('hdr_edit') && (legacyStyle !== 'hdr_edit' || !keepLegacyStyle || filters.onlyHdr),
-      onlyBw: styles.includes('bw') && (legacyStyle !== 'bw' || !keepLegacyStyle || filters.onlyBw),
+      onlyHdr: styles.includes('hdr_edit') && (legacyStyle !== 'hdr_edit' || !keepLegacyStyle || base.onlyHdr),
+      onlyBw: styles.includes('bw') && (legacyStyle !== 'bw' || !keepLegacyStyle || base.onlyBw),
     };
   }
 

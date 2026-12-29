@@ -40,11 +40,11 @@ export function mediaPicker(filters: GlobalFilters, options: FilterOptions, coun
     shoots: checkboxValue(filters.shootNames, false),
   };
 
-  function readDraft(draft: FilterDropdownValue): GlobalFilters {
+  function readDraft(draft: FilterDropdownValue, base = filters): GlobalFilters {
     const { media, copies, invalidDates, clockResets } = draft;
     const { selected, matchNone } = resolveCheckbox(draft.formats);
     return {
-      ...filters,
+      ...base,
       media: media?.kind === 'radio' ? (media.value as MediaFilter) : 'photos',
       excludeVirtualCopies: !(copies?.kind === 'toggle' && copies.checked),
       excludeInvalidDates: !(invalidDates?.kind === 'toggle' && invalidDates.checked),
@@ -55,8 +55,8 @@ export function mediaPicker(filters: GlobalFilters, options: FilterOptions, coun
     };
   }
 
-  function apply(draft: FilterDropdownValue): GlobalFilters {
-    const next = readDraft(draft);
+  function apply(draft: FilterDropdownValue, base = filters): GlobalFilters {
+    const next = readDraft(draft, base);
     return canFilterClockResets(next) ? next : { ...next, includeSuspectedClockResets: false };
   }
 
