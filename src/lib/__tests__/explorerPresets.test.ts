@@ -116,6 +116,25 @@ describe('explorerPresets', () => {
     const chartTypes = firstPage.flatMap(config =>
       [config, ...(config.viewSwitch?.alternates ?? [])].map(view => view.chartType));
     expect(chartTypes).toEqual(expect.arrayContaining(['calendar', 'world_map', 'scatter', 'table']));
+    expect(firstPage.some(view => view.metric === 'picks_per_shooting_day')).toBe(true);
+    for (let start = PRESETS_PER_PAGE; start + PRESETS_PER_PAGE <= presets.length; start += PRESETS_PER_PAGE) {
+      const page = presets.slice(start, start + PRESETS_PER_PAGE);
+      expect(page.some(preset => preset.config.viewSwitch)).toBe(true);
+      expect(page.some(preset => !preset.config.viewSwitch)).toBe(true);
+    }
+  });
+
+  it.each([
+    ['per active day', 'Shooting Day Averages'],
+    ['flag coverage', 'Flag Coverage'],
+    ['most recent use lens', 'Lens History'],
+    ['first use camera', 'Camera History'],
+    ['picks among flags', 'Flag Coverage'],
+    ['footage', 'Video Duration'],
+    ['iso p90', 'ISO Percentiles'],
+    ['turnaround', 'Time to First Recorded Export'],
+  ])('finds %s across the full gallery', (query, name) => {
+    expect(filterExplorerPresets(getSessionExplorerPresets(), query).map(p => p.label)).toContain(name);
   });
 
   it.each(['clarity', 'Texture', 'local dehaze'])('finds saved and dated presets for %s', query => {

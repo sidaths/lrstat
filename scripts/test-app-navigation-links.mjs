@@ -172,6 +172,66 @@ test('Top Shooting Days ranks each flag independently and saves all three views'
   await checkBars(card, '2024-01-05', 7);
 });
 
+test('Explorer gear history compares first and last use with days and pick rate', async t => {
+  const page = await start(t, '#/explorer?sample=1');
+  await selectPreset(page, 'Lens History');
+  const chart = previewChart(page);
+  const checkColumn = async (name, value) => {
+    await chart.getByRole('columnheader', { name, exact: true }).waitFor();
+    assert.equal(await chart.getByRole('columnheader', { name: 'Series', exact: true }).count(), 0);
+    const values = chart.locator('tbody tr td:nth-child(2)');
+    await values.nth(18).waitFor();
+    if (value) await values.first().getByText(value, { exact: true }).or(
+      values.first().and(chart.getByText(value, { exact: true }))).first().waitFor();
+  };
+  await checkColumn('Most Recent Use', '2026-12-27');
+  await chooseChartView(chart, 'First Use');
+  await checkColumn('First Use', '2019-01-01');
+  await chooseChartView(chart, 'Active Days');
+  await checkColumn('Distinct Shooting Days', '512');
+  await chooseChartView(chart, 'Pick Rate');
+  await checkColumn('Pick Rate (%)');
+});
+
+test('Video Duration fixes Media for both views without changing the global selection', async t => {
+  const page = await start(t, '#/explorer?sample=1');
+  const title = 'Video Duration';
+  await selectPreset(page, title);
+  const chart = previewChart(page);
+  const useVideos = button(chart, 'Use videos for this card');
+  await useVideos.waitFor();
+  const before = hash(page);
+  await useVideos.click();
+  const checkVideos = async scope => {
+    await scope.getByText(/Fixed · Media: Videos only/).first().waitFor();
+    const [download] = await Promise.all([
+      page.waitForEvent('download'), clickChartAction(scope, 'Download underlying data as CSV'),
+    ]);
+    const [, ...rows] = (await readFile(await download.path(), 'utf8')).trim().split('\n');
+    const values = rows.map(row => {
+      assert.match(row, /,videos,\d+,,,total_video_minutes$/);
+      return row.split(',').map(Number);
+    });
+    assert.equal(values.reduce((total, row) => total + row[3], 0), 132);
+    assert.ok(Math.abs(values.reduce((total, row) => total + row[2], 0) - 61.425) < 1e-8);
+    return rows.length;
+  };
+  assert.equal(await checkVideos(chart), 46);
+  assert.equal(hash(page), before);
+  await chooseChartView(chart, 'By Camera');
+  assert.equal(await checkVideos(chart), 7);
+  await saveFirstChart(page, title);
+  await openDashboard(page, 'My charts');
+  const card = chartCard(page, title);
+  await selectedChartView(card, 'By Camera').waitFor();
+  await page.reload();
+  await selectedChartView(card, 'By Camera').waitFor();
+  await card.getByText(/Fixed · Media: Videos only/).waitFor();
+  await card.getByText(/7 camera models · Based on videos with recorded durations/).waitFor();
+  await card.locator('.chart-host canvas').first().waitFor();
+  assert.equal(new URLSearchParams(hash(page).split('?')[1]).has('media'), false);
+});
+
 test('changing the metric on a daily photo ranking selects new days and keeps Top N', async t => {
   const page = await start(t, '#/explorer?sample=1&e.x=capture_date&e.type=bar&e.by=none&e.top=2&e.sort=metric_desc');
   const chart = previewChart(page);

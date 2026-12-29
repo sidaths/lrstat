@@ -55,8 +55,8 @@ export function ExplorerTable({
   const formatValue = editTime ? formatEditTimeValue : metric?.unit === 'MB' ? formatStorageMb
     : (value: number | null) => formatMetricCell(value, 'table', config.metric);
   const seriesDimension = config.chartType === 'heatmap' ? config.yDim : config.breakdownDim;
-  const includeSeries = showSeries && !isoRange && (!(editTime || isDate || exportDelay) ||
-    (seriesDimension !== 'none' && seriesDimension !== config.xDim));
+  const grouped = seriesDimension !== 'none' && seriesDimension !== config.xDim;
+  const includeSeries = showSeries && (grouped || !(config.chartType === 'table' || editTime || isoRange || exportDelay));
   const seriesLabel = seriesDimension === 'none' ? 'Series' : dimensionLabel(seriesDimension, config.metric);
   const valueLabel = isoRange ? 'Median ISO' : metricLabel(config, media);
   const populationLabel = countLabel(config, media);

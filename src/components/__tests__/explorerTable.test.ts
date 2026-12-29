@@ -15,14 +15,14 @@ it.each([
   ['photos', 'Photo Count'],
   ['videos', 'Video Count'],
   ['all', 'Item Count'],
-] as const)('renders a single count column for %s', (media, countLabel) => {
+] as const)('renders one count for %s and omits the single-series Total column', (media, countLabel) => {
   const html = renderToStaticMarkup(createElement(ExplorerTable, {
     ...firstPage,
     config: { ...config, xDim: 'year', metric: 'count' }, media,
     rows: [{ x_val: '2026', series_val: 'Total', metric_val: 18, row_count: 18 }],
   }));
-  expect(headers(html)).toEqual(['Year', 'Series', countLabel]);
-  expect(html).toContain('<td>2026</td><td>Total</td><td class="num">18</td></tr>');
+  expect(headers(html)).toEqual(['Year', countLabel]);
+  expect(html).toContain('<td>2026</td><td class="num">18</td></tr>');
 });
 
 it('renders a measurement and its media count using the shared headings', () => {

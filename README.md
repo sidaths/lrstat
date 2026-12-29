@@ -210,6 +210,14 @@ Search **Quick Presets** by name, subject, chart style, metric or dimension. Sea
 | Which shooting modes do I use on different cameras? | Modes by Camera Type | Compare exposure programs and metering modes. Unknown readings stay visible. |
 | Has my framing changed as I switched cameras? | Focal Length over Time | Compare yearly averages in actual and 35mm-equivalent units. The dashed reference shows the photo median for each camera type. |
 | Where is my storage going? | Recorded Storage | Compare known source-file sizes by extension, camera or capture year. Each source file counts once per group. |
+| Am I getting more picks because I shoot more often? | Shooting Day Averages | Compare picks and volume per active day with the number of days you shot. A day with no picks still counts. |
+| How much of each shoot have I flagged? | Flag Coverage | Compare the share picked or rejected with the share of flags that are picks. **Compare Shoots** plots one against the other. |
+| When did I last use this kit? | Lens History or Camera History | Switch between last use, first use, active days and pick rate. All four use the current selection. |
+| How much footage did each camera record? | Video Duration | Compare total recorded minutes per year or camera. From Photos only, choose **Use videos for this card** to fix the card’s Media filter. The global filters stay in place. |
+| How much does my ISO vary? | ISO Percentiles | The line tracks the median. The shaded band spans the 10th to 90th percentiles. Switch from hours to years or open the camera table. |
+| How long did it take to export my photos? | Time to First Recorded Export | Compare median calendar days by capture year or shoot. The estimate compares the camera date with the earliest retained UTC export date. Missing history can affect the result. |
+
+To build these views yourself, start in **Captures**. Choose **Data Table** for first or most recent use. For the ISO band, choose **Line** and **None (Single Series)** for the breakdown. You can also select ISO P10 and ISO P90 as separate metrics. [See how Explorer calculates these measures](docs/analytics-semantics.md#shooting-days-flags-and-gear-history).
 
 If you have unsaved edits, choose **Keep editing** and save the chart to a dashboard first, or choose **Load preset** to discard them. Your global filters stay in place. From a saved card, choose **Apply to card** or **Start new chart**. **Update card** commits changes to the original. Switching subjects under **Explore by** remembers the settings for each subject in that view.
 

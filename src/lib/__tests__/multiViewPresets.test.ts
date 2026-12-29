@@ -61,6 +61,22 @@ describe('multi-view presets on the bundled sample', () => {
     return sample.close;
   });
 
+  it('compares the same shoots with different denominators and both rates on one plot', async () => {
+    const [, coverage, picks, scatter] = presetViews('Flag Coverage');
+    const [flagged, picked, points] = await Promise.all(
+      [coverage, picks, scatter].map(view => engine.queryExplorer(view, filters)),
+    );
+    expect(countsByCategory(flagged)).toEqual(countsByCategory(picked));
+    const shoot = '2022.02 London';
+    expect(flagged.find(row => row.x_val === shoot)).toMatchObject({
+      metric_val: 54.55, eligible_count: 6, denominator_count: 11,
+    });
+    expect(picked.find(row => row.x_val === shoot)).toMatchObject({
+      metric_val: 83.33, eligible_count: 5, denominator_count: 6,
+    });
+    expect(points.find(row => row.x_val === shoot)).toMatchObject({ metric_val: 54.55, metric_y_val: 83.33 });
+  });
+
   it('compares different gear breakdowns over the same years', async () => {
     const [models, brands, sensors] = await Promise.all(
       presetViews('Camera Use over Time').map(view => engine.queryExplorer(view, filters)),

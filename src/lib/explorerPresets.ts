@@ -157,6 +157,31 @@ const EXPORTS_BY_YEAR: ExplorerViewConfig = {
 
 const DEVELOP_BY_YEAR: ExplorerViewConfig = { ...EXPORTS_BY_YEAR, metric: 'develop_actions' };
 
+const ANNUAL: ExplorerViewConfig = {
+  ...DEFAULT_EXPLORER_CONFIG, chartType: 'bar', breakdownDim: 'none',
+};
+
+const SHOOT_FLAGS: ExplorerViewConfig = {
+  ...ANNUAL, metric: 'flag_coverage', chartType: 'hbar', xDim: 'shoot_name',
+  sortOrder: 'frequency_desc', minGroupSize: 1,
+};
+
+function gearHistory(xDim: 'lens' | 'camera') {
+  const gear: ExplorerViewConfig = { ...ANNUAL, chartType: 'table', xDim, sortOrder: 'metric_desc' };
+  return dashboardViews([
+    { label: 'Last Use', config: { ...gear, metric: 'most_recent_use' } },
+    { label: 'First Use', config: { ...gear, metric: 'first_use', sortOrder: 'metric_asc' } },
+    { label: 'Active Days', config: { ...gear, metric: 'distinct_days' } },
+    { label: 'Pick Rate', config: { ...gear, metric: 'pick_rate', minGroupSize: 1 } },
+  ]);
+}
+
+const ISO_RANGE: ExplorerViewConfig = {
+  ...ANNUAL, chartType: 'line', metric: 'iso_percentile_range',
+};
+
+const FIRST_EXPORT: ExplorerViewConfig = { ...ANNUAL, metric: 'median_first_export_days' };
+
 export const EXPLORER_PRESETS: readonly ExplorerPreset[] = [
   {
     label: 'Camera Models / Year (100%)',
@@ -173,6 +198,74 @@ export const EXPLORER_PRESETS: readonly ExplorerPreset[] = [
       { label: 'Total', config: TOP_SHOOTING_DAYS },
       { label: 'Picks', config: { ...TOP_SHOOTING_DAYS, metric: 'pick_count' } },
       { label: 'Rejects', config: { ...TOP_SHOOTING_DAYS, metric: 'reject_count' } },
+    ]),
+  },
+  {
+    label: 'Shooting Day Averages',
+    keywords: ['productivity', 'per active day', 'volume', 'photos per day', 'picks per day'],
+    config: dashboardViews([
+      { label: 'Picks per Day', config: { ...ANNUAL, metric: 'picks_per_shooting_day' } },
+      { label: 'Volume per Day', config: { ...ANNUAL, metric: 'photos_per_shooting_day' } },
+      { label: 'Active Days', config: { ...ANNUAL, metric: 'distinct_days' } },
+    ]),
+  },
+  {
+    label: 'Flag Coverage',
+    keywords: ['culling', 'flagged', 'picked', 'rejected', 'trip'],
+    config: dashboardViews([
+      { label: 'By Year', config: { ...ANNUAL, metric: 'flag_coverage', minGroupSize: 1 } },
+      { label: 'By Shoot', config: SHOOT_FLAGS },
+      { label: 'Picks Among Flags', config: { ...SHOOT_FLAGS, metric: 'pick_share_of_flags' } },
+      {
+        label: 'Compare Shoots',
+        config: {
+          ...SHOOT_FLAGS, chartType: 'scatter', yMetric: 'pick_share_of_flags', minGroupSize: 2, topN: 20,
+        },
+      },
+    ]),
+  },
+  {
+    label: 'Lens History',
+    keywords: ['gear', 'recent', 'last used', 'recency', 'equipment', 'capture date'],
+    config: gearHistory('lens'),
+  },
+  {
+    label: 'Camera History',
+    keywords: ['gear', 'recent', 'last used', 'recency', 'equipment', 'capture date'],
+    config: gearHistory('camera'),
+  },
+  {
+    label: 'Video Duration',
+    keywords: ['minutes', 'clips', 'footage', 'movies'],
+    config: dashboardViews([
+      {
+        label: 'By Year',
+        config: { ...DEFAULT_EXPLORER_CONFIG, chartType: 'stacked_bar', metric: 'total_video_minutes', hideUnknown: false },
+      },
+      {
+        label: 'By Camera',
+        config: {
+          ...ANNUAL, chartType: 'hbar', metric: 'total_video_minutes', xDim: 'camera',
+          sortOrder: 'metric_desc', hideUnknown: false,
+        },
+      },
+    ]),
+  },
+  {
+    label: 'ISO Percentiles',
+    keywords: ['P10', 'P90', 'median', 'range', 'sensitivity', 'spread'],
+    config: dashboardViews([
+      { label: 'By Hour', config: { ...ISO_RANGE, xDim: 'hour' } },
+      { label: 'By Year', config: ISO_RANGE },
+      { label: 'By Camera', config: { ...ISO_RANGE, chartType: 'table', xDim: 'camera' } },
+    ]),
+  },
+  {
+    label: 'Time to First Recorded Export',
+    keywords: ['turnaround', 'delay', 'capture to export', 'days', 'history', 'first export'],
+    config: dashboardViews([
+      { label: 'By Capture Year', config: FIRST_EXPORT },
+      { label: 'By Shoot', config: { ...FIRST_EXPORT, chartType: 'table', xDim: 'shoot_name', sortOrder: 'frequency_desc' } },
     ]),
   },
   {
@@ -914,8 +1007,8 @@ export const EXPLORER_PRESETS: readonly ExplorerPreset[] = [
 ];
 
 const featuredPresetLabels = [
-  'Camera Models / Year (100%)', 'Top Shooting Days', 'Activity Calendar', 'Develop Actions by Edit Year',
-  'Exports by Year', 'Compare Develop Tools', 'Photo Locations', 'Shoot, Edit and Export',
+  'Camera Models / Year (100%)', 'Top Shooting Days', 'Shooting Day Averages', 'Activity Calendar',
+  'Develop Actions by Edit Year', 'Exports by Year', 'Photo Locations', 'Shoot, Edit and Export',
   'Lens Use vs Pick Rate', 'Saved Develop Tools',
 ];
 let sessionPresets: readonly ExplorerPreset[] | undefined;
@@ -955,7 +1048,12 @@ export function getSessionExplorerPresets(): readonly ExplorerPreset[] {
   const remaining = EXPLORER_PRESETS.filter(preset => !featured.includes(preset));
   const presets = [...featured, ...shufflePresets(remaining.filter(preset => !preset.config.viewSwitch))];
   const examples = shufflePresets(remaining.filter(preset => preset.config.viewSwitch));
-  examples.forEach((preset, index) => presets.splice((index + 1) * PRESETS_PER_PAGE, 0, preset));
+  // As the gallery grows, one example per page leaves a run of multi-view
+  // presets at the end. Distribute them through the full shuffled list.
+  examples.forEach((preset, index) => {
+    const position = Math.floor(index * remaining.length / examples.length);
+    presets.splice(featured.length + position, 0, preset);
+  });
   sessionPresets = presets;
   return sessionPresets;
 }

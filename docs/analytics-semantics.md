@@ -792,16 +792,18 @@ known ISO. For average ISO without a breakdown, show **1 of 2** under
 Each keyword paired with each collection on the same photo counts as
 one pair. Table headings and chart tooltips use the same units.
 
-Keep the first four CSV fields in order. `row_count` always reports
-the matching rows in that group. Four additional fields explain them.
+Keep the first four CSV fields in order. `row_count` always reports the matching rows in that group. Additional fields describe the population and the metric where needed.
 
 | Field | Meaning |
 | --- | --- |
 | `count_unit` | Photos, videos, items, keyword assignments, collection memberships, focal band memberships, lens trait assignments, mask type assignments or pairs of these list values |
-| `eligible_count` | Rows with a measurement for a mean, median, megapixel sum or recorded size, including zero if all are missing |
-| `denominator_count` | Total used to compute a share or rate, before rounding |
-| `denominator_scope` | `selection` before a category limit, `within_<dimension>` for breakdowns, `all_cells` for heatmaps or `group` for culling rates |
-| `metric` | The metric key in edit-time exports. `metric_value` is the raw duration in seconds. Scatter exports name the two metric keys in the value-column headers. |
+| `eligible_count` | Measured entries for a measurement, numerator for a rate or daily average, or dated entries for first and most recent use |
+| `denominator_count` | Divisor for a share, rate or daily average before rounding |
+| `denominator_scope` | `selection` before a category limit, `within_<dimension>` for breakdowns, `all_cells` for heatmaps or `group` for rates and daily averages |
+| `denominator_unit` | `shooting_days` for daily averages |
+| `metric` | The key for edit time (seconds), video duration (minutes), export delay (days) or the ISO range. Scatter exports name the two metric keys in the value-column headers. |
+| `negative_delay_count` | Entries excluded because their first recorded UTC export date preceded their camera-local capture date |
+| `iso_p10`, `iso_p90` | ISO range endpoints. The median is in `metric_value`. |
 
 Leave inapplicable fields empty. A running count accumulates previous
 periods while `row_count` describes only the current period.
@@ -1162,13 +1164,31 @@ be summed to recover a year's value.
 
 | Chart | Dimensions | Eligible metrics |
 | --- | --- | --- |
-| Bar, line, area, table | X and optional breakdown | All, subject to the running count rule |
-| Stacked bars | X and optional breakdown, required for 100% | Counts, total megapixels, or total estimated edit time. With a breakdown use the 100% scale for shares. Without one, % of total is available for counts. |
-| Pie and treemap | One category | Counts, total megapixels, or total estimated edit time |
-| World map | Country, one value per country | Capture metrics except cumulative |
+| Bar, line, area, table | X and optional breakdown | Counts, rates, averages, totals and measurements, including time to first recorded export. First and most recent use require a table. The ISO band requires a line or table without a breakdown. Running counts require an ordered axis. |
+| Stacked bars | X and optional breakdown, required for 100% | Counts, total megapixels, total video minutes or total estimated edit time. With a breakdown use the 100% scale for shares. Without one, % of total is available for counts. Camera and lens stacks by year also support pick rate and the rate of three stars or higher with a shared denominator. |
+| Pie and treemap | One category | Counts, total megapixels, total video minutes or total estimated edit time |
+| World map | Country, one value per country | Capture metrics except cumulative counts, first and most recent use, ISO bands and time to first recorded export |
 | GPS clusters | Viewport and zoom-dependent grid | Count of geotagged entries |
-| Scatter plot and its paired table | One grouping dimension, two numeric axes | Two distinct capture metrics, excluding cumulative counts and shares of the selection |
-| Heatmap | Two different axes | All except cumulative |
+| Scatter plot and its paired table | One grouping dimension, two numeric axes | Two distinct numeric measurements, excluding cumulative counts, shares of the selection, total video duration, time to first recorded export and ISO bands |
+| Heatmap | Two different axes | All except cumulative counts, first and most recent use, ISO bands and time to first recorded export |
+
+### Shooting days, flags and gear history
+
+**Shooting Day Averages** divides dated entries or dated picks by the number of distinct valid camera-local capture dates in each filtered group. A day with no picks contributes to the divisor. A group with no valid dates has no average. The underlying data includes both counts. A date shared by two cameras counts once in each camera group and once in their combined total. Explorer recalculates this divisor when grouping small series into Other.
+
+**Flag Coverage** divides the number of picks plus rejects by all matching entries. **Picks Among Flags** divides picks by picks plus rejects. With two picks, one reject and seven unflagged photos the rates are 30% and 66.67% respectively. If nothing is flagged, coverage is 0% and the second rate is unavailable. An unflagged photo can be a deliberate choice. A minimum for a single rate uses its denominator. A scatter plot with Picks Among Flags on either axis also applies a minimum above one to the flagged count.
+
+**First Use** and **Most Recent Use** use the earliest and latest valid camera-local dates in the filtered group. Both export as `YYYY-MM-DD`. The date columns sort chronologically. Coverage shows how many entries supplied valid dates. Changing the date range changes the history shown for a lens or camera.
+
+### Video duration, ISO and export timing
+
+**Total Video Duration** sums finite, positive recorded clip durations in seconds and divides by 60. Only matching video entries contribute, even with mixed media selected. The measured count distinguishes partial coverage from a fully measured group. Without any usable readings the result is unavailable. **Use videos for this card** fixes the Media group for all views of the current card and keeps its other Media selections. Save the card to retain that choice, or release Media under the card filters to follow the global selection again.
+
+**ISO P10**, **ISO P90** and the **Median ISO** band use continuous percentiles of positive, finite ISO readings. The line shows the median of each group. Its band spans the 10th to 90th percentiles, with gaps for missing readings or missing periods. One reading produces three equal values. The table and CSV carry all three values. Use the individual percentile metrics to compare multiple series.
+
+**Time to First Recorded Export** is a capture metric. For each entry with a valid capture date, Explorer takes the earliest retained activity hour containing an export, even if that hour contains multiple exports. It subtracts the camera-local capture date from the UTC export date and takes the median of the nonnegative calendar-day differences. Same-day exports contribute zero. The two clocks may fall on different dates near midnight. Negative differences are counted separately and excluded, as are entries without a usable date or event. The table and CSV report the usable count and the count excluded for earlier export dates.
+
+The earliest retained event may be later than the actual first export if Lightroom history was cleared, truncated or unrecognised. A last-export timestamp alone cannot establish the first export. Older snapshots without hourly history need a fresh import from a catalog that still has the relevant events. **Exports** continues to count recorded events by their own UTC dates.
 
 ### Metadata sources
 
