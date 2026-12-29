@@ -200,6 +200,8 @@ In **Chart Explorer**, find **Quick Presets** at the top of the sidebar above **
 
 **Chart Settings** puts **Metric** next to **Chart Type**. Captures and Develop provide a metric picker. Export charts display their fixed measure, and scatter plots offer **X metric** and **Y metric** together. Choose the activity shown on a calendar from its chart controls.
 
+In **Captures**, choose **Data Table** and **Customize columns**. Use **Add column** to choose more metrics and the arrow buttons to change their order. The primary dimension is followed by up to three columns, including the breakdown when you use one. Set **Sort column** and **Sort Order** for the saved view. Click a table header or use its sort and filter buttons to inspect the rows. Saving the card keeps each view’s columns and configured sort order. CSV includes all result rows with the configured columns in display order.
+
 Search **Quick Presets** by name, subject, chart style, metric or dimension. Search includes every view. For example, search “pick count treemap”, open **Top Keywords** and choose **Picks**. Selecting a preset loads all its views and can switch the active subject. A preset with a view for the current subject opens on that view. Choose **View chart** to jump to the result.
 
 | Question | Quick Preset | What to look for |
@@ -212,12 +214,12 @@ Search **Quick Presets** by name, subject, chart style, metric or dimension. Sea
 | Where is my storage going? | Recorded Storage | Compare known source-file sizes by extension, camera or capture year. Each source file counts once per group. |
 | Am I getting more picks because I shoot more often? | Shooting Day Averages | Compare picks and volume per active day with the number of days you shot. A day with no picks still counts. |
 | How much of each shoot have I flagged? | Flag Coverage | Compare the share picked or rejected with the share of flags that are picks. **Compare Shoots** plots one against the other. |
-| When did I last use this kit? | Lens History or Camera History | Switch between last use, first use, active days and pick rate. All four use the current selection. |
+| When did I first and last use this kit? | Lens History or Camera History | **Use Dates** shows first and most recent use together, ordered by most recent use. **Active Days** shows shooting days and photos per shooting day. **Pick Rate** shows the share you picked. |
 | How much footage did each camera record? | Video Duration | Compare total recorded minutes per year or camera. From Photos only, choose **Use videos for this card** to fix the card’s Media filter. The global filters stay in place. |
 | How much does my ISO vary? | ISO Percentiles | The line tracks the median. The shaded band spans the 10th to 90th percentiles. Switch from hours to years or open the camera table. |
 | How long did it take to export my photos? | Time to First Recorded Export | Compare median calendar days by capture year or shoot. The estimate compares the camera date with the earliest retained UTC export date. Missing history can affect the result. |
 
-To build these views yourself, start in **Captures**. Choose **Data Table** for first or most recent use. For the ISO band, choose **Line** and **None (Single Series)** for the breakdown. You can also select ISO P10 and ISO P90 as separate metrics. [See how Explorer calculates these measures](docs/analytics-semantics.md#shooting-days-flags-and-gear-history).
+To build a history table yourself, start in **Captures** and choose **Data Table**. Pick Lens or Camera Model as the primary dimension, then add First Use and Most Recent Use. For the ISO band, choose **Line** and **None (Single Series)** for the breakdown. You can also select ISO P10 and ISO P90 as separate metrics. [See how Explorer calculates these measures](docs/analytics-semantics.md#shooting-days-flags-and-gear-history).
 
 If you have unsaved edits, choose **Keep editing** and save the chart to a dashboard first, or choose **Load preset** to discard them. Your global filters stay in place. From a saved card, choose **Apply to card** or **Start new chart**. **Update card** commits changes to the original. Switching subjects under **Explore by** remembers the settings for each subject in that view.
 

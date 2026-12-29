@@ -792,7 +792,7 @@ known ISO. For average ISO without a breakdown, show **1 of 2** under
 Each keyword paired with each collection on the same photo counts as
 one pair. Table headings and chart tooltips use the same units.
 
-Keep the first four CSV fields in order. `row_count` always reports the matching rows in that group. Additional fields describe the population and the metric where needed.
+In default CSV exports, keep the first four fields in order. `row_count` reports the matching rows in each group. Additional fields describe the population and the metric where needed.
 
 | Field | Meaning |
 | --- | --- |
@@ -1172,13 +1172,23 @@ be summed to recover a year's value.
 | Scatter plot and its paired table | One grouping dimension, two numeric axes | Two distinct numeric measurements, excluding cumulative counts, shares of the selection, total video duration, time to first recorded export and ISO bands |
 | Heatmap | Two different axes | All except cumulative counts, first and most recent use, ISO bands and time to first recorded export |
 
+### Customize a data table
+
+In Explorer, choose **Data Table**, then **Customize columns**. The primary dimension stays first. Add up to three metric columns, or up to two alongside a breakdown. For example, group by Camera Model and add **First Use**, **Most Recent Use** and **Distinct Shooting Days**. Move metric columns to change their display order. Use **Sort column** and **Sort Order** to choose the table's saved row order. The selected sort metric also supplies the denominator for any applicable minimum group size. Sorting from a column header temporarily changes the displayed row order and keeps missing values at the end.
+
+Each row represents a filtered category and, when selected, a breakdown value. Each metric uses its own eligible entries within that group. Recorded file sizes count each source file once per group, and first export timing counts each item once within a group, including Other. **Total Video Duration** alongside capture metrics uses the matching clips with known durations and keeps still-only groups available for the other columns. Shooting-day averages use valid capture dates. Keyword and collection counts use memberships.
+
+Column filters apply to the grouped results. For dates, enter a full date, part of an ISO date such as `2025-09`, or a comparison such as `>=2025-09-01`. Enter `—` to match missing metric values. CSV includes all groups in the chart's configured order across pages and writes the chosen columns in their display order. Dates use `YYYY-MM-DD` and missing values are empty. Temporary table sorts and column filters apply only to the table on screen.
+
+Saved cards, workspace exports and view links retain the selected metric columns and configured row order. Links use `e.cols` for the current view and the same `cols` suffix for alternate views. Older chart configurations open with the default columns for their metric. **Use default columns** restores that layout for the current metric.
+
 ### Shooting days, flags and gear history
 
-**Shooting Day Averages** divides dated entries or dated picks by the number of distinct valid camera-local capture dates in each filtered group. A day with no picks contributes to the divisor. A group with no valid dates has no average. The underlying data includes both counts. A date shared by two cameras counts once in each camera group and once in their combined total. Explorer recalculates this divisor when grouping small series into Other.
+**Shooting Day Averages** divides dated entries or dated picks by the number of distinct valid camera-local capture dates in each filtered group. A day with no picks contributes to the divisor. A group with no valid dates has no average. The default CSV includes both counts. A date shared by two cameras counts once in each camera group and once in their combined total. Explorer recalculates this divisor when grouping small series into Other.
 
 **Flag Coverage** divides the number of picks plus rejects by all matching entries. **Picks Among Flags** divides picks by picks plus rejects. With two picks, one reject and seven unflagged photos the rates are 30% and 66.67% respectively. If nothing is flagged, coverage is 0% and the second rate is unavailable. An unflagged photo can be a deliberate choice. A minimum for a single rate uses its denominator. A scatter plot with Picks Among Flags on either axis also applies a minimum above one to the flagged count.
 
-**First Use** and **Most Recent Use** use the earliest and latest valid camera-local dates in the filtered group. Both export as `YYYY-MM-DD`. The date columns sort chronologically. Coverage shows how many entries supplied valid dates. Changing the date range changes the history shown for a lens or camera.
+In **Lens History** and **Camera History**, **Use Dates** shows **First Use** and **Most Recent Use** together, with the most recently used gear first. These columns use the earliest and latest valid camera-local capture dates in the filtered group. A group with no valid dates shows a dash, and known dates export as `YYYY-MM-DD`. **Active Days** shows distinct shooting days and photos per shooting day for the same gear. Changing the capture date range changes the history shown in both views.
 
 ### Video duration, ISO and export timing
 
@@ -1186,7 +1196,7 @@ be summed to recover a year's value.
 
 **ISO P10**, **ISO P90** and the **Median ISO** band use continuous percentiles of positive, finite ISO readings. The line shows the median of each group. Its band spans the 10th to 90th percentiles, with gaps for missing readings or missing periods. One reading produces three equal values. The table and CSV carry all three values. Use the individual percentile metrics to compare multiple series.
 
-**Time to First Recorded Export** is a capture metric. For each entry with a valid capture date, Explorer takes the earliest retained activity hour containing an export, even if that hour contains multiple exports. It subtracts the camera-local capture date from the UTC export date and takes the median of the nonnegative calendar-day differences. Same-day exports contribute zero. The two clocks may fall on different dates near midnight. Negative differences are counted separately and excluded, as are entries without a usable date or event. The table and CSV report the usable count and the count excluded for earlier export dates.
+**Time to First Recorded Export** is a capture metric. For each entry with a valid capture date, Explorer takes the earliest retained activity hour containing an export, even if that hour contains multiple exports. It subtracts the camera-local capture date from the UTC export date and takes the median of the nonnegative calendar-day differences. Same-day exports contribute zero. The two clocks may fall on different dates near midnight. The calculation excludes negative differences and entries without a usable date or event. The preset’s default **By Shoot** table and default CSV show the usable count and the count excluded for earlier export dates. With a breakdown, the default table keeps the **Excluded** column.
 
 The earliest retained event may be later than the actual first export if Lightroom history was cleared, truncated or unrecognised. A last-export timestamp alone cannot establish the first export. Older snapshots without hourly history need a fresh import from a catalog that still has the relevant events. **Exports** continues to count recorded events by their own UTC dates.
 

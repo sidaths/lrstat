@@ -78,6 +78,30 @@ describe('multi-view presets on the bundled sample', () => {
     expect(points.find(row => row.x_val === shoot)).toMatchObject({ metric_val: 54.55, metric_y_val: 83.33 });
   });
 
+  it.each([['Lens History', 'lens', 19], ['Camera History', 'camera', 7]] as const)(
+    'compares ordered use dates and shooting days in %s', async (name, dimension, groups) => {
+      const [dates, days, picks] = presetViews(name);
+      expect(dates.viewSwitch!.labels).toEqual(['Use Dates', 'Active Days', 'Pick Rate']);
+      expect(dates).toMatchObject({
+        metric: 'most_recent_use', sortOrder: 'metric_desc', tableColumns: ['first_use', 'most_recent_use'],
+      });
+      const [dateRows, dayRows] = await Promise.all([dates, days].map(view => engine.queryExplorer(view, filters)));
+      expect(dateRows).toHaveLength(groups);
+      const latest = dateRows.map(row => row.tableValues?.most_recent_use);
+      expect(latest).toEqual(latest.toSorted((left, right) => Number(right) - Number(left)));
+      expect(dateRows.every(row => Number(row.tableValues?.first_use) <= Number(row.tableValues?.most_recent_use))).toBe(true);
+      const [header, first] = explorerCsv(dates, dateRows, 'photos').split('\n');
+      expect(header).toBe(`${dimension},first_use,most_recent_use`);
+      expect(first).toMatch(/,20\d\d-\d\d-\d\d,2026-12-27$/);
+      expect(days).toMatchObject({
+        metric: 'distinct_days', tableColumns: ['distinct_days', 'photos_per_shooting_day'],
+      });
+      expect(dayRows).toHaveLength(groups);
+      expect(dayRows.every(row => Number(row.tableValues?.photos_per_shooting_day) >= 1)).toBe(true);
+      expect(picks.metric).toBe('pick_rate');
+    },
+  );
+
   it('compares different gear breakdowns over the same years', async () => {
     const [models, brands, sensors] = await Promise.all(
       presetViews('Camera Use over Time').map(view => engine.queryExplorer(view, filters)),

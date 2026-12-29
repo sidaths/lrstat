@@ -172,25 +172,130 @@ test('Top Shooting Days ranks each flag independently and saves all three views'
   await checkBars(card, '2024-01-05', 7);
 });
 
-test('Explorer gear history compares first and last use with days and pick rate', async t => {
-  const page = await start(t, '#/explorer?sample=1');
-  await selectPreset(page, 'Lens History');
-  const chart = previewChart(page);
-  const checkColumn = async (name, value) => {
-    await chart.getByRole('columnheader', { name, exact: true }).waitFor();
-    assert.equal(await chart.getByRole('columnheader', { name: 'Series', exact: true }).count(), 0);
-    const values = chart.locator('tbody tr td:nth-child(2)');
-    await values.nth(18).waitFor();
-    if (value) await values.first().getByText(value, { exact: true }).or(
-      values.first().and(chart.getByText(value, { exact: true }))).first().waitFor();
-  };
-  await checkColumn('Most Recent Use', '2026-12-27');
-  await chooseChartView(chart, 'First Use');
-  await checkColumn('First Use', '2019-01-01');
-  await chooseChartView(chart, 'Active Days');
-  await checkColumn('Distinct Shooting Days', '512');
-  await chooseChartView(chart, 'Pick Rate');
-  await checkColumn('Pick Rate (%)');
+async function readTableHeadingLayout(table) {
+  return table.evaluate(el => {
+    const textBounds = node => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      return range.getBoundingClientRect();
+    };
+    return [...el.querySelectorAll('thead th')].map((head, index) => {
+      const label = textBounds(head.querySelector('.chart-table-label'));
+      const cell = textBounds(el.tBodies[0].rows[0].cells[index]);
+      const buttons = [...head.querySelectorAll('.chart-table-header-actions button')]
+        .map(button => button.getBoundingClientRect());
+      const numeric = head.classList.contains('num');
+      return {
+        alignment: Math.abs(numeric ? label.right - cell.right : label.left - cell.left),
+        labelTop: label.top, controlsTop: buttons[0].top, controlsShareRow: buttons[0].top === buttons[1].top,
+        gap: numeric ? label.left - buttons[1].right : buttons[0].left - label.right,
+      };
+    });
+  });
+}
+
+for (const [subject, dimension, count] of [['Lens', 'Lens', 19], ['Camera', 'Camera Model', 7]]) {
+  test(`Explorer ${subject} History compares use dates, active days and pick rate`, async t => {
+    const page = await start(t, '#/explorer?sample=1', { hasTouch: true });
+    await selectPreset(page, `${subject} History`);
+    const chart = previewChart(page);
+    const table = chart.getByRole('table', { name: 'Underlying data' });
+    const headings = async expected => {
+      await table.getByRole('columnheader', { name: expected.at(-1), exact: true }).waitFor();
+      await table.locator('tbody tr').nth(count - 1).waitFor();
+      assert.deepEqual(await table.getByRole('columnheader').evaluateAll(cells =>
+        cells.map(cell => cell.getAttribute('aria-label'))), expected);
+    };
+    const verifyAlignment = async width => {
+      await page.setViewportSize({ width, height: 900 });
+      await chart.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const layout = await readTableHeadingLayout(table);
+      assert.ok(layout.every(column => column.alignment < 1), JSON.stringify({ width, layout }));
+      assert.ok(layout.every(column => column.controlsShareRow), JSON.stringify({ width, layout }));
+      if (width === 1440) assert.ok(layout.every(column => column.gap >= 0 && column.gap < 16), JSON.stringify(layout));
+      else assert.ok(layout.every(({ labelTop, controlsTop }) => labelTop === layout[0].labelTop &&
+        controlsTop === layout[0].controlsTop && controlsTop > labelTop), JSON.stringify(layout));
+    };
+
+    await selectedChartView(chart, 'Use Dates').waitFor();
+    await headings([dimension, 'First Use', 'Most Recent Use']);
+    await table.locator('tbody tr').first().getByText('2026-12-27', { exact: true }).waitFor();
+    for (const width of [1440, 390]) await verifyAlignment(width);
+    const firstUse = table.getByRole('columnheader', { name: 'First Use', exact: true });
+    await firstUse.locator('.chart-table-label').click();
+    await firstUse.and(page.locator('[aria-sort="ascending"]')).waitFor();
+    await firstUse.getByRole('button', { name: 'Sort by First Use', exact: true }).click();
+    await firstUse.and(page.locator('[aria-sort="descending"]')).waitFor();
+    await firstUse.getByRole('button', { name: 'Filter First Use', exact: true }).click();
+    const filter = chart.getByRole('searchbox', { name: 'Filter First Use' });
+    await filter.fill('2027');
+    await filter.press('Enter');
+    await table.getByText('No rows match the column filters.').waitFor();
+    await button(chart, 'Reset table').click();
+    const [download] = await Promise.all([
+      page.waitForEvent('download'), clickChartAction(chart, 'Download underlying data as CSV'),
+    ]);
+    const [header, first] = (await readFile(await download.path(), 'utf8')).split(/\r?\n/);
+    assert.equal(header, `${subject.toLowerCase()},first_use,most_recent_use`);
+    assert.match(first, /,20\d\d-\d\d-\d\d,2026-12-27$/);
+
+    await chooseChartView(chart, 'Active Days');
+    await headings([dimension, 'Distinct Shooting Days', 'Photos per Shooting Day']);
+    for (const width of [1440, 390]) await verifyAlignment(width);
+    await chooseChartView(chart, 'Pick Rate');
+    await table.getByRole('columnheader', { name: 'Pick Rate (%)', exact: true }).waitFor();
+  });
+}
+
+test('Overview table aligns its sortable year label and numeric values with their headings', async t => {
+  const name = 'Parameter Averages by Year';
+  const page = await start(t, '#/overview?sample=1', { hasTouch: true });
+  const table = chartCard(page, name).getByRole('table', { name, exact: true });
+  await table.getByRole('row').nth(1).waitFor();
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    const layout = await readTableHeadingLayout(table);
+    assert.ok(layout.every(column => column.alignment < 1), JSON.stringify({ width, layout }));
+  }
+});
+
+test('Default Data Tables stay within four columns and retain specialized detail', async t => {
+  const route = '#/explorer?sample=1&e.type=table';
+  const page = await start(t, route);
+  for (const [fields, expected, size] of [
+    ['x=camera&e.by=none&e.m=first_use', 'First Use', 2],
+    ['x=camera&e.by=file_extension&e.m=most_recent_use', 'Most Recent Use', 3],
+    ['x=year&e.by=camera&e.m=photos_per_shooting_day', 'Shooting Days', 4],
+    ['x=year&e.by=camera&e.m=median_first_export_days', 'Items with export before capture', 4],
+  ]) {
+    await page.evaluate(fragment => { location.hash = fragment; }, `${route}&e.${fields}`);
+    const table = previewChart(page).getByRole('table', { name: 'Underlying data' });
+    await table.getByRole('columnheader', { name: expected, exact: true }).waitFor();
+    await table.locator('tbody tr td:not(.chart-table-empty)').first().waitFor();
+    assert.equal(await table.getByRole('columnheader').count(), size);
+  }
+});
+
+test('Custom tables keep photos visible when video duration has no value', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=table&e.x=camera&e.by=none&e.m=total_video_minutes' +
+    '&e.cols=count,total_video_minutes');
+  const preview = previewChart(page);
+  const table = preview.getByRole('table', { name: 'Underlying data' });
+  await table.getByRole('columnheader', { name: 'Photo Count', exact: true }).waitFor();
+  await table.getByRole('columnheader', { name: 'Total Video Duration (min)', exact: true }).waitFor();
+  await table.locator('tbody tr').nth(6).waitFor();
+  const cells = await table.locator('tbody tr').first().getByRole('cell').allTextContents();
+  assert.match(cells[1], /^\d[\d,]*$/);
+  assert.equal(cells[2], '—');
+  assert.equal(await preview.getByRole('button', { name: 'Use videos for this card', exact: true }).count(), 0);
+  await preview.getByText(/Video duration is blank in Photos only/).waitFor();
+  const title = 'Photo counts and video duration';
+  await page.locator('#exp-save-title').fill(title);
+  await saveFirstChart(page, title);
+  await openDashboard(page, 'My charts');
+  const card = chartCard(page, title);
+  await card.getByText(/Photo Count · Total Video Duration \(min\)/).waitFor();
+  await card.getByRole('table', { name: title }).locator('tbody tr').nth(6).waitFor();
 });
 
 test('Video Duration fixes Media for both views without changing the global selection', async t => {

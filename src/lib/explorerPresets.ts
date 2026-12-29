@@ -169,9 +169,14 @@ const SHOOT_FLAGS: ExplorerViewConfig = {
 function gearHistory(xDim: 'lens' | 'camera') {
   const gear: ExplorerViewConfig = { ...ANNUAL, chartType: 'table', xDim, sortOrder: 'metric_desc' };
   return dashboardViews([
-    { label: 'Last Use', config: { ...gear, metric: 'most_recent_use' } },
-    { label: 'First Use', config: { ...gear, metric: 'first_use', sortOrder: 'metric_asc' } },
-    { label: 'Active Days', config: { ...gear, metric: 'distinct_days' } },
+    {
+      label: 'Use Dates',
+      config: { ...gear, metric: 'most_recent_use', tableColumns: ['first_use', 'most_recent_use'] },
+    },
+    {
+      label: 'Active Days',
+      config: { ...gear, metric: 'distinct_days', tableColumns: ['distinct_days', 'photos_per_shooting_day'] },
+    },
     { label: 'Pick Rate', config: { ...gear, metric: 'pick_rate', minGroupSize: 1 } },
   ]);
 }
@@ -1073,7 +1078,8 @@ function viewSearchLabels(view: ExplorerViewConfig) {
   // Calendar has its own activity picker. Other charts retain unused
   // settings such as the heatmap's second dimension when changing type.
   if (view.chartType === 'calendar') return labels;
-  labels.push(METRIC_DEFINITIONS[view.metric].label, dimensionLabel(view.xDim, view.metric));
+  const metrics = view.chartType === 'table' ? view.tableColumns ?? [view.metric] : [view.metric];
+  labels.push(...metrics.map(metric => METRIC_DEFINITIONS[metric].label), dimensionLabel(view.xDim, view.metric));
   if (view.chartType === 'scatter' && view.yMetric) labels.push(METRIC_DEFINITIONS[view.yMetric].label);
   if (view.chartType === 'heatmap') labels.push(dimensionLabel(view.yDim, view.metric));
   if (view.breakdownDim !== 'none') labels.push(dimensionLabel(view.breakdownDim, view.metric));

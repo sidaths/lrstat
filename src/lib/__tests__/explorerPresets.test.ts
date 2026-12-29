@@ -129,6 +129,7 @@ describe('explorerPresets', () => {
     ['flag coverage', 'Flag Coverage'],
     ['most recent use lens', 'Lens History'],
     ['first use camera', 'Camera History'],
+    ['photos per shooting day lens', 'Lens History'],
     ['picks among flags', 'Flag Coverage'],
     ['footage', 'Video Duration'],
     ['iso p90', 'ISO Percentiles'],
