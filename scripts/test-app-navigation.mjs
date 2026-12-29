@@ -1479,8 +1479,10 @@ test('Explorer clears search before closing and restores the selected highlight'
   await search.and(page.locator(':focus')).waitFor();
   await page.keyboard.press('Tab');
   await listbox.waitFor({ state: 'hidden' });
-  await button(page, 'Primary Dimension').and(page.locator(':focus')).waitFor();
+  await button(page, 'Metric').and(page.locator(':focus')).waitFor();
   assert.equal(await page.locator('#root').evaluate(app => app.inert), false);
+  await page.keyboard.press('Tab');
+  await button(page, 'Primary Dimension').and(page.locator(':focus')).waitFor();
 
   await trigger.press('Enter');
   await search.and(page.locator(':focus')).waitFor();

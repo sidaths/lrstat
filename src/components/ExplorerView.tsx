@@ -379,7 +379,7 @@ export function ExplorerView({
   const dimensions = dimensionGroups(DIMENSION_GROUPS, config.metric, hasTools);
   const defaultOrder = defaultSeriesOrder(config.breakdownDim);
   const develop = subject === 'develop';
-  const captures = subject === 'captures';
+  const exports = subject === 'exports';
   const metrics = (develop ? DEVELOP_METRIC_GROUPS : METRIC_GROUPS).map(group => ({
     ...group,
     options: group.options.filter(option => !stack || option.value !== 'pct').map(option => {
@@ -398,7 +398,7 @@ export function ExplorerView({
     });
   }
   const metricPicker = (
-    <div className={develop ? 'form-group explorer-setting-row' : 'form-group'}>
+    <div className="form-group explorer-setting-row explorer-metric">
       <label htmlFor="exp-metric">Metric</label>
       <SearchableSelectDropdown
         id="exp-metric"
@@ -415,6 +415,7 @@ export function ExplorerView({
   const xLabel = dimensionLabel(config.xDim, config.metric);
   const yLabel = dimensionLabel(config.yDim, config.metric);
   const mLabel = metricLabel(displayConfig, filters.media);
+  const showRateMinimum = supportsRateMinimum(config);
   const reference = metricIssue(config, config.metric) ? undefined : medianOption(config);
   const referenceLabel = isActivityMetric(config.metric) ? `Median ${ACTIVITIES[eventType(config.metric)].axis} Date (UTC)`
     : metric?.kind === 'measurement' ? metric.medianLabel
@@ -696,9 +697,9 @@ export function ExplorerView({
             className="explorer-fields" role="tabpanel" id="exp-view-panel"
             aria-labelledby={`exp-view-${views?.active ?? 0}`}
           >
-            <div className="explorer-field-group">
+            <div className="explorer-field-group explorer-chart-fields">
               <ViewName key={views?.labels[views.active]} config={config} onChange={changeView} />
-              <div className="form-group explorer-setting-row">
+              <div className="form-group explorer-setting-row explorer-chart-type">
                 <label htmlFor="exp-chart-type">Chart Type</label>
                 <SearchableSelectDropdown
                   id="exp-chart-type"
@@ -710,7 +711,13 @@ export function ExplorerView({
                   onChange={chartType => changeConfig(editExplorerChartType(config, chartType))}
                 />
               </div>
-              {develop && !calendar && !scatter && metricPicker}
+              {scatter ? (
+                <ScatterControls config={config} media={filters.media} onChange={patch} />
+              ) : !calendar && !clusters && (exports ? (
+                <dl className="explorer-setting-row explorer-metric explorer-fixed-metric">
+                  <dt>Metric</dt><dd>{mLabel}</dd>
+                </dl>
+              ) : metricPicker)}
               {showToolPicker && (
                 <DevelopToolPicker selected={selectedTools} tools={tools} failed={toolsFailed}
                   onChange={keys => patch(developToolPatch(keys))} />
@@ -865,13 +872,9 @@ export function ExplorerView({
               </div>
             )}
 
-            {scatter ? (
-              <ScatterControls config={config} media={filters.media} onChange={patch} />
-            ) : !clusters && !calendar && (captures || isHeatmap || worldMap || reference) &&
-            <div className="explorer-field-group explorer-metric" role="group"
-              aria-label={captures ? 'Metric' : 'Chart reference'}>
-              {captures && metricPicker}
-              {supportsRateMinimum(config) && (
+            {!clusters && !calendar && !scatter && (showRateMinimum || isHeatmap || worldMap || reference) &&
+            <div className="explorer-field-group" role="group" aria-label="Chart options">
+              {showRateMinimum && (
                 <ChartControlPlacement label="Threshold" shown={config.showThreshold}
                   onChange={showThreshold => patch({ showThreshold })}>
                   <ThresholdSelect minimum={minimumRateGroupSize(config)} onChange={minGroupSize => patch({ minGroupSize })} />

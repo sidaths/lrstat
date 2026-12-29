@@ -204,6 +204,8 @@ With two or more tabs, use **View name** to replace a numbered placeholder.
 Each tab keeps its own settings. **Remove view** deletes the selected tab
 when there are at least two.
 
+**Chart Settings** puts **Metric** next to **Chart Type**. Captures and Develop provide a metric picker. Export charts display their fixed measure, and scatter plots offer **X metric** and **Y metric** together. Choose the activity shown on a calendar from its chart controls.
+
 **Quick Presets** replaces the whole chart, including all its views.
 If you have unsaved edits, choose **Keep editing** and save the chart to
 a dashboard first, or choose **Load preset** to discard them. Your global

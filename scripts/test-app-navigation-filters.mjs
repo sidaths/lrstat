@@ -3330,7 +3330,7 @@ test('Explorer sidebar groups category and series controls and fits at phone, ta
   const save = page.getByRole('region', { name: 'Save to Dashboard' });
   const primary = settings.locator('.explorer-primary');
   const breakdown = settings.locator('.explorer-breakdown');
-  const metric = settings.locator('.explorer-metric');
+  const chartFields = settings.locator('.explorer-chart-fields');
 
   const toggle = button(presets, 'Quick Presets');
   const list = presets.locator('.preset-list');
@@ -3346,7 +3346,7 @@ test('Explorer sidebar groups category and series controls and fits at phone, ta
   await primary.locator('#exp-x-dim').waitFor();
   await primary.locator('#exp-sort').waitFor();
   await breakdown.locator('#exp-breakdown').waitFor();
-  await metric.locator('#exp-metric').waitFor();
+  await chartFields.locator('.explorer-chart-type + .explorer-metric #exp-metric').waitFor();
   await save.locator('#exp-save-title').waitFor();
   assert.equal(await primary.locator('#exp-x-topn').inputValue(), '3');
   assert.equal(await breakdown.locator('#exp-topn').inputValue(), '4');
@@ -3417,6 +3417,44 @@ test('Explorer sidebar groups category and series controls and fits at phone, ta
   await checkFit(320);
   await button(settings, 'Remove view').click();
   await button(settings, 'Add view').waitFor();
+});
+
+test('Explorer places each subject metric beside Chart Type', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=bar&e.by=none', { hasTouch: true });
+  await page.setViewportSize({ width: 320, height: 820 });
+  const subjects = page.getByRole('group', { name: 'Explore by', exact: true });
+  const settings = page.getByRole('region', { name: 'Chart Settings', exact: true });
+  const adjacentMetric = settings.locator('.explorer-chart-type + .explorer-metric');
+  const metric = button(adjacentMetric, 'Metric');
+  assert.equal(await metric.innerText(), 'Photo Count');
+  await metric.tap();
+  await page.getByRole('option', { name: 'Pick Rate (%)', exact: true }).tap();
+  const options = settings.getByRole('group', { name: 'Chart options' });
+  await options.getByText('Threshold', { exact: true }).waitFor();
+
+  await button(subjects, 'Develop').tap();
+  assert.equal(await metric.innerText(), 'Develop Actions');
+  await metric.tap();
+  await page.getByRole('option', { name: 'Total Edit Time', exact: true }).tap();
+  assert.equal(await metric.innerText(), 'Total Edit Time');
+
+  await button(subjects, 'Exports').tap();
+  assert.equal(await adjacentMetric.locator('dt').innerText(), 'Metric');
+  assert.equal(await adjacentMetric.locator('dd').innerText(), 'Exports');
+  await button(subjects, 'Captures').tap();
+  assert.equal(await metric.innerText(), 'Pick Rate (%)');
+  await button(settings, 'Chart Type').tap();
+  await page.getByRole('option', { name: 'Scatter Plot', exact: true }).tap();
+  const scatter = settings.locator('.explorer-chart-type + .explorer-scatter');
+  await button(scatter, 'X metric').waitFor();
+  await button(scatter, 'Y metric').waitFor();
+  await button(settings, 'Group by').waitFor();
+
+  await button(settings, 'Chart Type').tap();
+  await page.getByRole('option', { name: 'Calendar', exact: true }).tap();
+  await settings.getByLabel('Open at', { exact: true }).waitFor();
+  assert.equal(await adjacentMetric.count(), 0);
+  assert.equal(await scatter.count(), 0);
 });
 
 test('Back discards a pending view name without losing Forward on blur', async t => {

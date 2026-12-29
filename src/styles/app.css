@@ -4221,6 +4221,22 @@ html:has(.filter-pin[aria-pressed='true']) {
   flex-basis: 82px;
 }
 
+.explorer-fixed-metric {
+  justify-content: start;
+  min-block-size: 34px;
+  margin: 0;
+}
+
+.explorer-fixed-metric dt {
+  flex: 0 0 82px;
+  font-weight: 600;
+}
+
+.explorer-fixed-metric dd {
+  margin: 0;
+  color: var(--text-primary);
+}
+
 #exp-view-name {
   color: var(--text-primary);
 }
@@ -4355,15 +4371,25 @@ html:has(.filter-pin[aria-pressed='true']) {
     align-content: start;
   }
 
-  .explorer-fields:has(.explorer-y, .explorer-breakdown, .explorer-scatter) .explorer-primary,
-  .explorer-field-group:is(.explorer-y, .explorer-breakdown, .explorer-scatter) {
+  .explorer-fields:has(.explorer-y, .explorer-breakdown) .explorer-primary,
+  .explorer-field-group:is(.explorer-y, .explorer-breakdown) {
     grid-column: auto;
   }
 
-  .explorer-field-group:first-child:has(#exp-view-name),
   .explorer-missing:has(> label + label) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 20px;
+  }
+
+  .explorer-chart-fields:has(.explorer-metric),
+  .explorer-scatter {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 20px;
+  }
+
+  .explorer-chart-fields > :not(.explorer-chart-type, .explorer-metric),
+  .explorer-scatter > :last-child {
+    grid-column: 1 / -1;
   }
 }
 
@@ -4392,7 +4418,8 @@ html:has(.filter-pin[aria-pressed='true']) {
     padding-inline: 6px;
   }
 
-  .explorer-setting-row > label {
+  .explorer-setting-row > label,
+  .explorer-fixed-metric dt {
     flex-basis: 76px;
   }
 
