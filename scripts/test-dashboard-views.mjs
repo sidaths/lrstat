@@ -822,8 +822,9 @@ test('Explorer builds a two-metric scatter, reuses its rows, exports and saves t
   const values = lines.map(line => line.split('",')[1].split(',').map(Number));
   assert.ok(values.every(([iso, aperture, count]) => iso > 0 && aperture > 0 && count >= 30));
   assert.deepEqual(values.map(([iso]) => iso), values.map(([iso]) => iso).sort((a, b) => b - a));
-  const sortIso = button(table, 'Sort by Avg ISO');
-  assert.equal(await sortIso.innerText(), 'Avg ISO');
+  const isoHeader = table.getByRole('columnheader', { name: 'Average ISO', exact: true });
+  assert.equal(await isoHeader.locator('.chart-table-label').innerText(), 'Avg ISO');
+  const sortIso = button(isoHeader, 'Sort by Avg ISO');
   await sortIso.press('Enter');
   await table.locator('th[aria-sort="ascending"]').waitFor();
   const isoCells = table.locator('tbody td:nth-child(3)');
@@ -917,7 +918,8 @@ test('Explorer table combines column filters, resets on chart changes and export
   const data = table.locator('tbody > tr');
   const sort = button(table, 'Sort by Photos');
   await sort.waitFor();
-  assert.equal(await sort.innerText(), 'Photos');
+  const photos = table.getByRole('columnheader', { name: 'Photo Count', exact: true });
+  assert.equal(await photos.locator('.chart-table-label').innerText(), 'Photos');
   await table.locator('tbody td.num').first().waitFor();
   const original = await data.allTextContents();
   assert.ok(original.length > 3);

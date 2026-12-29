@@ -8,6 +8,8 @@ export interface ChartColumn<T> {
   shortLabel?: string;
   value: (row: T) => string | number | null;
   numeric?: boolean;
+  /** Match the cell edge when a sortable number is displayed as a row label. */
+  align?: 'start' | 'end';
   order?: (row: T) => string | number | null;
   unit?: string;
   /** Precision for bare numeric filters when it differs from the sort value. */

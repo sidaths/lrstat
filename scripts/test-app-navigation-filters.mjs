@@ -3183,40 +3183,63 @@ test('custom chart views keep keyboard focus, history and two limits across a ta
   await page.keyboard.press('Escape');
   await saveFirstChart(page, 'Kit / Places');
   await openDashboard(page, 'My charts');
-  await page.getByRole('heading', { name: 'Kit / Places' }).waitFor();
-  await button(page, 'View Kit / Places full screen').click();
-  await button(page, 'Exit full screen for Kit / Places').and(page.locator(':focus')).waitFor();
+  const card = page.locator('.custom-board-slot').filter({
+    has: page.getByRole('heading', { name: 'Kit / Places', exact: true }),
+  });
+  const selected = name => selectedChartView(card, name);
+  const cardFocus = name => selected(name).and(page.locator(':focus')).waitFor();
+  await button(card, 'View Kit / Places full screen').click();
+  await button(card, 'Exit full screen for Kit / Places').and(page.locator(':focus')).waitFor();
   // A different tab may hold the lock beyond the next animation frame.
   // Keep the table mounted until the original keypress has been painted.
   await holdWorkspaceLock(page, async () => {
-    await chooseChartView(page, 'Kit', { keyboard: true });
+    await chooseChartView(card, 'Kit', { keyboard: true });
     await page.evaluate(() => new Promise(requestAnimationFrame));
-    if (await page.locator('.chart-view-picker:visible').count()) {
-      await selectedChartView(page, 'Places').and(page.locator(':focus')).waitFor();
+    if (await card.locator('.card-toolbar .chart-view-picker:visible').count()) {
+      await cardFocus('Places');
     } else {
-      await views.getByRole('button', { name: 'Kit', pressed: false }).and(page.locator(':focus')).waitFor();
+      await chartViews(card).getByRole('button', { name: 'Kit', pressed: false }).and(page.locator(':focus')).waitFor();
     }
-    await selectedChartView(page, 'Places').waitFor();
+    await selected('Places').waitFor();
   });
-  await focus('Kit');
-  await page.locator('.is-fullscreen .chart-host canvas').first().waitFor();
+  await cardFocus('Kit');
+  await card.locator('.is-fullscreen .chart-host canvas').first().waitFor();
   await page.keyboard.press('Escape');
-  await page.locator('.is-fullscreen').waitFor({ state: 'hidden' });
-  await button(page, 'View Kit / Places full screen').and(page.locator(':focus')).waitFor();
-  assert.equal(await views.evaluate(el => {
-    const header = el.closest('.card-header');
-    return header.scrollWidth <= header.clientWidth && el.scrollWidth <= el.clientWidth;
-  }), true);
-  await chooseChartView(page, 'Places', { keyboard: true });
-  await focus('Places');
+  await card.locator('.is-fullscreen').waitFor({ state: 'hidden' });
+  await button(card, 'View Kit / Places full screen').and(page.locator(':focus')).waitFor();
+  // ResizeObserver can replace the fullscreen view control while the card
+  // settles. Measure the live toolbar once it survives a full frame.
+  const { header, control } = await card.evaluate(async slot => {
+    let previous = null;
+    const deadline = performance.now() + 3000;
+    while (performance.now() < deadline) {
+      await new Promise(requestAnimationFrame);
+      const header = slot.querySelector('.card-header');
+      const control = header?.querySelector('.chart-view-switch, .chart-view-picker');
+      if (!control?.isConnected || !control.getClientRects().length || getComputedStyle(control).visibility !== 'visible') {
+        previous = null;
+        continue;
+      }
+      const headerWidth = header.clientWidth;
+      const controlWidth = control.clientWidth;
+      if (previous?.control === control && previous.headerWidth === headerWidth && previous.controlWidth === controlWidth) {
+        return { header: [header.scrollWidth, headerWidth], control: [control.scrollWidth, controlWidth] };
+      }
+      previous = { control, headerWidth, controlWidth };
+    }
+    throw new Error('Chart view control did not settle after exiting fullscreen');
+  });
+  assert.ok(header[0] <= header[1] && control[0] <= control[1], JSON.stringify({ header, control }));
+  await chooseChartView(card, 'Places', { keyboard: true });
+  await cardFocus('Places');
 
   // A delayed switch must not steal focus back after the user moves on.
   const elsewhere = link(page, 'Chart Explorer');
   await holdWorkspaceLock(page, async () => {
-    await chooseChartView(page, 'Kit', { keyboard: true });
+    await chooseChartView(card, 'Kit', { keyboard: true });
     await elsewhere.focus();
   });
-  await selectedChartView(page, 'Kit').waitFor();
+  await selected('Kit').waitFor();
   await elsewhere.and(page.locator(':focus')).waitFor();
 });
 
@@ -3639,7 +3662,7 @@ test('Develop crop opens Plot first, shares rows with Table and restores the sel
   ]) {
     const header = card.getByRole('columnheader', { name: full, exact: true });
     const sort = button(header, `Sort by ${sortName}`);
-    assert.equal(await sort.innerText(), short);
+    assert.equal(await header.locator('.chart-table-label').innerText(), short);
     assert.equal(await sort.getAttribute('title'), `Sort ${full} ascending`);
   }
   const expected = await card.getByRole('table').evaluate(el => {

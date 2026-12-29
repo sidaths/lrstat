@@ -20,8 +20,8 @@ const TIME_VIEWS = ['By cutoff', 'By year', 'Table'] as const;
 type TimeView = typeof TIME_VIEWS[number];
 const TOOL_TITLE = 'Recorded Develop Tool Use by Capture Year';
 const TIME_TITLE = 'Estimated Edit Time';
-const CAPTURE_YEAR_COLUMN = {
-  id: 'year', label: 'Capture year', numeric: true, value: (row: { year: number }) => row.year,
+const CAPTURE_YEAR_COLUMN: ChartColumn<{ year: number }> = {
+  id: 'year', label: 'Capture year', numeric: true, align: 'start', value: row => row.year,
 };
 const MEDIAN_TIME_COLUMN = {
   id: 'median', label: 'Median per measured photo', numeric: true,
@@ -81,7 +81,7 @@ function ToolUseTable({ activity, tools, includeBatches, empty }: {
 function EditTimeTables({ activity }: { activity: DevelopActivity }) {
   const cutoffColumns: ChartColumn<DevelopActivity['timing'][number]>[] = [
     {
-      id: 'cutoff', label: 'Maximum gap', shortLabel: 'Max gap', numeric: true, value: row => row.cutoff,
+      id: 'cutoff', label: 'Maximum gap', shortLabel: 'Max gap', numeric: true, align: 'start', value: row => row.cutoff,
       filterHint: 'Compare the maximum gap in seconds.',
     },
     {

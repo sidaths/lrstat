@@ -123,7 +123,7 @@ export function ChartTable<T>({
             aria-label={`Filter ${activeColumn.label}`}
             aria-invalid={editor.invalid || undefined}
             aria-describedby={editor.invalid ? editorId + '-error' : undefined}
-            placeholder={activeColumn.numeric ? `e.g. ${example}` : 'Contains…'}
+            placeholder={activeColumn.numeric ? `e.g. ${example}` : activeColumn.unit === 'date' ? 'e.g. 2025-09' : 'Contains…'}
             title={activeColumn.filterHint ?? (activeColumn.numeric ? numericHint : undefined)}
             value={editor.text}
             onChange={event => setEditor({ id: activeColumn.id, text: event.target.value })}
@@ -150,20 +150,26 @@ export function ChartTable<T>({
               const Icon = current === 'ascending' ? ArrowUp : current === 'descending' ? ArrowDown : ArrowUpDown;
               const expanded = editor?.id === id;
               const applied = filters[id];
-              return <th key={id} scope="col" aria-label={label} className={numeric ? 'num' : undefined} aria-sort={current}>
+              const sortId = `${editorId}-sort-${id}`;
+              const align = column.align ?? (numeric ? 'end' : 'start');
+              return <th key={id} scope="col" aria-label={label} className={align === 'end' ? 'num' : undefined} aria-sort={current}>
                 <div className="chart-table-header">
-                  <button type="button" disabled={initialLoad} onClick={() => changeQuery({ filters, sort: nextSort(sort, id) })}
-                    aria-label={`Sort by ${sortLabel}`} title={current === 'descending' ? `Restore original order (${label})`
-                      : `Sort ${label} ${current === 'ascending' ? 'descending' : 'ascending'}`}>
-                    {shortLabel}<Icon size={13} aria-hidden="true" />
-                  </button>
-                  <button type="button" disabled={initialLoad} className={applied ? 'is-filtered' : undefined} data-filter-column={id}
-                    aria-label={`Filter ${label}${applied ? `, applied ${applied}` : ''}`} aria-expanded={expanded}
-                    aria-controls={expanded ? editorId : undefined}
-                    title={applied ? `Filter ${label} (${applied})` : `Filter ${label}`}
-                    onClick={() => expanded ? closeEditor(false) : setEditor({ id, text: applied ?? '' })}>
-                    <Filter size={13} aria-hidden="true" />
-                  </button>
+                  <label className="chart-table-label" htmlFor={sortId}>{shortLabel}</label>
+                  <div className="chart-table-header-actions">
+                    <button id={sortId} type="button" disabled={initialLoad}
+                      onClick={() => changeQuery({ filters, sort: nextSort(sort, id) })}
+                      aria-label={`Sort by ${sortLabel}`} title={current === 'descending' ? `Restore original order (${label})`
+                        : `Sort ${label} ${current === 'ascending' ? 'descending' : 'ascending'}`}>
+                      <Icon size={13} aria-hidden="true" />
+                    </button>
+                    <button type="button" disabled={initialLoad} className={applied ? 'is-filtered' : undefined} data-filter-column={id}
+                      aria-label={`Filter ${label}${applied ? `, applied ${applied}` : ''}`} aria-expanded={expanded}
+                      aria-controls={expanded ? editorId : undefined}
+                      title={applied ? `Filter ${label} (${applied})` : `Filter ${label}`}
+                      onClick={() => expanded ? closeEditor(false) : setEditor({ id, text: applied ?? '' })}>
+                      <Filter size={13} aria-hidden="true" />
+                    </button>
+                  </div>
                 </div>
               </th>;
             })}

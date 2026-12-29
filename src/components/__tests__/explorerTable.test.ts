@@ -35,8 +35,10 @@ it('renders a measurement and its media count using the shared headings', () => 
   expect(headers(html)).toEqual(['Month of Year', 'Camera Brand', 'Average Focal Length (Actual)', 'Items measured']);
   expect(html).toContain('aria-label="Sort by Avg Focal Length (Actual)" title="Sort Average Focal Length (Actual) ascending"');
   expect(html).toContain('aria-label="Sort by Items measured"');
-  expect(html).toContain('>Avg Focal Length (Actual)<svg');
-  expect(html).toContain('>Measured<svg');
+  const sortId = html.match(/<label class="chart-table-label" for="([^"]+)">Avg Focal Length \(Actual\)<\/label>/)?.[1];
+  expect(sortId).toBeTruthy();
+  expect(html).toContain(`<button id="${sortId}" type="button" aria-label="Sort by Avg Focal Length (Actual)"`);
+  expect(html).toMatch(/<label class="chart-table-label" for="[^"]+">Measured<\/label>/);
   expect(html).toContain('<td class="num">—</td><td class="num">0 of 4</td>');
 });
 

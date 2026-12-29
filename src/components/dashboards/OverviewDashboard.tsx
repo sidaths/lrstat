@@ -38,7 +38,7 @@ const ACTIVITY_CHART_HEIGHT = 340;
 
 function ParameterAveragesTable({ rows, mediaLabel }: { rows: readonly ParameterAverageRow[]; mediaLabel: string }) {
   const columns: ChartColumn<ParameterAverageRow>[] = [
-    { id: 'year', label: 'Year', numeric: true, value: row => Number(row.year) },
+    { id: 'year', label: 'Year', numeric: true, align: 'start', value: row => Number(row.year) },
     { id: 'items', label: mediaLabel, numeric: true, value: row => row.photos },
     { id: 'aperture', label: 'Avg Aperture', numeric: true, value: row => row.avg_aperture },
     { id: 'iso', label: 'Avg ISO', numeric: true, value: row => row.avg_iso },
