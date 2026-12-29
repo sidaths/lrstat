@@ -103,7 +103,7 @@ export function buildDevelopTimelineOption(
       symbolSize: isLine ? 4 : undefined,
       smooth: isLine ? 0.25 : undefined,
       triggerEvent: isLine ? true : undefined,
-      emphasis: { focus: 'series' },
+      emphasis: { focus: 'series', ...(isLine && { lineStyle: { width: 'bolder' as const } }) },
       data: timeline.map((r) => r[s.key]),
     })),
   };

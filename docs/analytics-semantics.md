@@ -723,6 +723,8 @@ Links and saved cards retain the override independently in each view.
 
 Hovering a bar or line highlights its series in chart order and scrolls that row into view. On camera and lens pick-rate stacks, each year shows its pick count just before the percentage. If the list is too tall, move the pointer directly into the tooltip and scroll the rows. The category heading and stack total stay visible.
 
+Hover a visible legend entry to highlight its bars, line or filled area and dim the other series. Area and Line strokes widen during emphasis so they are easier to follow through overlaps. Clicking or tapping a legend entry toggles its visibility. A hidden entry leaves the other series at their normal opacity.
+
 Gear ranks known camera and lens names independently. Each top card shows
 the winner's share of all matching entries, including entries with missing
 names. Its stacked charts retain every known primary value up to the

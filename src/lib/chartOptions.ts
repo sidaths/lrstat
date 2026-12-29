@@ -2766,7 +2766,9 @@ export function buildSeriesOption(
     symbolSize: isLine ? 4 : undefined,
     smooth: isLine && unit !== '%' ? 0.25 : undefined,
     areaStyle: config.chartType === 'area' ? { opacity: tc.areaOpacity } : undefined,
-    emphasis: seriesNames.length > 1 ? { focus: 'series' } : undefined,
+    emphasis: seriesNames.length > 1
+      ? { focus: 'series', ...(isLine && { lineStyle: { width: 'bolder' as const } }) }
+      : undefined,
     triggerEvent: isLine && (seriesNames.length > 1 || axis) ? true : undefined,
     itemStyle: { color: seriesColor(name) },
     ...(flagCoverage && {

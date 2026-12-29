@@ -563,9 +563,15 @@ export function EChartCard({
           : typeof p?.batch?.[0]?.seriesName === 'string' && p.batch[0].seriesName.length > 0
             ? p.batch[0].seriesName
             : null;
-      if (name) {
-        applyActiveMedianSeries(name);
+      if (!name) return;
+      if (legendSelectedRef.current[name] === false && hasInteractiveSeriesLegend(optionRef.current)) {
+        // ECharts highlights the legend entry even after toggling its series
+        // off, which can dim every remaining series.
+        applyActiveMedianSeries(null);
+        chart.dispatchAction({ type: 'downplay', seriesName: name }, { silent: true });
+        return;
       }
+      applyActiveMedianSeries(name);
     });
 
     chart.on('downplay', (params: unknown) => {
@@ -775,7 +781,12 @@ export function EChartCard({
       cancelAnimationFrame(clearMedianRafRef.current);
       clearMedianRafRef.current = null;
     }
+    const active = activeMedianSeriesRef.current;
     activeMedianSeriesRef.current = null;
+    if (active !== null) {
+      // Replacing the legend alone can leave the plot in its emphasis state.
+      chartRef.current?.dispatchAction({ type: 'downplay', seriesName: active }, { silent: true });
+    }
     if (medianStatusRef.current) medianStatusRef.current.textContent = '';
     legendPageRef.current = clamped;
     setLegendPage(clamped);

@@ -353,6 +353,103 @@ export function registerChartVisualTests(openApp, snapshot) {
     assert.deepEqual(await colours(true), initial);
   });
 
+  for (const [kind, touch] of [
+    ['stacked_bar', false], ['line', false], ['area', false],
+    ['stacked_bar', true], ['line', true], ['area', true],
+  ]) {
+    test(`chart visuals · ${kind} legend focus and visibility with ${touch ? 'touch' : 'a mouse'}`, async t => {
+      const page = await openApp(t, 'scripts/axis-chart.html', {
+        viewport: { width: 390, height: 844 }, hasTouch: touch,
+      });
+      await page.evaluate(type => window.renderChart(type, 20, false, true), kind);
+      const plot = page.locator('.chart-host');
+      await painted(plot);
+      const first = 'Camera 1';
+      const second = 'Camera 2';
+      const point = (name, swatch = false) => plot.evaluate((host, { name, swatch }) => {
+        const label = window.chart.getZr().storage.getDisplayList()
+          .find(item => item.type === 'tspan' && item.style.text === name);
+        const element = swatch ? label.parent.parent.childAt(0) : label;
+        const bounds = element.getBoundingRect().clone();
+        bounds.applyTransform(element.getComputedTransform());
+        const { left, top } = host.getBoundingClientRect();
+        return [left + bounds.x + bounds.width / 2, top + bounds.y + bounds.height / 2];
+      }, { name, swatch });
+      const expectFocus = (active = null, hidden = null) => page.waitForFunction(({ active, hidden, kind }) => {
+        const chart = window.chart;
+        const model = chart.getModel();
+        const types = kind === 'stacked_bar' ? ['rect'] : kind === 'line'
+          ? ['ec-polyline'] : ['ec-polyline', 'ec-polygon'];
+        const series = model.getSeries().filter(s => !s.option.silent);
+        if (!chart.getZr().animation.isFinished()) return false;
+        const labelled = chart.getOption().series.filter(s => s.markLine?.data[0].label.show).map(s => s.name);
+        const expectedLabels = active && kind !== 'stacked_bar' ? [active] : [];
+        if (labelled.length !== expectedLabels.length || labelled[0] !== expectedLabels[0]) return false;
+        return series.every(s => {
+          if (model.isSeriesFiltered(s) !== (s.name === hidden)) return false;
+          if (s.name === hidden) return true;
+          const shapes = [];
+          chart.getViewOfSeriesModel(s).group.traverse(shape => {
+            if (types.includes(shape.type)) shapes.push(shape);
+          });
+          const emphasis = active === s.name;
+          const blur = active !== null && !emphasis;
+          return shapes.length >= types.length && shapes.every(shape => {
+            const opacity = (shape.type === 'ec-polygon' ? 0.22 : 1) * (blur ? 0.1 : 1);
+            return Math.abs(shape.style.opacity - opacity) < 0.001 &&
+              shape.currentStates.includes('emphasis') === emphasis &&
+              (shape.type !== 'ec-polyline' || shape.style.lineWidth === (emphasis ? 3 : 2));
+          });
+        });
+      }, { active, hidden, kind }, { timeout: 3000 });
+      const toggle = async (name, swatch) => {
+        const [x, y] = await point(name, swatch);
+        if (touch) await page.touchscreen.tap(x, y);
+        else await page.mouse.click(x, y);
+      };
+
+      await expectFocus();
+      if (!touch) {
+        // Move straight from the plot to the legend, then within the same key.
+        const [x, y] = await plot.evaluate(host => {
+          const chart = window.chart;
+          const { left, top } = host.getBoundingClientRect();
+          const bar = chart.getModel().getSeriesByIndex(0).getData().getItemLayout(1);
+          const [x, y] = bar?.width ? [bar.x + bar.width / 2, bar.y + bar.height / 2]
+            : chart.convertToPixel({ seriesIndex: 0 }, [1, 50]);
+          return [left + x, top + y];
+        });
+        await page.mouse.move(x, y);
+        await expectFocus(first);
+        await page.mouse.move(...await point(second, true));
+        await expectFocus(second);
+        await page.mouse.move(...await point(second));
+        await expectFocus(second);
+      }
+      await toggle(first, true);
+      await expectFocus(null, first);
+      if (!touch) {
+        // A hidden series must leave the other series readable on re-entry.
+        await page.mouse.move(...await point(second));
+        await expectFocus(second, first);
+        await page.mouse.move(...await point(first));
+        await expectFocus(null, first);
+      }
+      await toggle(first);
+      await expectFocus(first);
+      if (!touch) {
+        await page.mouse.move(2, 2);
+        await expectFocus();
+        await page.mouse.move(...await point(first));
+        await expectFocus(first);
+      }
+      const next = page.getByRole('button', { name: 'Next legend page' });
+      if (touch) await next.tap();
+      else await next.press('Enter');
+      await expectFocus();
+    });
+  }
+
   for (const [kind, count, touch] of [
     ['stacked_bar', 3, false], ['line', 3, false], ['stacked_bar', 3, true],
     ['bar', 20, false], ['line', 20, false], ['stacked_bar', 20, true],

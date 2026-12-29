@@ -1541,7 +1541,7 @@ describe('chartOptions theming', () => {
     expect(hasSeriesMedians(multiAreaRaw)).toBe(true);
     const multiAreaOpt = multiAreaRaw as {
       series: Array<{
-        emphasis?: { focus?: string };
+        emphasis?: { focus?: string; lineStyle?: { width?: string } };
         triggerEvent?: boolean;
         markLine?: {
           blur?: { lineStyle?: { opacity?: number }; label?: { opacity?: number } };
@@ -1551,8 +1551,8 @@ describe('chartOptions theming', () => {
         };
       }>;
     };
-    expect(multiAreaOpt.series[0].emphasis).toEqual({ focus: 'series' });
-    expect(multiAreaOpt.series[1].emphasis).toEqual({ focus: 'series' });
+    expect(multiAreaOpt.series[0].emphasis).toEqual({ focus: 'series', lineStyle: { width: 'bolder' } });
+    expect(multiAreaOpt.series[1].emphasis).toEqual({ focus: 'series', lineStyle: { width: 'bolder' } });
     expect(multiAreaOpt.series[0].triggerEvent).toBe(true);
     expect(multiAreaOpt.series[1].triggerEvent).toBe(true);
     expect(multiAreaOpt.series[2].markLine?.blur).toEqual({

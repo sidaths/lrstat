@@ -185,7 +185,7 @@ function toolOption(activity: DevelopActivity, tools: ToolSeries, colorKeys: str
     series: tools.map(tool => ({
       type: 'line', name: tool.name, symbolSize: 6, triggerEvent: true,
       itemStyle: { color: tc.palette[colorKeys.indexOf(tool.key)] },
-      emphasis: { focus: 'series' },
+      emphasis: { focus: 'series', lineStyle: { width: 'bolder' } },
       data: activity.years.map(({ year, covered }, index) => {
         const count = tool.counts[index];
         details.set(JSON.stringify([String(year), tool.name]), photoShare(count, covered));
