@@ -2,23 +2,26 @@ import type { ExplorerChartConfig, MediaFilter } from '../types/photo';
 import type { ExplorerRow } from './duckdbEngine';
 import { formatActivityMedianDate } from './dateFilters';
 import { medianAxis } from './medianRules';
-import { countUnit, denominatorScope } from './metricPresentation';
+import { countUnit, denominatorScope, formatFocal35Sources } from './metricPresentation';
 import { dimensionLabel } from './explorerOptions';
 import { formatMetricCell, isActivityMetric, isEditTimeMetric, METRIC_DEFINITIONS } from './metrics';
 import { selectedDevelopTools } from './developToolSelection';
 import { hasTableBreakdown } from './tableColumns';
 
 const quote = (value: string) => `"${value.replace(/"/g, '""')}"`;
+const FOCAL_SOURCE_HEADER = 'focal_length_35mm_sources_exif_database_override';
 
 export function explorerCsv(config: ExplorerChartConfig, rows: readonly ExplorerRow[], media: MediaFilter) {
   const { xDim, metric, yMetric } = config;
   if (config.chartType === 'table' && config.tableColumns) {
     const columns = config.tableColumns;
     const split = hasTableBreakdown(config);
-    const header = [xDim, ...(split ? [config.breakdownDim] : []), ...columns];
+    const header = [xDim, ...(split ? [config.breakdownDim] : []),
+      ...columns.map(key => key === 'focal_length_35mm_sources' ? FOCAL_SOURCE_HEADER : key)];
     return [header.join(','), ...rows.map(row => [
       quote(row.x_val), ...(split ? [quote(row.series_val)] : []),
-      ...columns.map(key => formatMetricCell(row.tableValues?.[key] ?? null, 'csv', key)),
+      ...columns.map(key => key === 'focal_length_35mm_sources'
+        ? formatFocal35Sources(row, 'csv') : formatMetricCell(row.tableValues?.[key] ?? null, 'csv', key)),
     ].join(','))].join('\n');
   }
   if (config.chartType === 'scatter') {
@@ -48,6 +51,7 @@ export function explorerCsv(config: ExplorerChartConfig, rows: readonly Explorer
   const exportDelay = metric === 'median_first_export_days';
   const perDay = METRIC_DEFINITIONS[metric].kind === 'per_day';
   const isoRange = metric === 'iso_percentile_range';
+  const focalSources = metric === 'focal_length_35mm_sources';
   const reportMetric = editTime || exportDelay || isoRange || metric === 'total_video_minutes';
   const tools = metric === 'develop_actions' ? selectedDevelopTools(config) : [];
   const activityMedian = activity && medianAxis(config) === 'x';
@@ -66,6 +70,7 @@ export function explorerCsv(config: ExplorerChartConfig, rows: readonly Explorer
     ...(activityMedian ? ['median_date_utc'] : []),
     ...(exportDelay ? ['negative_delay_count'] : []),
     ...(isoRange ? ['iso_p10', 'iso_p90'] : []),
+    ...(focalSources ? [FOCAL_SOURCE_HEADER] : []),
     ...(reportMetric ? ['metric'] : []),
   ];
   return [header.join(','), ...rows.map(row => [
@@ -78,6 +83,7 @@ export function explorerCsv(config: ExplorerChartConfig, rows: readonly Explorer
     ...(activityMedian ? [formatActivityMedianDate(row.x_median)] : []),
     ...(exportDelay ? [row.negative_delay_count] : []),
     ...(isoRange ? [formatMetricCell(row.iso_p10 ?? null, 'csv'), formatMetricCell(row.iso_p90 ?? null, 'csv')] : []),
+    ...(focalSources ? [formatFocal35Sources(row, 'csv')] : []),
     ...(reportMetric ? [metric] : []),
   ].join(','))].join('\n');
 }

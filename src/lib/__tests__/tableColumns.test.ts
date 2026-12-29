@@ -13,6 +13,10 @@ const base: ExplorerChartConfig = {
   metric: 'most_recent_use', sortOrder: 'metric_desc',
 };
 const gear: ExplorerChartConfig = { ...base, tableColumns: ['first_use', 'most_recent_use'] };
+const parameters: ExplorerChartConfig = {
+  ...base, xDim: 'year', metric: 'count', sortOrder: 'dim_asc',
+  tableColumns: ['count', 'avg_aperture', 'avg_iso', 'avg_focal_length_35mm', 'focal_length_35mm_sources'],
+};
 const card = { id: 'gear-history', title: 'Gear history', width: 'half', createdAt: '2026-01-01' } as const;
 
 describe('Explorer table columns', () => {
@@ -22,6 +26,9 @@ describe('Explorer table columns', () => {
     const split = { ...gear, breakdownDim: 'camera' } as const;
     expect(tableMetricCapacity(split)).toBe(4);
     expect(validTableColumns(split, gear.tableColumns)).toBe(true);
+    expect(validTableColumns(parameters, parameters.tableColumns)).toBe(true);
+    expect(validTableColumns({ ...parameters, breakdownDim: 'camera' }, parameters.tableColumns)).toBe(false);
+    expect(validTableColumns({ ...parameters, breakdownDim: 'camera' }, parameters.tableColumns?.slice(0, 4))).toBe(true);
     for (const columns of [
       [], ['first_use'], ['most_recent_use', 'most_recent_use'],
       ['most_recent_use', 'missing'], ['most_recent_use', null], ['most_recent_use', ,],

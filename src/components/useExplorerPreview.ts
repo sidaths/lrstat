@@ -30,6 +30,7 @@ function captureMetricNote(metric: MetricKey, filters: GlobalFilters): string | 
   }
   if (metric === 'recorded_export_rate') return 'Presence of a recorded last export date';
   if (metric === 'median_file_size_mb') return 'One recorded measurement per source file';
+  if (metric === 'focal_length_35mm_sources') return '35mm sources show EXIF / Database / Override. Sorting and filtering use the total.';
   if (metric === 'total_video_minutes') return filters.media === 'photos'
     ? 'Video duration is blank in Photos only' : 'Based on videos with recorded durations';
   if (METRIC_DEFINITIONS[metric]?.kind === 'per_day') return 'Based on matching entries with valid capture dates';
@@ -175,7 +176,7 @@ export function useExplorerPreview(config: ExplorerChartConfig, filters: GlobalF
   const dateMetric = METRIC_DEFINITIONS[config.metric]?.kind === 'date';
   const summary = scatter ? [scatterSummary(config, rows, media), durationNote].filter(Boolean).join(' · ')
     : table ? `${pagination.total.toLocaleString()} rows` + (note && (tableColumns || minimum || ratedOnly || isActivityMetric(config.metric)
-      || durationNote || dateMetric || config.metric === 'median_first_export_days') ? ` · ${note}` : '')
+      || durationNote || dateMetric || config.metric === 'median_first_export_days' || config.metric === 'focal_length_35mm_sources') ? ` · ${note}` : '')
     : map || calendar ? '' : formatChartDataSummary(config, rows, heatCells, axes, topCategories)
       + (topCategories ? '' : limitNote) + (note ? ` · ${note}` : '');
   const suggestion = plotLimit && suggestPlotLimit(config, plotLimit.columns, plotLimit.rows);

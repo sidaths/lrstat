@@ -391,6 +391,10 @@ export const METRIC_GROUPS: SelectOptionGroup<MetricKey>[] = [
         description: 'Median, 10th and 90th percentiles of measured ISO within each category',
       },
       metricOption('avg_focal_length_35mm', ['equivalent', 'mm']),
+      {
+        ...metricOption('focal_length_35mm_sources', ['provenance', 'crop factor', 'equivalent', 'EXIF', 'database', 'override']),
+        description: 'Counts in EXIF / Database / Override order. Sort and filter by their total.',
+      },
       metricOption('avg_focal_length', ['native', 'mm']),
       metricOption('avg_crop_factor', ['sensor', 'multiplier']),
       metricOption('avg_aperture', ['f-stop', 'actual']),

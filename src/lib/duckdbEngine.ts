@@ -43,7 +43,11 @@ import { SAVED_DEVELOP_COLUMNS } from './savedDevelopTools';
 import { DEVELOP_KPIS, DEVELOP_KPI_KEYS } from './developKpis';
 import type { CalendarBreakdownRow, CalendarRow } from './activityCalendar';
 import { buildActivityCalendarBreakdownQuery, buildActivityCalendarQuery } from './activityCalendarQuery';
-import { CULLING_RATES, isActivityMetric, METRIC_DEFINITIONS, metricSql, STANDARD_EDIT_GAP_SECONDS } from './metrics';
+import {
+  CULLING_RATES, FOCAL_35MM_SOURCE_AGGREGATES, FOCAL_35MM_SOURCE_COLUMNS, isActivityMetric,
+  METRIC_DEFINITIONS, metricSql, PARAMETER_AVERAGE_PRECISION, STANDARD_EDIT_GAP_SECONDS,
+  type Focal35SourceCounts,
+} from './metrics';
 import { isMaskTool, selectedDevelopTools, validDevelopTool } from './developToolSelection';
 import { parseEmbeddedSnapshotMetadata } from './snapshotMeta';
 import { validateCleanupRules } from './cleanupValidation';
@@ -360,7 +364,7 @@ function populationCounts(row: PopulationCounts): PopulationCounts {
   return counts;
 }
 
-export interface ExplorerRow extends PopulationCounts {
+export interface ExplorerRow extends PopulationCounts, Partial<Focal35SourceCounts> {
   x_val: string;
   series_val: string;
   series_is_remainder?: true;
@@ -396,6 +400,9 @@ function explorerRow(row: ExplorerSqlRow, config: ExplorerChartConfig): Explorer
   };
   if (row.iso_p10 !== undefined) result.iso_p10 = row.iso_p10 === null ? null : Number(row.iso_p10);
   if (row.iso_p90 !== undefined) result.iso_p90 = row.iso_p90 === null ? null : Number(row.iso_p90);
+  for (const column of FOCAL_35MM_SOURCE_COLUMNS) {
+    if (row[column] != null) result[column] = Number(row[column]);
+  }
   if (config.chartType === 'table' && config.tableColumns) {
     result.tableValues = Object.fromEntries(config.tableColumns.map(metric => {
       const value = row[tableMetricSqlColumn(metric, config.metric)];
@@ -436,16 +443,13 @@ function heatmapCell(row: HeatmapResult): HeatmapResult {
   };
 }
 
-export interface ParameterAverageRow {
+export interface ParameterAverageRow extends Focal35SourceCounts {
   year: number;
   photos: number;
   avg_aperture: number | null;
   avg_iso: number | null;
   avg_focal_length: number | null;
   avg_focal_length_35mm: number | null;
-  focal35Native: number;
-  focal35Database: number;
-  focal35Override: number;
 }
 
 // A copy can match even when its original does not. Only Culling's
@@ -2031,13 +2035,11 @@ export class DuckDbEngine {
       SELECT
         year,
         COUNT(*) AS photos,
-        ${metricSql('avg_aperture', 1)} AS avg_aperture,
-        ${metricSql('avg_iso', 0)} AS avg_iso,
+        ${metricSql('avg_aperture', PARAMETER_AVERAGE_PRECISION.avg_aperture)} AS avg_aperture,
+        ${metricSql('avg_iso', PARAMETER_AVERAGE_PRECISION.avg_iso)} AS avg_iso,
         ${metricSql('avg_focal_length')} AS avg_focal_length,
         ${metricSql('avg_focal_length_35mm')} AS avg_focal_length_35mm,
-        COUNT(*) FILTER (WHERE focal_length_35mm_source = 'native') AS focal35Native,
-        COUNT(*) FILTER (WHERE focal_length_35mm_source = 'database') AS focal35Database,
-        COUNT(*) FILTER (WHERE focal_length_35mm_source = 'override') AS focal35Override
+        ${FOCAL_35MM_SOURCE_AGGREGATES}
       FROM photos_clean
       ${cond}
       GROUP BY year

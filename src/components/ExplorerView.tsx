@@ -390,7 +390,8 @@ export function ExplorerView({
   const exports = subject === 'exports';
   const metrics = (develop ? DEVELOP_METRIC_GROUPS : METRIC_GROUPS).map(group => ({
     ...group,
-    options: group.options.filter(option => !stack || option.value !== 'pct').map(option => {
+    options: group.options.filter(option => (!stack || option.value !== 'pct') &&
+      (option.value !== 'focal_length_35mm_sources' || config.chartType === 'table' || option.value === config.metric)).map(option => {
       // A Develop Tool breakdown can become a single-series bar when switching to a photo metric.
       const target = develop && option.value !== config.metric ? editExplorer(config, { metric: option.value }) : config;
       const reason = metricIssue(target, option.value);

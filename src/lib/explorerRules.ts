@@ -84,6 +84,9 @@ export function metricIssue(
     return 'Keeper Rate combined flags and stars. Choose Pick Rate or Rated 3★ or Higher in Explorer.';
   }
   if (!Object.hasOwn(METRIC_DEFINITIONS, metric)) return 'Choose a supported metric in Explorer.';
+  if (metric === 'focal_length_35mm_sources' && chartType !== 'table') {
+    return 'Choose Data Table to show 35mm source counts.';
+  }
   if (metric === 'iso_percentile_range') {
     if (chartType !== 'line' && chartType !== 'table') return 'Choose Line or Data Table to show the ISO percentile range.';
     if (breakdownDim && breakdownDim !== 'none' && breakdownDim !== xDim) {
@@ -405,7 +408,8 @@ export function editExplorer(
     updated.breakdownDim = 'none';
   }
   if (patch.chartType && patch.chartType !== config.chartType && patch.metric === undefined &&
-      (METRIC_DEFINITIONS[config.metric]?.kind === 'date' || config.metric === 'median_first_export_days') &&
+      (METRIC_DEFINITIONS[config.metric]?.kind === 'date' || config.metric === 'median_first_export_days' ||
+        config.metric === 'focal_length_35mm_sources') &&
       metricIssue(updated, config.metric)) {
     updated.metric = 'count';
   }

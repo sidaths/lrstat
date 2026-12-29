@@ -2,18 +2,17 @@ import type { ChartColumn } from '../lib/chartTable';
 import { naturalSeriesRank, UNRANKED_SERIES } from '../lib/chartOptions';
 import type { ExplorerRow } from '../lib/duckdbEngine';
 import { dimensionLabel } from '../lib/explorerOptions';
-import { formatStorageMb } from '../lib/fileSize';
-import { countLabel, formatEditTimeValue, MEDIA_NOUNS, metricLabel, populationValue } from '../lib/metricPresentation';
-import { COUNT_LABELS, formatMetricCell, isCountMetric, isEditTimeMetric, METRIC_DEFINITIONS } from '../lib/metrics';
+import {
+  countLabel, FOCAL_SOURCE_FILTER_HINT, formatFocal35Sources, formatTableMetricValue, MEDIA_NOUNS, metricLabel, populationValue,
+} from '../lib/metricPresentation';
+import { COUNT_LABELS, isCountMetric, isEditTimeMetric, METRIC_DEFINITIONS } from '../lib/metrics';
 import type { DimensionKey, ExplorerChartConfig, GlobalFilters, MetricKey } from '../types/photo';
 import { ChartTable, type ChartTablePage } from './ChartTable';
 
 const fileSizeFilter = new Intl.NumberFormat('en-US', { maximumFractionDigits: 3, useGrouping: false });
 
-function tableMetricValue(metric: MetricKey, value: number | null) {
-  if (isEditTimeMetric(metric)) return formatEditTimeValue(value);
-  if (METRIC_DEFINITIONS[metric]?.unit === 'MB') return formatStorageMb(value);
-  return formatMetricCell(value, 'table', metric);
+function formatTableCell(metric: MetricKey, value: number | null, row: ExplorerRow) {
+  return metric === 'focal_length_35mm_sources' ? formatFocal35Sources(row, 'table') : formatTableMetricValue(metric, value);
 }
 
 interface ExplorerTableProps {
@@ -58,16 +57,17 @@ export function ExplorerTable({
   const editTime = isEditTimeMetric(config.metric);
   const exportDelay = config.metric === 'median_first_export_days';
   const isoRange = config.metric === 'iso_percentile_range';
+  const focalSources = config.metric === 'focal_length_35mm_sources';
   const standalone = config.chartType === 'table';
   const customMetrics = standalone ? config.tableColumns : undefined;
-  const formatValue = (value: number | null) => tableMetricValue(config.metric, value);
+  const formatValue = (value: number | null) => formatTableMetricValue(config.metric, value);
   const seriesDimension = config.chartType === 'heatmap' ? config.yDim : config.breakdownDim;
   const grouped = seriesDimension !== 'none' && seriesDimension !== config.xDim;
   const includeSeries = showSeries && (grouped || !(standalone || editTime || isoRange || exportDelay));
   const detailCount = isoRange ? 2 : Number(perDay || exportDelay);
   // Keep the original population/detail layout for default tables.
   const defaultMetricCapacity = grouped ? 2 : 3;
-  const includePopulation = !isCount && (!standalone || (!isDate && 1 + detailCount < defaultMetricCapacity));
+  const includePopulation = !isCount && !focalSources && (!standalone || (!isDate && 1 + detailCount < defaultMetricCapacity));
   const seriesLabel = seriesDimension === 'none' ? 'Series' : dimensionLabel(seriesDimension, config.metric);
   const valueLabel = isoRange ? 'Median ISO' : metricLabel(config, media);
   const populationLabel = countLabel(config, media);
@@ -77,14 +77,18 @@ export function ExplorerTable({
     const { kind, unit, compactLabel } = METRIC_DEFINITIONS[key];
     const numeric = kind !== 'date';
     const read = (row: ExplorerRow) => row.tableValues?.[key] ?? null;
+    const label = metricLabel({ ...config, metric: key }, media);
+    const sources = key === 'focal_length_35mm_sources';
     return {
-      id: `metric:${key}`, label: metricLabel({ ...config, metric: key }, media), shortLabel: compactLabel,
-      numeric, unit, value: (row: ExplorerRow) => numeric ? read(row) : tableMetricValue(key, read(row)),
+      id: `metric:${key}`, label,
+      shortLabel: sources ? 'EXIF / Database / Override' : label === COUNT_LABELS[media] ? noun : compactLabel,
+      numeric, unit, value: (row: ExplorerRow) => numeric ? read(row) : formatTableMetricValue(key, read(row)),
       ...(!numeric && {
         order: read,
         filterHint: 'Enter a date, part of a date, a comparison such as >=2025-01-01, or — for missing dates.',
       }),
-      render: (row: ExplorerRow) => tableMetricValue(key, read(row)),
+      ...(sources && { filterHint: FOCAL_SOURCE_FILTER_HINT }),
+      render: (row: ExplorerRow) => formatTableCell(key, read(row), row),
     };
   });
   const columns: ChartColumn<ExplorerRow>[] = [
@@ -92,12 +96,13 @@ export function ExplorerTable({
     ...(includeSeries ? [dimensionColumn<ExplorerRow>('series', seriesLabel, seriesDimension, row => row.series_val)] : []),
     ...(customColumns ?? [{
       id: 'metric', label: valueLabel, numeric: !isDate,
-      shortLabel: isoRange ? 'P50' : valueLabel === COUNT_LABELS[media] ? noun : undefined,
+      shortLabel: isoRange ? 'P50' : focalSources ? 'EXIF / Database / Override' : valueLabel === COUNT_LABELS[media] ? noun : undefined,
       unit: countShare ? '%' : metric?.unit, value: (row: ExplorerRow) => isDate ? formatValue(row.metric_val) : row.metric_val,
       ...(isDate && {
         order: (row: ExplorerRow) => row.metric_val,
         filterHint: 'Enter a date or part of a date, such as 2025-09. Enter — for missing dates.',
       }),
+      ...(focalSources && { filterHint: FOCAL_SOURCE_FILTER_HINT }),
       filterValue: config.metric === 'total_file_size_mb'
         ? (row: ExplorerRow) => row.metric_val === null ? null : Number(fileSizeFilter.format(row.metric_val)) : undefined,
     }]),
@@ -144,7 +149,7 @@ export function ExplorerTable({
             {customColumns ? customColumns.map(column => (
               <td key={column.id} className={column.numeric ? 'num' : 'chart-table-date'}>{column.render(row)}</td>
             )) : <>
-              <td className={isDate ? 'chart-table-date' : 'num'}>{formatValue(row.metric_val)}</td>
+              <td className={isDate ? 'chart-table-date' : 'num'}>{formatTableCell(config.metric, row.metric_val, row)}</td>
               {isoRange && <>
                 <td className="num">{formatValue(row.iso_p10 ?? null)}</td>
                 <td className="num">{formatValue(row.iso_p90 ?? null)}</td>

@@ -39,8 +39,10 @@ import { medianAxis } from './medianRules';
 import { validTableColumns } from './tableColumns';
 import type { LensSource } from './lensReview';
 import {
-  CROPPED_COUNT_SQL, CULLING_RATES, DEVELOP_TOOL_ACTION_BUCKETS, FLAGGED_COUNT_SQL, MEASURED_CROPS_SQL, METRIC_DEFINITIONS,
-  isActivityMetric, isCountMetric, metricSortOrder, metricSql, percentageSql, STANDARD_EDIT_GAP_SECONDS, VALID_ISO_READING,
+  CROPPED_COUNT_SQL, CULLING_RATES, DEVELOP_TOOL_ACTION_BUCKETS, FLAGGED_COUNT_SQL,
+  FOCAL_35MM_SOURCE_AGGREGATES, FOCAL_35MM_SOURCE_COLUMNS, MEASURED_CROPS_SQL, METRIC_DEFINITIONS,
+  isActivityMetric, isCountMetric, metricSortOrder, metricSql,
+  percentageSql, STANDARD_EDIT_GAP_SECONDS, VALID_ISO_READING,
 } from './metrics';
 import {
   APERTURE_BUCKET_ORDER,
@@ -1645,6 +1647,10 @@ export function buildExplorerQuery(
     ? config.breakdownDim : undefined;
   const tools = selectedDevelopTools(config);
   const additionalMetrics = queryTableMetrics(config).filter(metric => metric !== config.metric);
+  const showFocalSources = config.chartType === 'table'
+    && (config.metric === 'focal_length_35mm_sources' || additionalMetrics.includes('focal_length_35mm_sources'));
+  const focalSourceAggregates = showFocalSources ? `, ${FOCAL_35MM_SOURCE_AGGREGATES}` : '';
+  const focalSourceColumns = showFocalSources ? `, ${FOCAL_35MM_SOURCE_COLUMNS.join(', ')}` : '';
   const supplementalDelay = additionalMetrics.includes('median_first_export_days');
   const exportDelay = config.metric === 'median_first_export_days';
   // With video and photo metrics side by side, keep every matching capture
@@ -1755,7 +1761,7 @@ WITH ${readings}agg AS (
   SELECT
     ${region ? 'MIN(country)' : readings ? 'x_val' : xSpec.selectExpr} AS x_val,
     ${usePieRemainder ? METRIC_DEFINITIONS[config.metric].aggregateSql : aggregates.metric} AS metric_val,
-    ${aggregates.rowCount} AS row_count${aggregates.eligible}${groupDenominator}${aggregates.negative}${rangeAggregates}${metricAggregates(deduplicateDelay)}
+    ${aggregates.rowCount} AS row_count${aggregates.eligible}${groupDenominator}${aggregates.negative}${rangeAggregates}${metricAggregates(deduplicateDelay)}${focalSourceAggregates}
   ${readings ? 'FROM readings' : fromSql}
   GROUP BY ${region ?? '1'}${minimum ? `\n  HAVING ${rateSampleSql} >= ${minimum}` : ''}
 )`;
@@ -1817,7 +1823,7 @@ SELECT
   x_val,
   'Total' AS series_val,
   ${metricSelectExpr} AS metric_val,
-  row_count${eligibleCount ? ', eligible_count' : ''}${negativeDelayColumn}${isoRange ? ', iso_p10, iso_p90' : ''}${groupDenominator ? ', denominator_count' : denominatorSql(config.metric, totalCount)}${metricColumns}${pageCount}
+  row_count${eligibleCount ? ', eligible_count' : ''}${negativeDelayColumn}${isoRange ? ', iso_p10, iso_p90' : ''}${groupDenominator ? ', denominator_count' : denominatorSql(config.metric, totalCount)}${metricColumns}${focalSourceColumns}${pageCount}
 FROM ${usePercentile ? 'filtered' : 'agg'}
 ORDER BY ${orderBy}
 ${usePercentile ? '' : limitSql}`.trim();
@@ -1999,7 +2005,7 @@ SELECT
   b.series_val${measurement ? sortColumns : ''},
   ${remainderLabel('b')},
   ${cellMetric} AS metric_val,
-  CAST(${aggregates.rowCount} AS DOUBLE) AS row_count${population}${aggregates.negative}${rangeAggregates}${metricAggregates(deduplicateDelay)}${pageCount}
+  CAST(${aggregates.rowCount} AS DOUBLE) AS row_count${population}${aggregates.negative}${rangeAggregates}${metricAggregates(deduplicateDelay)}${focalSourceAggregates}${pageCount}
 FROM ${cellSource} b
 ${sortByValue ? 'JOIN x_totals t ON t.x_val IS NOT DISTINCT FROM b.x_val' : ''}
 GROUP BY b.x_val, b.series_val${sortColumns}`;

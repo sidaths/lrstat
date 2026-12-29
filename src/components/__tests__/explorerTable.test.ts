@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
 import { explorerCsv } from '../../lib/explorerCsv';
 import { DEFAULT_EXPLORER_CONFIG } from '../../lib/explorerOptions';
+import type { ExplorerViewConfig } from '../../types/photo';
 import { ExplorerTable } from '../ExplorerTable';
 
 const config = { ...DEFAULT_EXPLORER_CONFIG, chartType: 'table' as const, breakdownDim: 'none' as const };
@@ -96,4 +97,34 @@ it('shows elapsed durations in the table and exports raw seconds with the metric
     '"Night market","Total",7384.612,9,photos,7,,,total_edit_seconds',
     '"Waterfront","Total",,2,photos,0,,,total_edit_seconds',
   ]);
+});
+
+it('shows and exports all three focal sources in the selected table column', () => {
+  const custom: ExplorerViewConfig = {
+    ...config, xDim: 'year', metric: 'count',
+    tableColumns: ['count', 'avg_aperture', 'avg_iso', 'avg_focal_length_35mm', 'focal_length_35mm_sources'],
+  };
+  const rows = [{
+    x_val: '2024', series_val: 'Total', metric_val: 20, row_count: 20,
+    tableValues: { count: 20, avg_aperture: 1.7, avg_iso: 100, avg_focal_length_35mm: 35, focal_length_35mm_sources: 18 },
+    focal35Native: 10, focal35Database: 8, focal35Override: 0,
+  }];
+  const html = renderToStaticMarkup(createElement(ExplorerTable, { ...firstPage, config: custom, media: 'photos', rows }));
+  expect(headers(html)).toHaveLength(6);
+  expect(html).toContain('<td class="num">f/1.7</td><td class="num">100</td><td class="num">35.0 mm</td>');
+  expect(html).toContain('<td class="num">10 / 8 / 0</td>');
+  const [header, value] = explorerCsv(custom, rows, 'photos').split('\n');
+  expect(header).toBe('year,count,avg_aperture,avg_iso,avg_focal_length_35mm,focal_length_35mm_sources_exif_database_override');
+  expect(value).toBe('"2024",20,1.7,100,35,10 / 8 / 0');
+
+  const sourceOnly: ExplorerViewConfig = { ...config, xDim: 'year', metric: 'focal_length_35mm_sources' };
+  const sourceRows = [{ ...rows[0], metric_val: 18 }];
+  const sourceHtml = renderToStaticMarkup(createElement(ExplorerTable, {
+    ...firstPage, config: sourceOnly, media: 'photos', rows: sourceRows,
+  }));
+  expect(headers(sourceHtml)).toEqual(['Year', '35mm sources (EXIF / Database / Override)']);
+  expect(sourceHtml).toContain('<td class="num">10 / 8 / 0</td>');
+  const [sourceHeader, sourceValue] = explorerCsv(sourceOnly, sourceRows, 'photos').split('\n');
+  expect(sourceHeader).toMatch(/^x_value,series,metric_value,row_count,.*focal_length_35mm_sources_exif_database_override$/);
+  expect(sourceValue).toMatch(/^"2024","Total",18,20,.*10 \/ 8 \/ 0$/);
 });

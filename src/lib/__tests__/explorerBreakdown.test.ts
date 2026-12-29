@@ -90,23 +90,25 @@ describe('Explorer breakdown analytics', () => {
       pick_count: 2, reject_count: 0, pick_rate: 66.67, rated_3_plus_rate: 66.67,
       edited_rate: 0, avg_iso: 233.3, median_iso: 200,
       iso_p10: 120, iso_p90: 360, iso_percentile_range: 200,
-      avg_focal_length: 50, avg_focal_length_35mm: 50, avg_crop_factor: 1,
+      avg_focal_length: 50, avg_focal_length_35mm: 50, focal_length_35mm_sources: 3, avg_crop_factor: 1,
       avg_aperture: 2, avg_aperture_35mm: 2,
       export_events: 2, develop_actions: 4,
     };
     expect([...METRICS].sort()).toEqual(Object.keys(expected).sort());
     for (const metric of METRICS) {
       const videos = metric === 'total_video_minutes';
+      const sources = metric === 'focal_length_35mm_sources';
       const rows = await engine.queryExplorer({
-        ...monthly, xDim: 'year', metric, sortOrder: 'metric_desc',
+        ...monthly, xDim: 'year', metric, sortOrder: 'metric_desc', chartType: sources ? 'table' : monthly.chartType,
       }, videos ? { ...filters, media: 'videos' } : filters);
       const group = rows.find(row => row.x_val === '2022' && row.series_val === 'Canon EOS R5');
       const rowCount = metric === 'export_events' || metric === 'develop_actions' ? expected[metric] : videos ? 1 : 3;
       expect(group, metric).toMatchObject({ row_count: rowCount, metric_val: expected[metric] });
+      if (sources) expect(group).toMatchObject({ focal35Native: 0, focal35Database: 3, focal35Override: 0 });
     }
   });
 
-  it.each(METRICS)('checks date median eligibility from query to camera chart for %s', async metric => {
+  it.each(METRICS.filter(metric => metric !== 'focal_length_35mm_sources'))('checks date median eligibility from query to camera chart for %s', async metric => {
     const area: ExplorerChartConfig = { ...monthly, chartType: 'area', metric };
     const rows = await engine.queryExplorer(area, filters);
     const expected = ['count', 'pct', 'cumulative', 'develop_actions', 'export_events'].includes(metric);

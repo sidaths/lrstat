@@ -4,8 +4,10 @@ import { DIMENSION_LABELS } from './explorerOptions';
 import { developToolLabel } from './developToolLabels';
 import { selectedDevelopTools } from './developToolSelection';
 import { isCullingRateStack, stackScales } from './explorerRules';
+import { formatStorageMb } from './fileSize';
 import {
-  COUNT_LABELS, countPercentage, eventType, isActivityMetric, isCountMetric, isEditTimeMetric, METRIC_DEFINITIONS, STANDARD_EDIT_GAP_SECONDS,
+  COUNT_LABELS, countPercentage, eventType, formatMetricCell, isActivityMetric, isCountMetric, isEditTimeMetric,
+  METRIC_DEFINITIONS, STANDARD_EDIT_GAP_SECONDS,
 } from './metrics';
 import { formatEditDuration } from './snapshotMeta';
 
@@ -157,6 +159,30 @@ export function metricLabel(config: ExplorerChartConfig, media: MediaFilter, com
 
 export function formatEditTimeValue(seconds: number | null): string {
   return formatEditDuration(seconds, 'full');
+}
+
+export function formatTableMetricValue(metric: MetricKey, value: number | null): string {
+  if (isEditTimeMetric(metric)) return formatEditTimeValue(value);
+  const unit = METRIC_DEFINITIONS[metric]?.unit;
+  if (unit === 'MB') return formatStorageMb(value);
+  if (value !== null && (unit === 'f/' || unit === 'mm')) {
+    const number = value.toLocaleString(undefined, { minimumFractionDigits: 1 });
+    return unit === 'f/' ? `f/${number}` : `${number} mm`;
+  }
+  return formatMetricCell(value, 'table', metric);
+}
+
+export const FOCAL_SOURCE_FILTER_HINT = 'Compare the total across EXIF, Database and Override.';
+
+export function formatFocal35Sources({ focal35Native, focal35Database, focal35Override }: {
+  focal35Native?: number;
+  focal35Database?: number;
+  focal35Override?: number;
+}, target: 'table' | 'csv') {
+  if (focal35Native === undefined || focal35Database === undefined || focal35Override === undefined) {
+    return formatMetricCell(null, target);
+  }
+  return [focal35Native, focal35Database, focal35Override].map(value => formatMetricCell(value, target)).join(' / ');
 }
 
 export const EDIT_TIME_UNAVAILABLE = 'No matching photos have enough recorded Develop history for this estimate.';

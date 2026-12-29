@@ -278,6 +278,7 @@ export type MetricKey =
   | 'iso_percentile_range'
   | 'avg_focal_length'
   | 'avg_focal_length_35mm'
+  | 'focal_length_35mm_sources'
   | 'avg_aperture'
   | 'avg_aperture_35mm'
   | 'avg_crop_factor'

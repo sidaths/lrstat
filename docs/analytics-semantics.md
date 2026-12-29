@@ -1164,7 +1164,7 @@ be summed to recover a year's value.
 
 | Chart | Dimensions | Eligible metrics |
 | --- | --- | --- |
-| Bar, line, area, table | X and optional breakdown | Counts, rates, averages, totals and measurements, including time to first recorded export. First and most recent use require a table. The ISO band requires a line or table without a breakdown. Running counts require an ordered axis. |
+| Bar, line, area, table | X and optional breakdown | Counts, rates, averages, totals and measurements, including time to first recorded export. First and most recent use and 35mm source counts require a table. The ISO band requires a line or table without a breakdown. Running counts require an ordered axis. |
 | Stacked bars | X and optional breakdown, required for 100% | Counts, total megapixels, total video minutes or total estimated edit time. With a breakdown use the 100% scale for shares. Without one, % of total is available for counts. Camera and lens stacks by year also support pick rate and the rate of three stars or higher with a shared denominator. |
 | Pie and treemap | One category | Counts, total megapixels, total video minutes or total estimated edit time |
 | World map | Country, one value per country | Capture metrics except cumulative counts, first and most recent use, ISO bands and time to first recorded export |

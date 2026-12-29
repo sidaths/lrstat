@@ -9,6 +9,21 @@ export const CULLING_RATES = {
 } as const;
 export type CullingRate = keyof typeof CULLING_RATES;
 
+const focal35SourceCounts = {
+  focal35Native: "COUNT(*) FILTER (WHERE focal_length_35mm_source = 'native')",
+  focal35Database: "COUNT(*) FILTER (WHERE focal_length_35mm_source = 'database')",
+  focal35Override: "COUNT(*) FILTER (WHERE focal_length_35mm_source = 'override')",
+};
+export type Focal35SourceCounts = Record<keyof typeof focal35SourceCounts, number>;
+export const FOCAL_35MM_SOURCE_AGGREGATES = Object.entries(focal35SourceCounts)
+  .map(([column, expr]) => `${expr} AS ${column}`).join(', ');
+export const FOCAL_35MM_SOURCE_COLUMNS = Object.keys(focal35SourceCounts) as (keyof Focal35SourceCounts)[];
+
+export const PARAMETER_AVERAGE_PRECISION: Partial<Record<MetricKey, number>> = {
+  avg_aperture: 1,
+  avg_iso: 0,
+};
+
 type MetricDefinition = {
   label: string;
   compactLabel?: string;
@@ -291,6 +306,11 @@ export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
     medianLabel: 'Median photo focal length (35mm)',
     kind: 'measurement', unit: 'mm',
     inputs: ['focal_length_35mm'], aggregateSql: 'AVG(focal_length_35mm)', decimalPlaces: 1,
+  },
+  focal_length_35mm_sources: {
+    label: '35mm sources (EXIF / Database / Override)', compactLabel: '35mm Sources', plural: '35mm sources',
+    kind: 'filtered_count', unit: 'entries', inputs: ['focal_length_35mm_source'],
+    aggregateSql: Object.values(focal35SourceCounts).join(' + '),
   },
   avg_focal_length: {
     label: 'Average Focal Length (Actual)', compactLabel: 'Avg Focal Length (Actual)',

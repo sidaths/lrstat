@@ -21,9 +21,9 @@ describe('photographic measurements', () => {
   beforeAll(async () => {
     const encoder = createPhotoArrowAccumulator();
     const rows = createAnalyticsCatalog();
-    encoder.append(rows[0]); // 50 mm, Canon crop factor from the database
-    encoder.append(rows[1]); // 35 mm, native equivalent of 55 mm
-    encoder.append(rows[3]); // 35 mm, Nikon crop override of 2
+    encoder.append({ ...rows[0], keywords: ['A', 'B'] }); // 50 mm, Canon crop factor from the database
+    encoder.append({ ...rows[1], keywords: ['A', 'B', 'C', 'D'] }); // 35 mm, native equivalent of 55 mm
+    encoder.append({ ...rows[3], keywords: ['E'] }); // 35 mm, Nikon crop override of 2
     encoder.append({ ...rows[8], megapixels: null }); // Missing numeric EXIF
     encoder.append({ ...rows[9], camera_raw: 'Unidentified body' }); // 50 mm, no crop factor
     const catalog = await openAnalyticsCatalog(encoder.finish());
@@ -76,6 +76,46 @@ describe('photographic measurements', () => {
     });
     const rows = await engine.queryExplorer({ ...monthly, metric: 'avg_focal_length_35mm' }, filters);
     expect(rows.at(-1)).toMatchObject({ metric_val: null, row_count: 1 });
+  });
+
+  it('returns the source triplet and its numeric total as either a default or custom table column', async () => {
+    const metric = 'focal_length_35mm_sources';
+    const table = { ...monthly, chartType: 'table', xDim: 'year', metric } as const;
+    const rows = await engine.queryExplorer(table, filters);
+    expect(rows.map(({ x_val, metric_val, focal35Native, focal35Database, focal35Override }) =>
+      [x_val, metric_val, focal35Native, focal35Database, focal35Override])).toEqual([
+      ['2022', 3, 1, 1, 1], ['2023', 0, 0, 0, 0], ['2024', 0, 0, 0, 0],
+    ]);
+    const custom: ExplorerChartConfig = { ...table, metric: 'count', tableColumns: [metric, 'count'] };
+    expect((await engine.queryExplorer(custom, filters)).map(({ tableValues }) => tableValues)).toEqual([
+      { [metric]: 3, count: 3 }, { [metric]: 0, count: 1 }, { [metric]: 0, count: 1 },
+    ]);
+    const { rows: filtered, totalRows } = await engine.queryExplorerPage(custom, filters, 0, {
+      filters: { [`metric:${metric}`]: '=0' }, sort: { column: `metric:${metric}`, direction: 'descending' },
+    });
+    expect(totalRows).toBe(2);
+    expect(filtered).toEqual((await engine.queryExplorer({ ...custom, tableColumns: ['count', metric] }, filters)).slice(1));
+    const sorted = await engine.queryExplorerPage(table, filters, 0, {
+      filters: {}, sort: { column: 'metric', direction: 'ascending' },
+    });
+    expect(sorted.rows.map(row => row.x_val)).toEqual(['2023', '2024', '2022']);
+  });
+
+  it('sums the three source counts over the original breakdown memberships in Other', async () => {
+    const metric = 'focal_length_35mm_sources';
+    const table: ExplorerChartConfig = {
+      ...monthly, chartType: 'table', xDim: 'year', breakdownDim: 'keyword', topN: 2,
+      metric: 'count', tableColumns: ['count', metric],
+    };
+    const selection = { ...filters, dateTo: '2022-12-31' };
+    const rows = await engine.queryExplorer(table, selection);
+    expect(rows.map(row => [row.series_val, row.focal35Native, row.focal35Database, row.focal35Override])).toEqual([
+      ['Other', 2, 0, 1], ['A', 1, 1, 0], ['B', 1, 1, 0],
+    ]);
+    expect(rows[0]).toMatchObject({ series_is_remainder: true, metric_val: 3, tableValues: { [metric]: 3, count: 3 } });
+    expect(await engine.queryExplorerPage(table, selection, 0)).toEqual({ rows, totalRows: 3 });
+    const primary = await engine.queryExplorer({ ...table, metric, tableColumns: [metric] }, selection);
+    expect(primary.map(row => [row.series_val, row.metric_val])).toEqual([['Other', 3], ['A', 2], ['B', 2]]);
   });
 });
 
