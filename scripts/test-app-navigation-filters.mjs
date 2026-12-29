@@ -1060,6 +1060,86 @@ test('a failed tag lookup keeps ratings and the current keywords editable and re
   assert.equal(hash(page), '#/overview?sample=1&r=5');
 });
 
+test('global filter search expands every Sony GM lens beyond both original page sizes', async t => {
+  const page = await start(t, '#/overview?sample=1');
+  await total(page, '3,415');
+  const names = Array.from({ length: 18 }, (_, i) => `FE ${20 + i}mm F1.4 GM`);
+  await page.evaluate(async models => {
+    const { duckdbEngine: db } = await import('/src/lib/duckdbEngine.ts');
+    const query = db.queryFilterOptions.bind(db);
+    db.queryFilterOptions = async filters => ({
+      ...await query(filters),
+      lenses: [
+        ...models.map(value => ({ value, brands: ['Sony'], count: 1 })),
+        { value: 'FE 35mm F1.4 ZA', brands: ['Sony'], count: 1 },
+        { value: 'Other GM', brands: ['Other'], count: 1 },
+      ],
+    });
+    location.hash = '#/overview?sample=1&pick=picked';
+  }, names);
+  await button(page, 'Search filters').click();
+  const dialog = page.getByRole('dialog', { name: 'Search filters' });
+  const search = dialog.getByRole('searchbox');
+  const rows = dialog.locator('[data-choice]');
+  await search.fill('Sony GM');
+  await button(dialog, names.at(-1)).waitFor();
+  await dialog.getByText('Loading filter options…').waitFor({ state: 'hidden' });
+  assert.deepEqual(await rows.allTextContents(), names);
+  assert.equal(await dialog.getByRole('button', { name: /^Show more/ }).count(), 0);
+  await search.press('Enter');
+  assert.deepEqual(await dialog.locator('[data-choice][aria-pressed=true]').allTextContents(), names);
+  await search.press('Escape');
+  await button(dialog, 'Lenses').click();
+  await dialog.getByRole('button', { name: /^Show more/ }).waitFor();
+  await search.fill('GM Sony');
+  assert.deepEqual(await rows.allTextContents(), names);
+  await dialog.getByRole('alert').getByText('0 matching', { exact: true }).waitFor();
+  await button(dialog, 'Apply').click();
+  await dialog.waitFor({ state: 'hidden' });
+  await page.waitForURL(url => new URLSearchParams(url.hash.split('?')[1]).has('lens'));
+  const params = new URLSearchParams(hash(page).split('?')[1]);
+  assert.deepEqual(params.get('lens').split(','), names);
+  assert.equal(params.has('lbrand'), false);
+});
+
+test('global and inline search find Sony GM models without selecting the entire brand', async t => {
+  const page = await start(t, '#/overview?sample=1');
+  await total(page, '3,415');
+  const names = ['FE 16-35mm F2.8 GM', 'FE 24-70mm F2.8 GM', 'FE 70-200mm F2.8 GM OSS'];
+  await button(page, 'Search filters').click();
+  const dialog = page.getByRole('dialog', { name: 'Search filters' });
+  const global = dialog.getByRole('searchbox');
+  await global.fill('Sony GM');
+  await dialog.getByText('Loading filter options…').waitFor({ state: 'hidden' });
+  const results = dialog.locator('[data-choice]');
+  assert.deepEqual((await results.allTextContents()).sort(), names);
+  await global.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  await results.nth(1).and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('Tab');
+  await button(dialog, 'Exclude ' + (await results.nth(1).textContent())).and(page.locator(':focus')).waitFor();
+  await global.press('Enter');
+  assert.deepEqual((await dialog.locator('[data-choice][aria-pressed="true"]').allTextContents()).sort(), names);
+  await global.fill('GM Sony 70-200');
+  assert.deepEqual(await results.allTextContents(), [names[2]]);
+  await global.press('Enter');
+  assert.equal(await button(dialog, names[2]).getAttribute('aria-pressed'), 'true');
+  await button(dialog, 'Cancel').click();
+  await dialog.waitFor({ state: 'hidden' });
+
+  await button(page, 'Lenses: All lenses').click();
+  const picker = page.getByRole('dialog', { name: 'Lenses filter' });
+  const search = picker.getByRole('textbox');
+  await search.fill('gm  SONY');
+  assert.equal(await picker.getByRole('checkbox').count(), 3);
+  for (const name of names) await countedCheckbox(picker, name).waitFor();
+  await search.press('Enter');
+  await total(page, '342');
+  const params = new URLSearchParams(hash(page).split('?')[1]);
+  assert.deepEqual(params.get('lens').split(',').sort(), names);
+  assert.equal(params.has('lbrand'), false);
+});
+
 test('lens search includes zero counts and restores the preceding disclosure state', async t => {
   const page = await start(t, canonSample);
   await total(page, '683');

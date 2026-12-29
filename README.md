@@ -124,6 +124,8 @@ Choose one or more shoots under **Media → Shoots / Folders**. To filter videos
 
 Search **Camera Models**, **Lenses** and **Locations** by the recorded name, a name from Cleanup or the current label. For example, try `ILCE-7RM3`, `Sony Alpha 7R III` or `Sony a7R III` in the sample. All three find **Sony α7R III**. Selecting it includes every photo grouped under that name.
 
+In **Search** or an individual filter, you can type words in any order. Try `Sony GM` or `GM Sony` to find the three Sony GM lenses in the sample, then add `70-200` to narrow the list to one. Each word must match the same option, including its brand and earlier names.
+
 In a picker with several groups, scroll up past the first group to reveal **Collapse all** and **Expand all**. Each action shows how many groups it controls.
 
 In **Lens Specs**, select one or more **Primary Focal Class (35mm equiv.)**

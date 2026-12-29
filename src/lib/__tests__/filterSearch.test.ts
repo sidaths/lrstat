@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import type { FilterOptionItem } from '../filterDropdownState';
-import { indexFilterOptions, searchFilterOptions } from '../filterSearch';
+import { createFilterMatcher, indexFilterOptions, searchFilterOptions } from '../filterSearch';
 
 function options(...labels: string[]): FilterOptionItem[] {
   return labels.map(label => ({ label, value: label }));
@@ -31,6 +31,41 @@ it('matches stored values, accessible labels and model brands while keeping the 
   }
 });
 
+it('requires every word on one option, combining brands, model names and earlier spellings', () => {
+  const [zoom, prime, sigma, otherMaker, brand] = options(
+    'FE 24-70mm F2.8 GM II', 'Studio Prime', 'Sigma Art', 'Other GM', 'Sony',
+  );
+  for (const lens of [zoom, prime, sigma]) lens.brands = ['Sony'];
+  prime.keywords = ['FE 50mm F1.2 GM', 'Sony 50mm GM'];
+  const lenses = [zoom, prime, sigma, otherMaker, brand];
+  const index = indexFilterOptions(lenses);
+  for (const [query, expected] of [
+    ['Sony GM', [zoom, prime]], [' gm   SONY ', [zoom, prime]],
+    ['Sony 2.8 gm', [zoom]], ['GM 24–70', [zoom]], ['50mm GM Sony', [prime]],
+    ['Sony GM Art', []], ['Sony GM 2.0', []],
+  ] as const) {
+    const matcher = createFilterMatcher(query);
+    expect(lenses.filter(matcher.test), query).toEqual(expected);
+    expect(matcher.filter(index), query).toEqual(expected);
+    const result = searchFilterOptions(index, query, 10, 'Lenses Lens Models');
+    expect(result.options, query).toEqual(expected);
+    expect(result.total, query).toBe(expected.length);
+  }
+  expect(searchFilterOptions(index, 'Lens Sony GM', 1, 'Lenses Lens Models')).toMatchObject({
+    options: [zoom], total: 2,
+  });
+});
+
+it('ranks contiguous matches first, then includes separated words even when a phrase matches', () => {
+  const [loose, inside, exact, prefix, reverse] = options(
+    'Summer in the Garden', 'Our Summer Garden', 'Summer Garden', 'Summer Garden Tour', 'Garden of Summer',
+  );
+  const index = indexFilterOptions([loose, inside, exact, prefix, reverse]);
+  expect(searchFilterOptions(index, 'summer garden', 4, 'Keywords')).toEqual({
+    options: [exact, prefix, inside, loose], total: 5, rank: 0,
+  });
+});
+
 it('combines picker or section names with a value phrase and normalizes dash variants', () => {
   const [range, other] = options('1000–1600', '2000–3200');
   const exposure = indexFilterOptions([range, other]);
@@ -57,7 +92,7 @@ it('ranks scope-only options last and preserves their input order', () => {
     options: [all, photos, videos], total: 3, rank: 1,
   });
   expect(searchFilterOptions(index, 'media', 2, 'Media Photos')).toEqual({
-    options: [videos, all], total: 3, rank: 3,
+    options: [videos, all], total: 3, rank: 4,
   });
 });
 

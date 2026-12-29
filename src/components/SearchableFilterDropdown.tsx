@@ -1,6 +1,7 @@
 import { DATE_PRESET_LABELS, isDateFilterYear } from '../lib/dateFilters';
 import { useDropdownSheet } from '../lib/useDropdownSheet';
 import { useLocalDay } from '../lib/useLocalDay';
+import { createFilterMatcher, indexFilterOptions } from '../lib/filterSearch';
 import {
   Fragment,
   createContext,
@@ -37,7 +38,6 @@ import {
   matchingRelativePresets,
   selectedPresetYears,
   isDropdownValueActive,
-  matchesSearch,
   resolveSearchEnter,
   selectOnlyOption,
   selectRadioOption,
@@ -548,26 +548,27 @@ export function SearchableFilterDropdown({
     }
   }, [hasGroupActions, hasPopover, isSheet, searchQuery]);
 
+  // Normalize long keyword and folder lists only once while searching.
+  const indexes = useMemo(() => queryActive ? sections.map(sec =>
+    sec.kind === 'checkbox' || sec.kind === 'radio' ? indexFilterOptions(sec.options) : null
+  ) : [], [queryActive, sections]);
+
   const visibleSections = useMemo<
     { sec: FilterSectionConfig; filteredOptions: FilterOptionItem[] | null }[]
   >(() => {
-    return sections.map((sec) => {
+    const matcher = createFilterMatcher(searchQuery);
+    return sections.map((sec, i) => {
       if (sec.kind === 'checkbox' || sec.kind === 'radio') {
-        const filteredOptions = queryActive
-          ? sec.options.filter((opt) => matchesSearch(opt, searchQuery))
-          : sec.options;
+        const filteredOptions = indexes[i] ? matcher.filter(indexes[i]) : sec.options;
         return { sec, filteredOptions };
       }
       if (sec.kind === 'toggle' && queryActive) {
-        const matched = matchesSearch(
-          { value: sec.id, label: `${sec.label ?? ''} ${sec.optionLabel}` },
-          searchQuery
-        );
+        const matched = matcher.test({ value: sec.id, label: `${sec.label ?? ''} ${sec.optionLabel}` });
         return { sec, filteredOptions: matched ? [{ value: sec.id, label: sec.optionLabel }] : [] };
       }
       return { sec, filteredOptions: null };
     });
-  }, [queryActive, searchQuery, sections]);
+  }, [indexes, queryActive, searchQuery, sections]);
 
   const hasAnyVisibleContent = useMemo(() => {
     if (!queryActive) return true;
