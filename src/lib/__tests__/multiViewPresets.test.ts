@@ -112,4 +112,49 @@ describe('multi-view presets on the bundled sample', () => {
     expect(countsByCategory(rates)).toEqual(new Map([...hourTotals].filter(([, count]) => count >= 50)));
     expect(new Set(rates.map(row => row.metric_val)).size).toBeGreaterThan(1);
   });
+
+  it('keeps the camera clock and each recorded activity population separate', async () => {
+    const totals = [];
+    for (const view of presetViews('Shoot, Edit and Export')) {
+      const { cells } = await engine.queryExplorerHeatmap(view, filters);
+      totals.push(cells.reduce((sum, cell) => sum + (cell.metric_val ?? 0), 0));
+    }
+    expect(totals).toEqual([3415, 5480, 1326]);
+  });
+
+  it('ranks keyword assignments and picks independently', async () => {
+    const [total, picks] = await Promise.all(
+      presetViews('Top Keywords').map(view => engine.queryExplorer(view, filters)),
+    );
+    expect(total.slice(0, 3).map(row => row.x_val)).toEqual(['golden hour', 'mountains', 'coast']);
+    expect(picks[0]).toMatchObject({ x_val: 'golden hour', metric_val: 88, row_count: 342 });
+    expect(picks.slice(1, 3).map(row => row.x_val).sort()).toEqual(['architecture', 'mountains']);
+  });
+
+  it('retains the same camera populations when switching between exposure and metering', async () => {
+    const [exposure, metering] = await Promise.all(
+      presetViews('Modes by Camera Type').map(view => engine.queryExplorer(view, filters)),
+    );
+    expect(countsByCategory(exposure)).toEqual(countsByCategory(metering));
+    for (const rows of [exposure, metering]) {
+      expect(rows.some(row => row.series_val === 'Unknown' && row.row_count > 0)).toBe(true);
+    }
+  });
+
+  it('compares yearly averages against the photo median in each focal length unit', async () => {
+    const [equivalent, actual] = await Promise.all(
+      presetViews('Focal Length over Time').map(view => engine.queryExplorer(view, filters)),
+    );
+    const drone = { series_val: 'Drone / Action' };
+    expect(equivalent).toContainEqual(expect.objectContaining({ ...drone, y_median: 28 }));
+    expect(actual).toContainEqual(expect.objectContaining({ ...drone, y_median: 10.3 }));
+  });
+
+  it('accounts for the same recorded source sizes by extension, camera and year', async () => {
+    for (const view of presetViews('Recorded Storage')) {
+      const rows = await engine.queryExplorer(view, filters);
+      const mb = rows.reduce((sum, row) => sum + (row.metric_val ?? 0), 0);
+      expect(Math.round(mb * 1_000_000)).toBe(105_245_767_503);
+    }
+  });
 });

@@ -191,6 +191,19 @@ describe('explorerPresets', () => {
     expect(filterExplorerPresets(presets, 'line').map(p => p.label)).toContain('Median ISO Trend');
   });
 
+  it('finds metrics and dimensions across views without matching inactive controls', () => {
+    const find = (query: string) => filterExplorerPresets(EXPLORER_PRESETS, query).map(p => p.label);
+    expect(find('distinct shooting days scatter')).toContain('Lens Use vs Pick Rate');
+    expect(find('pick rate scatter')).toContain('Lens Use vs Pick Rate');
+    expect(find('pick count treemap')).toContain('Top Keywords');
+    expect(find('heatmap export day of week')).toContain('Shoot, Edit and Export');
+    expect(find('recorded file size camera')).toContain('Recorded Storage');
+    expect(find('metering camera')).toContain('Modes by Camera Type');
+    expect(find('camera type focal length line')).toContain('Focal Length over Time');
+    expect(find('calendar year')).not.toContain('Activity Calendar');
+    expect(find('lens month')).not.toContain('Lens Use vs Pick Rate');
+  });
+
   it('compares the settings used by each chart, including limits, axes and missing values', () => {
     const bar = EXPLORER_PRESETS[0];
     const heatmap = EXPLORER_PRESETS.find(p => p.config.chartType === 'heatmap')!;

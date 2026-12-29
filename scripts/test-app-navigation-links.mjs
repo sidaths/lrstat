@@ -112,6 +112,22 @@ for (const title of ['File Formats', 'Pick Rate by Camera Model']) {
   });
 }
 
+test('Quick Presets finds a lens scatter by its axes and exports the days and pick rates', async t => {
+  const page = await start(t, '#/explorer?sample=1');
+  const presets = page.getByRole('region', { name: 'Quick Presets' });
+  await presets.getByRole('searchbox').fill('shooting days pick rate');
+  await button(presets, 'Lens Use vs Pick Rate').click();
+  const chart = previewChart(page);
+  await chart.getByText('Distinct Shooting Days × Pick Rate (%) by Lens', { exact: true }).waitFor();
+  const [download] = await Promise.all([
+    page.waitForEvent('download'), clickChartAction(chart, 'Download underlying data as CSV'),
+  ]);
+  const [header, ...rows] = (await readFile(await download.path(), 'utf8')).trim().split('\n');
+  assert.match(header, /^lens,distinct_days,pick_rate,row_count,/);
+  assert.equal(rows.length, 19);
+  assert.match(rows[0], /^"[^"]+",512,24\.74,582,/);
+});
+
 test('Top Shooting Days ranks each flag independently and saves all three views', async t => {
   const page = await start(t, '#/explorer?sample=1');
   const title = 'Top Shooting Days';

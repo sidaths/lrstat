@@ -1,14 +1,14 @@
 import { WORLD_PHOTO_COVERAGE, WORLD_PHOTO_MAP } from './mapConfig';
 import { CROP_SCATTER_VIEWS } from './scatterConfig';
 import type { ActivityType, ExplorerChartConfig, ExplorerViewConfig } from '../types/photo';
-import { CHART_TYPE_GROUPS, DEFAULT_EXPLORER_CONFIG, DEVELOP_TOOL_KEYWORDS } from './explorerOptions';
+import { CHART_TYPE_GROUPS, DEFAULT_EXPLORER_CONFIG, DEVELOP_TOOL_KEYWORDS, dimensionLabel } from './explorerOptions';
 import { dashboardViews, selectChartView } from './chartViews';
 import { DEFAULT_GROUP_SIZE } from './explorerRules';
 import { explorerPanelKey } from './urlState';
 import { explorerSubject } from './explorerSubjects';
 import { developToolLabel } from './developToolLabels';
 import { SAVED_DEVELOP_TOOLS } from './savedDevelopTools';
-import { ACTIVITIES } from './metrics';
+import { ACTIVITIES, METRIC_DEFINITIONS } from './metrics';
 
 export interface ExplorerPreset {
   label: string;
@@ -86,6 +86,26 @@ const TOP_SHOOTING_DAYS: ExplorerViewConfig = {
   sortOrder: 'metric_desc', topN: 10,
 };
 
+const KEYWORD_TREEMAP: ExplorerViewConfig = {
+  ...DEFAULT_EXPLORER_CONFIG, chartType: 'treemap', xDim: 'keyword', breakdownDim: 'none',
+  sortOrder: 'metric_desc', topN: 15,
+};
+
+const CAMERA_MODES: ExplorerViewConfig = {
+  ...DEFAULT_EXPLORER_CONFIG, chartType: 'stacked_hbar_100', xDim: 'camera_type',
+  breakdownDim: 'exposure_program', showUnknownBreakdown: true,
+};
+
+const FOCAL_TREND: ExplorerViewConfig = {
+  ...DEFAULT_EXPLORER_CONFIG, chartType: 'line', breakdownDim: 'camera_type',
+  metric: 'avg_focal_length_35mm', median: 'y',
+};
+
+const STORAGE_BY_EXTENSION: ExplorerViewConfig = {
+  ...DEFAULT_EXPLORER_CONFIG, chartType: 'hbar', xDim: 'file_extension', breakdownDim: 'none',
+  metric: 'total_file_size_mb', sortOrder: 'metric_desc', hideUnknown: false,
+};
+
 const EXPORT_RATE_BY_FLAG: ExplorerViewConfig = {
   ...DEFAULT_EXPLORER_CONFIG,
   chartType: 'bar',
@@ -153,6 +173,60 @@ export const EXPLORER_PRESETS: readonly ExplorerPreset[] = [
       { label: 'Total', config: TOP_SHOOTING_DAYS },
       { label: 'Picks', config: { ...TOP_SHOOTING_DAYS, metric: 'pick_count' } },
       { label: 'Rejects', config: { ...TOP_SHOOTING_DAYS, metric: 'reject_count' } },
+    ]),
+  },
+  {
+    label: 'Lens Use vs Pick Rate',
+    keywords: ['gear', 'frequency', 'active days', 'keepers'],
+    config: {
+      ...DEFAULT_EXPLORER_CONFIG, chartType: 'scatter', xDim: 'lens', breakdownDim: 'none',
+      metric: 'distinct_days', yMetric: 'pick_rate', sortOrder: 'metric_desc', topN: 20,
+      minGroupSize: DEFAULT_GROUP_SIZE, showThreshold: true,
+    },
+  },
+  {
+    label: 'Shoot, Edit and Export',
+    keywords: ['workflow', 'rhythm', 'weekday', 'time of day'],
+    config: dashboardViews([
+      { label: 'Captures (camera)', config: DAY_HOUR_HEATMAP },
+      { label: 'Edits (UTC)', config: { ...DAY_HOUR_HEATMAP, metric: 'develop_actions' } },
+      { label: 'Exports (UTC)', config: { ...DAY_HOUR_HEATMAP, metric: 'export_events' } },
+    ]),
+  },
+  {
+    label: 'Top Keywords',
+    keywords: ['tags', 'subjects', 'topics'],
+    config: dashboardViews([
+      { label: 'Total', config: KEYWORD_TREEMAP },
+      { label: 'Picks', config: { ...KEYWORD_TREEMAP, metric: 'pick_count' } },
+    ]),
+  },
+  {
+    label: 'Modes by Camera Type',
+    keywords: ['manual', 'priority', 'spot', 'shooting modes'],
+    config: dashboardViews([
+      { label: 'Exposure Program', config: CAMERA_MODES },
+      { label: 'Metering Mode', config: { ...CAMERA_MODES, breakdownDim: 'metering_mode' } },
+    ]),
+  },
+  {
+    label: 'Focal Length over Time',
+    keywords: ['actual', 'equivalent', 'trend', 'median'],
+    config: dashboardViews([
+      { label: '35mm Equivalent', config: FOCAL_TREND },
+      { label: 'Actual', config: { ...FOCAL_TREND, metric: 'avg_focal_length' } },
+    ]),
+  },
+  {
+    label: 'Recorded Storage',
+    keywords: ['disk', 'space', 'size', 'format', 'bytes'],
+    config: dashboardViews([
+      { label: 'By Extension', config: STORAGE_BY_EXTENSION },
+      { label: 'By Camera', config: { ...STORAGE_BY_EXTENSION, xDim: 'camera' } },
+      {
+        label: 'By Year',
+        config: { ...STORAGE_BY_EXTENSION, chartType: 'bar', xDim: 'year', sortOrder: 'dim_asc' },
+      },
     ]),
   },
   {
@@ -841,8 +915,8 @@ export const EXPLORER_PRESETS: readonly ExplorerPreset[] = [
 
 const featuredPresetLabels = [
   'Camera Models / Year (100%)', 'Top Shooting Days', 'Activity Calendar', 'Develop Actions by Edit Year',
-  'Exports by Year', 'Compare Develop Tools', 'Photo Locations', 'Shooting Rhythm',
-  'Crop Aggressiveness by Lens', 'Saved Develop Tools',
+  'Exports by Year', 'Compare Develop Tools', 'Photo Locations', 'Shoot, Edit and Export',
+  'Lens Use vs Pick Rate', 'Saved Develop Tools',
 ];
 let sessionPresets: readonly ExplorerPreset[] | undefined;
 
@@ -896,6 +970,18 @@ export function explorerPresetConfig({ config }: ExplorerPreset, subject: Activi
   return config;
 }
 
+function viewSearchLabels(view: ExplorerViewConfig) {
+  const labels = [chartTypeLabel.get(view.chartType), ACTIVITIES[explorerSubject(view)].shortLabel];
+  // Calendar has its own activity picker. Other charts retain unused
+  // settings such as the heatmap's second dimension when changing type.
+  if (view.chartType === 'calendar') return labels;
+  labels.push(METRIC_DEFINITIONS[view.metric].label, dimensionLabel(view.xDim, view.metric));
+  if (view.chartType === 'scatter' && view.yMetric) labels.push(METRIC_DEFINITIONS[view.yMetric].label);
+  if (view.chartType === 'heatmap') labels.push(dimensionLabel(view.yDim, view.metric));
+  if (view.breakdownDim !== 'none') labels.push(dimensionLabel(view.breakdownDim, view.metric));
+  return labels;
+}
+
 export function filterExplorerPresets(
   presets: readonly ExplorerPreset[], query: string, recordedTools?: readonly string[],
 ): readonly ExplorerPreset[] {
@@ -907,7 +993,7 @@ export function filterExplorerPresets(
     const views = [config, ...(config.viewSwitch?.alternates ?? [])];
     const names = [
       label, ...(config.viewSwitch?.labels ?? []), ...(keywords ?? []),
-      ...views.flatMap(view => [chartTypeLabel.get(view.chartType), ACTIVITIES[explorerSubject(view)].shortLabel]),
+      ...views.flatMap(viewSearchLabels),
       views.some(view => view.breakdownDim === 'develop_tool') ? tools : '',
     ].join(' ').toLowerCase();
     return terms.every(term => names.includes(term));

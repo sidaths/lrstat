@@ -200,7 +200,16 @@ In **Chart Explorer**, find **Quick Presets** at the top of the sidebar above **
 
 **Chart Settings** puts **Metric** next to **Chart Type**. Captures and Develop provide a metric picker. Export charts display their fixed measure, and scatter plots offer **X metric** and **Y metric** together. Choose the activity shown on a calendar from its chart controls.
 
-Search **Quick Presets** by name, subject, chart style or view name. For example, search “exports heatmap” to find **Export Year × Capture Year**. Selecting a preset loads all its views and can switch the active subject. A preset with a view for the current subject opens on that view. Choose **View chart** to jump to the result.
+Search **Quick Presets** by name, subject, chart style, metric or dimension. Search includes every view. For example, search “pick count treemap”, open **Top Keywords** and choose **Picks**. Selecting a preset loads all its views and can switch the active subject. A preset with a view for the current subject opens on that view. Choose **View chart** to jump to the result.
+
+| Question | Quick Preset | What to look for |
+| --- | --- | --- |
+| Do the lenses I use most often have the highest pick rates? | Lens Use vs Pick Rate | Each dot represents a lens. Compare shooting days with pick rate. Adjust **Min** to include lenses with fewer than 50 photos. |
+| When do I shoot, edit and export? | Shoot, Edit and Export | Compare weekday and hour across views. Captures use the camera clock. Develop actions and exports use UTC. |
+| Which subjects account for my picks? | Top Keywords | Compare **Total** with **Picks**. A photo can contribute to several keywords. |
+| Which shooting modes do I use on different cameras? | Modes by Camera Type | Compare exposure programs and metering modes. Unknown readings stay visible. |
+| Has my framing changed as I switched cameras? | Focal Length over Time | Compare yearly averages in actual and 35mm-equivalent units. The dashed reference shows the photo median for each camera type. |
+| Where is my storage going? | Recorded Storage | Compare known source-file sizes by extension, camera or capture year. Each source file counts once per group. |
 
 If you have unsaved edits, choose **Keep editing** and save the chart to a dashboard first, or choose **Load preset** to discard them. Your global filters stay in place. From a saved card, choose **Apply to card** or **Start new chart**. **Update card** commits changes to the original. Switching subjects under **Explore by** remembers the settings for each subject in that view.
 
