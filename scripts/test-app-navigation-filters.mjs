@@ -3549,25 +3549,32 @@ test('Explorer edits, orders and restores custom table columns', async t => {
 
   await add.tap();
   await option(/^Distinct Shooting Days$/).tap();
+  await add.tap();
+  await option(/^Photo Count$/).tap();
+  await add.tap();
+  await option(/^Average ISO$/).tap();
   assert.equal(await add.isDisabled(), true);
   assert.equal(await add.innerText(), 'Column limit reached');
-  await columns.getByRole('status').getByText('3 of 3 columns').waitFor();
+  await columns.getByRole('status').getByText('5 of 5 columns').waitFor();
   await button(settings, 'Breakdown').tap();
   const blocked = option(/^Camera Model Remove a metric column/);
   await blocked.waitFor();
   assert.equal(await blocked.isDisabled(), true);
   await page.keyboard.press('Escape');
-  await button(columns, 'Remove Distinct Shooting Days').tap();
-  await button(columns, 'Metric column 2').and(focus).waitFor();
+  await button(columns, 'Remove Average ISO').tap();
+  await button(columns, 'Metric column 4').and(focus).waitFor();
   assert.equal(await add.isEnabled(), true);
   await button(settings, 'Breakdown').tap();
   await option(/^Camera Model$/).tap();
   await columns.getByText('Grouped by Camera Model').waitFor();
-  await columns.getByRole('status').getByText('3 of 3 columns').waitFor();
+  await columns.getByRole('status').getByText('5 of 5 columns').waitFor();
   assert.equal(await add.isDisabled(), true);
   await button(settings, 'Breakdown').tap();
   await option(/^None \(Single Series\)$/).tap();
-  await columns.getByRole('status').getByText('2 of 3 columns').waitFor();
+  await columns.getByRole('status').getByText('4 of 5 columns').waitFor();
+  await button(columns, 'Remove Photo Count').tap();
+  await button(columns, 'Remove Distinct Shooting Days').tap();
+  await columns.getByRole('status').getByText('2 of 5 columns').waitFor();
 
   await page.setViewportSize({ width: 1260, height: 900 });
   const title = 'Editable Gear History';
@@ -3597,7 +3604,7 @@ test('Explorer converts the default ISO range into editable columns without addi
   assert.equal(await blocked.isDisabled(), true);
   await page.keyboard.press('Escape');
   await button(columns, 'Customize ISO columns').click();
-  await columns.getByRole('status').getByText('3 of 3 columns').waitFor();
+  await columns.getByRole('status').getByText('3 of 5 columns').waitFor();
   const params = new URLSearchParams(hash(page).split('?')[1]);
   assert.equal(params.get('e.by'), 'none');
   assert.equal(params.get('e.m'), 'median_iso');

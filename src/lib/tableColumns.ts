@@ -2,7 +2,7 @@ import type { ExplorerViewConfig, MetricKey } from '../types/photo';
 import { CROP_METRICS } from './explorerOptions';
 import { isActivityMetric, METRIC_DEFINITIONS } from './metrics';
 
-export const TABLE_COLUMN_LIMIT = 3;
+export const TABLE_COLUMN_LIMIT = 5;
 type Grouping = Pick<ExplorerViewConfig, 'chartType' | 'xDim' | 'breakdownDim'>;
 
 export function hasTableBreakdown({ xDim, breakdownDim }: Pick<Grouping, 'xDim' | 'breakdownDim'>) {

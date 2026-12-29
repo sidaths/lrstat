@@ -17,16 +17,15 @@ const card = { id: 'gear-history', title: 'Gear history', width: 'half', created
 
 describe('Explorer table columns', () => {
   it('validates the ranking metric, order, physical column cap and compatible groups', () => {
-    expect(tableMetricCapacity(gear)).toBe(3);
-    expect(tableMetricCapacity({ ...gear, breakdownDim: gear.xDim })).toBe(3);
+    expect(tableMetricCapacity(gear)).toBe(5);
+    expect(tableMetricCapacity({ ...gear, breakdownDim: gear.xDim })).toBe(5);
     const split = { ...gear, breakdownDim: 'camera' } as const;
-    expect(tableMetricCapacity(split)).toBe(2);
+    expect(tableMetricCapacity(split)).toBe(4);
     expect(validTableColumns(split, gear.tableColumns)).toBe(true);
-    expect(validTableColumns(split, ['count', 'first_use', 'most_recent_use'])).toBe(false);
     for (const columns of [
       [], ['first_use'], ['most_recent_use', 'most_recent_use'],
       ['most_recent_use', 'missing'], ['most_recent_use', null], ['most_recent_use', ,],
-      ['most_recent_use', 'count', 'first_use', 'pick_rate'],
+      ['most_recent_use', 'count', 'first_use', 'pick_rate', 'distinct_days', 'photos_per_shooting_day'],
       ['most_recent_use', 'export_events'], ['most_recent_use', 'develop_actions'],
       ['most_recent_use', 'pct'], ['most_recent_use', 'cumulative'],
       ['most_recent_use', 'iso_percentile_range'], ['most_recent_use', 'cropped_count'],
@@ -55,8 +54,12 @@ describe('Explorer table columns', () => {
     expect(editExplorerChartType(gear, 'bar').tableColumns).toBeUndefined();
     expect(selectExplorerSubject(gear, 'exports').tableColumns).toBeUndefined();
     expect(editExplorer(gear, { metric: 'pct' }).tableColumns).toBeUndefined();
-    const wider = { ...gear, tableColumns: ['first_use', 'count', 'most_recent_use'] } as ExplorerChartConfig;
-    expect(editExplorer(wider, { breakdownDim: 'camera' }).tableColumns).toEqual(gear.tableColumns);
+    const wider: ExplorerChartConfig = {
+      ...gear, tableColumns: ['first_use', 'count', 'distinct_days', 'avg_iso', 'most_recent_use'],
+    };
+    expect(editExplorer(wider, { breakdownDim: 'camera' }).tableColumns).toEqual([
+      'first_use', 'count', 'distinct_days', 'most_recent_use',
+    ]);
     expect(editExplorer(wider, { breakdownDim: 'lens' }).tableColumns).toEqual(wider.tableColumns);
     const redundant = { ...wider, breakdownDim: 'lens' } as const;
     expect(restoreSavedChart({ ...card, config: redundant }).config.breakdownDim).toBe('none');

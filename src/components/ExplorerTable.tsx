@@ -5,7 +5,6 @@ import { dimensionLabel } from '../lib/explorerOptions';
 import { formatStorageMb } from '../lib/fileSize';
 import { countLabel, formatEditTimeValue, MEDIA_NOUNS, metricLabel, populationValue } from '../lib/metricPresentation';
 import { COUNT_LABELS, formatMetricCell, isCountMetric, isEditTimeMetric, METRIC_DEFINITIONS } from '../lib/metrics';
-import { tableMetricCapacity } from '../lib/tableColumns';
 import type { DimensionKey, ExplorerChartConfig, GlobalFilters, MetricKey } from '../types/photo';
 import { ChartTable, type ChartTablePage } from './ChartTable';
 
@@ -66,7 +65,9 @@ export function ExplorerTable({
   const grouped = seriesDimension !== 'none' && seriesDimension !== config.xDim;
   const includeSeries = showSeries && (grouped || !(standalone || editTime || isoRange || exportDelay));
   const detailCount = isoRange ? 2 : Number(perDay || exportDelay);
-  const includePopulation = !isCount && (!standalone || (!isDate && 1 + detailCount < tableMetricCapacity(config)));
+  // Keep the original population/detail layout for default tables.
+  const defaultMetricCapacity = grouped ? 2 : 3;
+  const includePopulation = !isCount && (!standalone || (!isDate && 1 + detailCount < defaultMetricCapacity));
   const seriesLabel = seriesDimension === 'none' ? 'Series' : dimensionLabel(seriesDimension, config.metric);
   const valueLabel = isoRange ? 'Median ISO' : metricLabel(config, media);
   const populationLabel = countLabel(config, media);

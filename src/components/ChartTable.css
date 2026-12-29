@@ -22,7 +22,7 @@
 }
 
 .chart-table-label {
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
   cursor: pointer;
 }
 
@@ -163,6 +163,7 @@
 
   .chart-table .data-table:has(thead th:nth-child(4)) .chart-table-header {
     display: block;
+    min-inline-size: calc(2 * var(--chart-table-action-width));
   }
 
   .chart-table .data-table:has(thead th:nth-child(4)) .chart-table-header-actions {
