@@ -326,6 +326,10 @@ export const METRIC_GROUPS: SelectOptionGroup<MetricKey>[] = [
         description: 'Matching dated entries divided by the number of capture dates they cover',
       },
       {
+        ...metricOption('first_use', ['first used', 'earliest capture', 'first capture', 'date']),
+        description: 'Earliest valid camera-local capture date in each group',
+      },
+      {
         ...metricOption('most_recent_use', ['last used', 'latest capture', 'recency', 'date']),
         description: 'Latest valid camera-local capture date in each group',
       },

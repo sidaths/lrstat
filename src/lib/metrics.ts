@@ -25,7 +25,8 @@ type MetricDefinition = {
   // supplies the per-item reading for a measurement's Y median.
   | { kind: 'measurement'; inputs: readonly [string, ...string[]]; medianLabel: string }
   | { kind: 'filtered_count'; inputs: readonly [string]; plural: string }
-  | { kind: 'count' | 'share' | 'running' | 'rate' | 'per_day' | 'distinct' | 'sum' | 'date'; inputs: readonly string[] }
+  | { kind: 'date'; inputs: readonly [string]; defaultSortOrder: 'metric_asc' | 'metric_desc' }
+  | { kind: 'count' | 'share' | 'running' | 'rate' | 'per_day' | 'distinct' | 'sum'; inputs: readonly string[] }
 );
 
 // Round once in hundredths of a percent. Scaling after division can move
@@ -195,8 +196,13 @@ export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
     aggregateSql: `CAST(${shootingDays} AS DOUBLE)`,
   },
   photos_per_shooting_day: perShootingDay('Photos per Shooting Day', ['capture_date'], 'COUNT(capture_date)'),
+  first_use: {
+    label: 'First Use', kind: 'date', unit: 'date', inputs: ['capture_date'], defaultSortOrder: 'metric_asc',
+    aggregateSql: "DATEDIFF('day', DATE '1970-01-01', MIN(capture_date))",
+    eligibleCountSql: 'COUNT(capture_date)',
+  },
   most_recent_use: {
-    label: 'Most Recent Use', kind: 'date', unit: 'date', inputs: ['capture_date'],
+    label: 'Most Recent Use', kind: 'date', unit: 'date', inputs: ['capture_date'], defaultSortOrder: 'metric_desc',
     aggregateSql: "DATEDIFF('day', DATE '1970-01-01', MAX(capture_date))",
     eligibleCountSql: 'COUNT(capture_date)',
   },
@@ -364,6 +370,6 @@ export function metricSuffix(metric: MetricKey): string {
 // same ISO representation in the table and CSV, with epoch days for sorting.
 export function formatMetricCell(value: number | null, target: 'table' | 'csv', metric?: MetricKey): string {
   if (value === null) return target === 'csv' ? '' : '—';
-  if (metric === 'most_recent_use') return formatActivityMedianDate(value);
+  if (metric && METRIC_DEFINITIONS[metric]?.kind === 'date') return formatActivityMedianDate(value);
   return target === 'csv' ? String(value) : value.toLocaleString();
 }

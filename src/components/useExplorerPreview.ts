@@ -56,7 +56,7 @@ function measurementNote(config: ExplorerChartConfig, filters: GlobalFilters): s
   if (config.metric === 'median_file_size_mb') return 'One recorded measurement per source file';
   if (config.metric === 'total_video_minutes') return 'Based on videos with recorded durations';
   if (METRIC_DEFINITIONS[config.metric]?.kind === 'per_day') return 'Based on matching entries with valid capture dates';
-  if (config.metric === 'most_recent_use') return 'Latest valid camera-local capture date in the current selection';
+  if (METRIC_DEFINITIONS[config.metric]?.kind === 'date') return 'Valid camera-local capture dates in the current selection';
 }
 
 function measurementMessage(config: ExplorerChartConfig, empty: boolean, noValues: boolean) {
@@ -160,9 +160,10 @@ export function useExplorerPreview(config: ExplorerChartConfig, filters: GlobalF
   const topCategories = (limitedEditTime || limitedShootingDays) && config.sortOrder === 'metric_desc'
     || limitedShootingDays && config.sortOrder === 'frequency_desc';
   const limitNote = (limitedEditTime || limitedShootingDays) && !topCategories ? '' : data.limitNote;
+  const dateMetric = METRIC_DEFINITIONS[config.metric]?.kind === 'date';
   const summary = scatter ? [scatterSummary(config, rows, media), durationNote].filter(Boolean).join(' · ')
     : table ? `${pagination.total.toLocaleString()} rows` + (note && (minimum || ratedOnly || isActivityMetric(config.metric)
-      || durationNote || config.metric === 'most_recent_use' || config.metric === 'median_first_export_days') ? ` · ${note}` : '')
+      || durationNote || dateMetric || config.metric === 'median_first_export_days') ? ` · ${note}` : '')
     : map || calendar ? '' : formatChartDataSummary(config, rows, heatCells, axes, topCategories)
       + (topCategories ? '' : limitNote) + (note ? ` · ${note}` : '');
   const suggestion = plotLimit && suggestPlotLimit(config, plotLimit.columns, plotLimit.rows);

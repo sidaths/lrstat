@@ -82,6 +82,7 @@ describe('Explorer breakdown analytics', () => {
       median_file_size_mb: 12, recorded_export_rate: 0,
       median_first_export_days: 59, // 5 January to 5 March, despite two exports in the same hour.
       total_video_minutes: 0.2,
+      first_use: Date.UTC(2022, 0, 5) / 86_400_000,
       most_recent_use: Date.UTC(2022, 9, 10) / 86_400_000,
       photos_per_shooting_day: 1, picks_per_shooting_day: 0.67, flag_coverage: 66.67, pick_share_of_flags: 100,
       total_edit_seconds: null, avg_edit_seconds: null,

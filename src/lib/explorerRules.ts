@@ -393,9 +393,6 @@ export function editExplorer(
       metricIssue(updated, config.metric)) {
     updated.metric = 'count';
   }
-  if (patch.metric === 'most_recent_use' && config.metric !== patch.metric && patch.sortOrder === undefined) {
-    updated.sortOrder = 'metric_desc';
-  }
   if (config.chartType === 'calendar' && updated.chartType === 'calendar' &&
       config.calendarMetric === updated.calendarMetric &&
       (config.activityRange?.from !== updated.activityRange?.from || config.activityRange?.to !== updated.activityRange?.to)) {
@@ -457,11 +454,14 @@ export function editExplorer(
     if (updated.chartType === 'stacked_bar_100' || updated.chartType === 'stacked_bar') updated.chartType = 'bar';
     if (updated.chartType === 'stacked_hbar_100' || updated.chartType === 'stacked_hbar') updated.chartType = 'hbar';
   }
-  // A Top N by photo count should re-rank by picks or rejects when selected.
-  // Date metrics use their own default. Rates and measurements keep frequency.
-  const nextKind = METRIC_DEFINITIONS[updated.metric]?.kind;
+  const nextMetric = METRIC_DEFINITIONS[updated.metric];
+  if (updated.metric !== config.metric && nextMetric?.kind === 'date' && patch.sortOrder === undefined) {
+    updated.sortOrder = nextMetric.defaultSortOrder;
+  }
+  // Picks and rejects can re-rank a Top N by count. Rates and measurements
+  // keep the original frequency. Dates already have their own default.
   if (updated.metric !== config.metric && (config.metric === 'count' || config.metric === 'pct') &&
-      nextKind !== 'filtered_count' && nextKind !== 'date') {
+      nextMetric?.kind !== 'filtered_count' && nextMetric?.kind !== 'date') {
     if (patch.sortOrder === undefined) {
       if (config.sortOrder === 'metric_desc') updated.sortOrder = 'frequency_desc';
       if (config.sortOrder === 'metric_asc') updated.sortOrder = 'frequency_asc';
