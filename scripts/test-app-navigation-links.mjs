@@ -189,6 +189,9 @@ async function readTableHeadingLayout(table) {
         alignment: Math.abs(numeric ? label.right - cell.right : label.left - cell.left),
         labelTop: label.top, controlsTop: buttons[0].top, controlsShareRow: buttons[0].top === buttons[1].top,
         gap: numeric ? label.left - buttons[1].right : buttons[0].left - label.right,
+        overlappingControls: numeric
+          ? buttons[0].left < head.getBoundingClientRect().left
+          : buttons[1].right > head.getBoundingClientRect().right,
       };
     });
   });
@@ -256,6 +259,150 @@ test('Overview table aligns its sortable year label and numeric values with thei
     await page.setViewportSize({ width, height: 900 });
     const layout = await readTableHeadingLayout(table);
     assert.ok(layout.every(column => column.alignment < 1), JSON.stringify({ width, layout }));
+  }
+});
+
+test('Overview opens the full annual parameter table in Explorer and preserves it through CSV and saving', async t => {
+  const title = 'Parameter Averages by Year';
+  const sourceLabel = '35mm sources (EXIF / Database / Override)';
+  const metrics = 'count,avg_aperture,avg_iso,avg_focal_length_35mm,focal_length_35mm_sources';
+  const page = await start(t, '#/overview?sample=1', { hasTouch: true });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const card = chartCard(page, title);
+  const preview = previewChart(page);
+  const table = preview.getByRole('table', { name: 'Underlying data' });
+  const rows = async table => {
+    await table.locator('tbody tr td:not(.chart-table-empty)').first().waitFor();
+    return table.locator('tbody tr').evaluateAll(rows => rows.map(row => Array.from(row.cells, cell => cell.innerText)));
+  };
+  const overview = await rows(card.getByRole('table', { name: title }));
+  assert.ok(overview.every(row => row.length === 6));
+  assert.deepEqual(overview.map(row => row[0]), overview.map(row => row[0]).sort());
+  await clickChartAction(card, `Open ${title} in Chart Explorer`);
+  await active(page, 'Chart Explorer');
+  await preview.getByRole('heading', { name: title, exact: true }).waitFor();
+  assert.deepEqual(await rows(table), overview);
+  const explorerHash = hash(page);
+  const params = new URLSearchParams(explorerHash.split('?')[1]);
+  assert.equal(params.get('e.type'), 'table');
+  assert.equal(params.get('e.by'), 'none');
+  assert.equal(params.get('e.cols'), metrics);
+  assert.equal(params.get('e.round'), '1');
+
+  for (const [width, height] of [[1440, 900], [1440, 1800], [1024, 900], [390, 900], [320, 640]]) {
+    await page.setViewportSize({ width, height });
+    const layout = await readTableHeadingLayout(table);
+    assert.ok(layout.every(column => column.alignment < 1 && column.controlsShareRow && !column.overlappingControls),
+      JSON.stringify({ width, layout }));
+    const labelLines = await table.locator('.chart-table-label').evaluateAll(labels => labels.map(label => {
+      const range = document.createRange();
+      range.selectNodeContents(label);
+      return range.getClientRects().length;
+    }));
+    assert.deepEqual(labelLines.slice(0, 2), [1, 1], `Year and Photos stay on one line at ${width}px`);
+    const containment = await table.evaluate(table => {
+      const root = document.documentElement;
+      const scroller = table.closest('.chart-table');
+      const preview = table.closest('.explorer-preview').getBoundingClientRect();
+      const wrapper = scroller.getBoundingClientRect();
+      // A stable scrollbar gutter can make the layout narrower than the client width.
+      const available = Math.min(root.clientWidth, root.offsetWidth);
+      const position = scroller.scrollLeft;
+      const pagePosition = window.scrollX;
+      scroller.scrollLeft = scroller.scrollWidth;
+      const scrolledInside = scroller.scrollLeft > 0 && window.scrollX === pagePosition;
+      scroller.scrollLeft = position;
+      return {
+        noPageOverflow: root.scrollWidth <= available && preview.left >= 0 && preview.right <= available + 1,
+        tableContained: wrapper.left >= preview.left && wrapper.right <= preview.right,
+        scrolledInside,
+      };
+    });
+    assert.ok(containment.noPageOverflow && containment.tableContained,
+      `Annual table escapes its panel at ${width}×${height}px: ${JSON.stringify(containment)}`);
+    if (width <= 390) assert.ok(containment.scrolledInside, `Annual table should scroll inside its panel at ${width}px`);
+  }
+  await page.setViewportSize({ width: 390, height: 900 });
+
+  const source = table.getByRole('columnheader', { name: sourceLabel });
+  await source.locator('.chart-table-label').click();
+  await source.and(page.locator('[aria-sort="ascending"]')).waitFor();
+  const totalOf = row => row.at(-1).split(' / ').reduce((total, n) => total + Number(n.replaceAll(',', '')), 0);
+  const ascending = overview.map(totalOf).sort((a, b) => a - b);
+  await table.locator('tbody tr').first().getByText(
+    overview.find(row => totalOf(row) === ascending[0]).at(-1), { exact: true },
+  ).waitFor();
+  assert.deepEqual((await rows(table)).map(totalOf), ascending);
+  await source.getByRole('button', { name: `Filter ${sourceLabel}` }).click();
+  const filter = preview.getByRole('searchbox', { name: `Filter ${sourceLabel}` });
+  assert.equal(await filter.getAttribute('title'), 'Compare the total across EXIF, Database and Override.');
+  const threshold = ascending[Math.floor(ascending.length / 2)];
+  await filter.fill(`>= ${threshold}`);
+  await filter.press('Enter');
+  const filtered = ascending.filter(value => value >= threshold);
+  await preview.getByText(`${filtered.length} of ${overview.length} rows`, { exact: true }).waitFor();
+  assert.deepEqual((await rows(table)).map(totalOf), filtered);
+  await button(preview, 'Reset table').click();
+
+  await page.goBack();
+  await active(page, 'Overview');
+  await page.goForward();
+  await active(page, 'Chart Explorer');
+  assert.equal(hash(page), explorerHash);
+  assert.deepEqual(await rows(table), overview);
+
+  await button(page, 'More actions').click();
+  await page.getByRole('menuitem', { name: 'Copy view link' }).click();
+  const shared = await page.getByRole('textbox', { name: /View link/ }).inputValue();
+  assert.equal(new URL(shared).hash, explorerHash);
+  await page.keyboard.press('Escape');
+  await page.goto(shared);
+  assert.deepEqual(await rows(table), overview);
+
+  const [download] = await Promise.all([
+    page.waitForEvent('download'), clickChartAction(preview, 'Download underlying data as CSV'),
+  ]);
+  const [header, ...csvRows] = (await readFile(await download.path(), 'utf8')).trim().split(/\r?\n/);
+  assert.equal(header, 'year,count,avg_aperture,avg_iso,avg_focal_length_35mm,focal_length_35mm_sources_exif_database_override');
+  const csvValue = value => value === '—' ? '' : value.replaceAll(',', '').replace(/^f\//, '').replace(/ mm$/, '');
+  assert.deepEqual(csvRows.map(row => row.split(',')), overview.map(row => [
+    `"${row[0]}"`, ...row.slice(1, 5).map(value => value === '—' ? '' : String(Number(csvValue(value)))), csvValue(row[5]),
+  ]));
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.locator('#exp-save-title').fill(title);
+  await saveFirstChart(page, title);
+  await openDashboard(page, 'My charts');
+  assert.deepEqual(await rows(card.getByRole('table', { name: title })), overview);
+  await clickChartAction(card, `Open ${title} in Chart Explorer`);
+  await active(page, 'Chart Explorer');
+  assert.equal(hash(page), explorerHash);
+  assert.deepEqual(await rows(table), overview);
+});
+
+test('Explorer filters unrounded aperture and focal length by their displayed readings', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=table&e.by=none&e.cols=avg_aperture,avg_focal_length_35mm&e.m=avg_aperture');
+  const preview = previewChart(page);
+  const table = preview.getByRole('table', { name: 'Underlying data' });
+  await table.locator('tbody tr').nth(7).waitFor();
+  for (const [index, name, numeric] of [
+    [1, 'Average Aperture (f/)', /^f\/(\d+\.\d{2})$/],
+    [2, 'Average Focal Length (35mm)', /^(\d+\.\d) mm$/],
+  ]) {
+    const cells = table.locator('tbody tr').getByRole('cell');
+    const displays = await table.locator(`tbody tr td:nth-child(${index + 1})`).allTextContents();
+    const display = displays.find(text => numeric.test(text));
+    assert.ok(display, `no measured ${name} at the expected precision`);
+    const [, number] = numeric.exec(display);
+    await button(table, `Filter ${name}`).click();
+    const filter = preview.getByRole('searchbox', { name: `Filter ${name}` });
+    await filter.fill(number);
+    await filter.press('Enter');
+    await preview.getByText(`${displays.filter(text => text === display).length} of ${displays.length} rows`, { exact: true }).waitFor();
+    const filtered = await table.locator(`tbody tr td:nth-child(${index + 1})`).allTextContents();
+    assert.deepEqual(filtered, displays.filter(text => text === display));
+    await button(preview, 'Reset table').click();
+    await cells.nth(23).waitFor();
   }
 });
 

@@ -3,6 +3,7 @@ import type { ExplorerChartConfig, GlobalFilters } from '../../types/photo';
 import { buildSeriesOption } from '../chartOptions';
 import { ISO_BUCKET_ORDER } from '../exifFormat';
 import type { DevelopStats, DuckDbEngine, ExplorerRow, FilterOptions } from '../duckdbEngine';
+import { PARAMETER_AVERAGES_CONFIG } from '../parameterAverages';
 import { SAVED_MASK_TYPES } from '../savedMaskTypes';
 import {
   SAMPLE_COUNTRY_ROWS,
@@ -43,6 +44,21 @@ describe('bundled sample snapshot', () => {
   const allEntries = {
     ...defaults, media: 'all' as const, excludeVirtualCopies: false, excludeInvalidDates: false,
   };
+
+  it.each(['photos', 'videos', 'all'] as const)('matches Overview parameter averages for %s', async media => {
+    const filters = { ...allEntries, media };
+    const overview = await engine.queryParameterAverages(filters);
+    const table = await engine.queryExplorer(PARAMETER_AVERAGES_CONFIG, filters);
+    expect(table).toEqual(overview.map(row => ({
+      x_val: String(row.year), series_val: 'Total', row_count: row.photos, metric_val: row.photos,
+      focal35Native: row.focal35Native, focal35Database: row.focal35Database, focal35Override: row.focal35Override,
+      tableValues: {
+        count: row.photos, avg_aperture: row.avg_aperture, avg_iso: row.avg_iso,
+        avg_focal_length_35mm: row.avg_focal_length_35mm,
+        focal_length_35mm_sources: row.focal35Native + row.focal35Database + row.focal35Override,
+      },
+    })));
+  });
 
   beforeAll(async () => {
     const catalog = await openSnapshot();

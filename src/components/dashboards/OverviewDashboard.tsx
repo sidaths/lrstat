@@ -10,7 +10,8 @@ import {
 import type { ChartColumn } from '../../lib/chartTable';
 import { heatmapAxisLabels } from '../../lib/chartOptions';
 import { dashboardViews } from '../../lib/chartViews';
-import { MEDIA_NOUNS } from '../../lib/metricPresentation';
+import { FOCAL_SOURCE_FILTER_HINT, formatFocal35Sources, formatTableMetricValue, MEDIA_NOUNS } from '../../lib/metricPresentation';
+import { PARAMETER_AVERAGES_CONFIG, PARAMETER_AVERAGES_TITLE } from '../../lib/parameterAverages';
 import {
   formatBytes,
   formatEditDuration,
@@ -46,22 +47,19 @@ function ParameterAveragesTable({ rows, mediaLabel }: { rows: readonly Parameter
     {
       id: 'sources', label: '35mm sources (EXIF / Database / Override)', shortLabel: 'EXIF / Database / Override', numeric: true,
       value: row => row.focal35Native + row.focal35Database + row.focal35Override,
-      filterHint: 'Compare the total across EXIF, Database and Override.',
+      filterHint: FOCAL_SOURCE_FILTER_HINT,
     },
   ];
   return (
-    <ChartTable key={mediaLabel} rows={rows} columns={columns} label="Parameter Averages by Year"
+    <ChartTable key={mediaLabel} rows={rows} columns={columns} label={PARAMETER_AVERAGES_TITLE}
       renderRow={row => (
         <tr key={row.year}>
           <td>{row.year}</td>
           <td className="num">{row.photos.toLocaleString()}</td>
-          <td className="num">{row.avg_aperture !== null ? `f/${row.avg_aperture.toFixed(1)}` : '—'}</td>
-          <td className="num">{row.avg_iso !== null ? row.avg_iso.toLocaleString() : '—'}</td>
-          <td className="num">{row.avg_focal_length_35mm !== null ? `${row.avg_focal_length_35mm.toFixed(1)} mm` : '—'}</td>
-          <td className="num">
-            {row.focal35Native.toLocaleString()} / {row.focal35Database.toLocaleString()} /{' '}
-            {row.focal35Override.toLocaleString()}
-          </td>
+          <td className="num">{formatTableMetricValue('avg_aperture', row.avg_aperture)}</td>
+          <td className="num">{formatTableMetricValue('avg_iso', row.avg_iso)}</td>
+          <td className="num">{formatTableMetricValue('avg_focal_length_35mm', row.avg_focal_length_35mm)}</td>
+          <td className="num">{formatFocal35Sources(row, 'table')}</td>
         </tr>
       )}
     />
@@ -418,8 +416,9 @@ export function OverviewDashboard({
 
         <PanelCard
           className="col-12"
-          title="Parameter Averages by Year"
+          title={PARAMETER_AVERAGES_TITLE}
           subtitle="35mm equivalents use native EXIF where available, then a user crop factor or camera database estimate. Missing measurements are excluded."
+          onOpenInExplorer={() => onOpenInExplorer(PARAMETER_AVERAGES_CONFIG)}
         >
           {parameters.loading || parameters.failed || !paramRows.length ? (
             <div role="status" style={{ padding: '24px 0', textAlign: 'center', color: 'var(--text-muted)' }}>

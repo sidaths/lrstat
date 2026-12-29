@@ -1032,6 +1032,8 @@ test('Tab reaches a scrollable table before wrapping in fullscreen', async t => 
     }
   }
   await page.keyboard.press('Tab');
+  await page.getByRole('button', { name: 'Open ' + title + ' in Chart Explorer', exact: true }).and(focused).waitFor();
+  await page.keyboard.press('Tab');
   await page.getByTitle('Exit full screen (Esc)').and(focused).waitFor();
 });
 

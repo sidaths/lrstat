@@ -31,6 +31,7 @@ import { PanelCard, usePanelFullscreen } from './PanelCard';
 import { SearchableSelectDropdown } from './SearchableSelectDropdown';
 import { calendarPeriodLabel, DEFAULT_CALENDAR_BREAKDOWNS } from '../lib/activityCalendar';
 import { defaultSeriesOrder } from '../lib/chartOptions';
+import { isParameterAveragesTable, PARAMETER_AVERAGES_TITLE } from '../lib/parameterAverages';
 import {
   BREAKDOWN_GROUPS,
   DEFAULT_EXPLORER_CONFIG,
@@ -470,6 +471,7 @@ export function ExplorerView({
     columns.map(metric => metricLabel({ ...displayConfig, metric }, filters.media, true)),
   );
   const autoTitle = calendar ? 'Activity Calendar' : clusters ? 'GPS Clusters'
+    : isParameterAveragesTable(config) ? PARAMETER_AVERAGES_TITLE
     : columnTitle ? presets[activePreset]?.label ?? `${columnTitle} by ${xLabel}${bLabel ? ` (${bLabel})` : ''}`
     : scatter ? `${mLabel} × ${metricLabel({ ...config, metric: config.yMetric ?? 'count' }, filters.media)} by ${xLabel}`
     : config.chartType === 'heatmap'

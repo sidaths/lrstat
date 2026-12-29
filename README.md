@@ -202,6 +202,8 @@ In **Chart Explorer**, find **Quick Presets** at the top of the sidebar above **
 
 In **Captures**, choose **Data Table** and **Customize columns**. Use **Add column** to choose more metrics and the arrow buttons to change their order. The primary dimension is followed by up to five columns, including the breakdown when you use one. Set **Sort column** and **Sort Order** for the saved view. Click a table header or use its sort and filter buttons to inspect the rows. Saving the card keeps each view’s columns and configured sort order. CSV includes all result rows with the configured columns in display order.
 
+Open **Parameter Averages by Year** from Overview in Chart Explorer to change its columns or save a copy. To build it yourself, group by **Year** and add the count, average aperture, average ISO, average focal length (35mm) and 35mm sources. Enable **Round exposure averages** to match Overview’s whole ISO and one decimal place for aperture. The source column shows counts in EXIF / Database / Override order and sorts and filters by their total.
+
 Search **Quick Presets** by name, subject, chart style, metric or dimension. Search includes every view. For example, search “pick count treemap”, open **Top Keywords** and choose **Picks**. Selecting a preset loads all its views and can switch the active subject. A preset with a view for the current subject opens on that view. Choose **View chart** to jump to the result.
 
 | Question | Quick Preset | What to look for |
