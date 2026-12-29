@@ -129,6 +129,7 @@ export function countLabel(config: Context, media: MediaFilter) {
 export function metricLabel(config: ExplorerChartConfig, media: MediaFilter, compact = false) {
   const metric = METRIC_DEFINITIONS[config.metric];
   if (!metric) return 'Choose a metric';
+  if (config.metric === 'iso_percentile_range' && config.chartType === 'table') return 'Median ISO (P10–P90)';
   if (isActivityMetric(config.metric)) {
     const tools = config.metric === 'develop_actions' ? selectedDevelopTools(config) : [];
     const toolAxis = [config.xDim, config.chartType === 'heatmap' ? config.yDim : config.breakdownDim]

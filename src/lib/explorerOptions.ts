@@ -378,6 +378,10 @@ export const METRIC_GROUPS: SelectOptionGroup<MetricKey>[] = [
       metricOption('median_iso', ['sensitivity', 'middle']),
       metricOption('iso_p10', ['sensitivity', 'percentile', '10th', 'lower']),
       metricOption('iso_p90', ['sensitivity', 'percentile', '90th', 'upper']),
+      {
+        ...metricOption('iso_percentile_range', ['sensitivity', 'percentile', 'range', 'distribution', 'spread']),
+        description: 'Median, 10th and 90th percentiles of measured ISO within each category',
+      },
       metricOption('avg_focal_length_35mm', ['equivalent', 'mm']),
       metricOption('avg_focal_length', ['native', 'mm']),
       metricOption('avg_crop_factor', ['sensor', 'multiplier']),

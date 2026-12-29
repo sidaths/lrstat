@@ -274,6 +274,7 @@ export type MetricKey =
   | 'median_iso'
   | 'iso_p10'
   | 'iso_p90'
+  | 'iso_percentile_range'
   | 'avg_focal_length'
   | 'avg_focal_length_35mm'
   | 'avg_aperture'

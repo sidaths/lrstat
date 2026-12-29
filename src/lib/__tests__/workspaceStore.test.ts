@@ -120,6 +120,18 @@ it('restores and imports each saved chart with its own reference line setting', 
   expect(parseWorkspaceImport(json, createDefaultWorkspace()).dashboards[0].charts).toEqual(current.dashboards[0].charts);
 });
 
+it('keeps invalid imported ISO range views available for chart validation', () => {
+  const current = createDefaultWorkspace();
+  const [card] = workspaceWithLegacyDashboard().dashboards[0].charts;
+  const range = { ...card.config, chartType: 'line', metric: 'iso_percentile_range', breakdownDim: 'none' } as const;
+  for (const config of [{ ...range, chartType: 'area' }, { ...range, breakdownDim: 'camera' }] as const) {
+    const json = JSON.stringify({ savedCharts: [{ ...card, config }] });
+    const [saved] = parseWorkspaceImport(json, current).dashboards[0].charts;
+    expect(saved.config.metric).toBe(range.metric);
+    expect(chartIssue(saved.config)).toMatch(/percentile range/);
+  }
+});
+
 it('keeps explicit Year limits in saved charts as the breakdown changes', () => {
   const current = workspaceWithLegacyDashboard();
   const [saved] = current.dashboards[0].charts;

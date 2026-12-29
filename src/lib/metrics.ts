@@ -271,6 +271,7 @@ export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
   },
   iso_p10: isoQuantile('ISO P10', 0.1),
   iso_p90: isoQuantile('ISO P90', 0.9),
+  iso_percentile_range: isoQuantile('Median ISO (P10–P90 band)', 0.5),
   avg_focal_length_35mm: {
     label: 'Average Focal Length (35mm)', compactLabel: 'Avg Focal Length (35mm)',
     medianLabel: 'Median photo focal length (35mm)',

@@ -1975,3 +1975,150 @@ test('focal coverage names the overlapping unit in the chart, table and CSV', as
   for (const { total, denominator } of cameras.values()) assert.equal(total, denominator);
   assert.ok([...cameras.values()].reduce((sum, c) => sum + c.total, 0) > 3415);
 });
+
+test('Explorer renders and saves both ISO percentile band views', async t => {
+  const route = '#/explorer?sample=1&e.type=line&e.by=none&e.m=iso_percentile_range&e.view=1' +
+    '&e.label1=By+Year&e.label2=By+Camera&e.alt.type=line&e.alt.x=camera&e.alt.by=none&e.alt.m=iso_percentile_range';
+  const page = await start(t, route);
+  const readBand = async (card, firstLabel) => {
+    const plot = card.locator('.chart-host');
+    await plot.waitFor();
+    const host = await plot.elementHandle();
+    const core = await page.evaluateHandle(() => import('/src/lib/echartsCore.ts'));
+    try {
+      const rendered = await page.waitForFunction(({ host, core: { echarts }, firstLabel }) => {
+        const chart = echarts.getInstanceByDom(host);
+        const option = chart?.getOption();
+        if (option?.xAxis?.[0]?.data?.[0] !== firstLabel || !chart.getZr().animation.isFinished()) return false;
+        const base = option.series.find(item => item.id === 'iso-p10-base');
+        const fillIndex = option.series.findIndex(item => item.id === 'iso-p90-fill');
+        if (!base || fillIndex === -1) return false;
+        const polygon = chart.getZr().storage.getDisplayList().find(item => item.type === 'ec-polygon');
+        if (!polygon) return false;
+        const lower = base.data[0];
+        const upper = lower + option.series[fillIndex].data[0];
+        const median = option.series[0].data[0];
+        const [px, py] = chart.convertToPixel({ seriesIndex: 0 }, [0, median]);
+        const { left, top } = host.getBoundingClientRect();
+        const band = [polygon.shape.stackedOnPoints[1], polygon.shape.points[1]];
+        const expected = [lower, upper].map(value => chart.convertToPixel({ seriesIndex: 0 }, [0, value])[1]);
+        return { lower, median, upper, band, expected, x: left + px, y: top + py };
+      }, { host, core, firstLabel });
+      const band = await rendered.jsonValue();
+      await rendered.dispose();
+      assert.ok(band.lower <= band.median && band.median <= band.upper);
+      assert.ok(band.band.every((value, i) => Math.abs(value - band.expected[i]) < 1));
+      return band;
+    } finally {
+      await core.dispose();
+      await host.dispose();
+    }
+  };
+  const card = previewChart(page);
+  await card.getByRole('heading', { name: 'Median ISO (P10–P90 band) by Year', exact: true }).waitFor();
+  await card.locator('.chart-host').scrollIntoViewIfNeeded();
+  const band = await readBand(card, '2019');
+  await page.mouse.move(band.x, band.y);
+  const tip = card.locator('.chart-axis-tooltip');
+  await tip.getByText('Median ISO', { exact: true }).waitFor();
+  await tip.getByText(/P10–P90 /).waitFor();
+  await clickChartAction(card, 'Show underlying data table');
+  const table = page.getByRole('table', { name: 'Underlying data', exact: true });
+  for (const name of ['Median ISO', 'ISO P10', 'ISO P90']) {
+    await table.getByRole('columnheader', { name, exact: true }).waitFor();
+  }
+  assert.equal(await table.getByRole('columnheader', { name: 'Series', exact: true }).count(), 0);
+  const [download] = await Promise.all([
+    page.waitForEvent('download'), clickChartAction(card, 'Download underlying data as CSV'),
+  ]);
+  const [header, first] = (await readFile(await download.path(), 'utf8')).split(/\r?\n/);
+  assert.match(header, /^x_value,series,metric_value,row_count,/);
+  assert.match(header, /,iso_p10,iso_p90,metric$/);
+  const fields = first.split(',');
+  const row = Object.fromEntries(header.split(',').map((column, index) => [column, fields[index]]));
+  assert.equal(row.series, '"Total"');
+  assert.equal(row.metric, 'iso_percentile_range');
+  assert.deepEqual([row.metric_value, row.iso_p10, row.iso_p90].map(Number), [band.median, band.lower, band.upper]);
+
+  const title = 'ISO range across my sample';
+  await page.locator('#exp-save-title').fill(title);
+  await saveFirstChart(page, title);
+  await openDashboard(page, 'My charts');
+  const saved = chartCard(page, title);
+  await readBand(saved, '2019');
+  await chooseChartView(saved, 'By Camera');
+  await readBand(saved, 'Canon EOS 5D Mark IV');
+  await page.reload();
+  await selectedChartView(saved, 'By Camera').waitFor();
+  await readBand(saved, 'Canon EOS 5D Mark IV');
+  await chooseChartView(saved, 'By Year');
+  await readBand(saved, '2019');
+});
+
+test('ISO percentile tables show all three readings together on phones', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=table&e.x=camera&e.by=none&e.m=iso_percentile_range',
+    { hasTouch: true });
+  const checkTable = async (table, width) => {
+    await page.setViewportSize({ width, height: 844 });
+    await table.getByRole('row').nth(1).waitFor();
+    const headings = await table.getByRole('columnheader').evaluateAll(cells =>
+      cells.map(cell => cell.getAttribute('aria-label')));
+    assert.deepEqual(headings, ['Camera Model', 'Median ISO', 'ISO P10', 'ISO P90', 'Photos measured']);
+    const layout = await table.evaluate(table => {
+      const scroller = table.closest('.chart-table');
+      const limit = scroller.getBoundingClientRect().left + scroller.clientLeft + scroller.clientWidth;
+      const headers = [...table.querySelectorAll('thead th')].slice(1, 4);
+      const cells = [...table.querySelectorAll('tbody tr:first-child td')].slice(1, 4);
+      return { right: Math.max(...[...headers, ...cells].map(cell => cell.getBoundingClientRect().right)), limit };
+    });
+    assert.ok(layout.right <= layout.limit + 1, `Percentiles clipped at ${width}px: ${JSON.stringify(layout)}`);
+  };
+  const preview = previewChart(page);
+  await preview.getByRole('heading', { name: 'Median ISO (P10–P90) by Camera Model — Underlying Data' }).waitFor();
+  const previewTable = preview.getByRole('table', { name: 'Underlying data' });
+  await checkTable(previewTable, 390);
+  await checkTable(previewTable, 320);
+
+  const title = 'Camera ISO percentiles';
+  await page.locator('#exp-save-title').fill(title);
+  await saveFirstChart(page, title);
+  await openDashboard(page, 'My charts');
+  const saved = chartCard(page, title);
+  const savedTable = saved.getByRole('table', { name: title });
+  await checkTable(savedTable, 390);
+  await checkTable(savedTable, 320);
+});
+
+test('ISO percentile range falls back only for local chart and breakdown edits', async t => {
+  const route = '#/explorer?sample=1&e.type=line&e.by=none&e.m=iso_percentile_range';
+  const page = await start(t, route);
+  const title = name => previewChart(page).getByRole('heading', { name, exact: true });
+  const choose = async (control, option) => {
+    await button(page, control).click();
+    await page.getByRole('option', { name: option, exact: true }).click();
+  };
+  const reset = async () => {
+    await page.goto(app.origin + '/' + route);
+    await title('Median ISO (P10–P90 band) by Year').waitFor();
+  };
+  await choose('Chart Type', 'Area');
+  await title('Median ISO by Year').waitFor();
+  assert.match(hash(page), /e\.m=median_iso/);
+
+  await reset();
+  await choose('Chart Type', 'Donut / Pie');
+  await title('Photo Count by Year').waitFor();
+  assert.doesNotMatch(hash(page), /e\.m=/);
+
+  await reset();
+  await choose('Breakdown', 'Camera Model');
+  await title('Median ISO by Year (Camera Model)').waitFor();
+  assert.match(hash(page), /e\.m=median_iso/);
+  await previewChart(page).locator('canvas').first().waitFor();
+
+  const queryCount = await trackExplorerQueries(page);
+  await page.evaluate(route => { location.hash = route.replace('e.type=line', 'e.type=area'); }, route);
+  await page.getByText('Choose Line or Data Table to show the ISO percentile range.', { exact: true }).first().waitFor();
+  assert.match(hash(page), /e\.m=iso_percentile_range/);
+  assert.equal(await queryCount(), 0);
+});

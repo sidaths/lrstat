@@ -79,6 +79,12 @@ export function metricIssue(
     return 'Keeper Rate combined flags and stars. Choose Pick Rate or Rated 3★ or Higher in Explorer.';
   }
   if (!Object.hasOwn(METRIC_DEFINITIONS, metric)) return 'Choose a supported metric in Explorer.';
+  if (metric === 'iso_percentile_range') {
+    if (chartType !== 'line' && chartType !== 'table') return 'Choose Line or Data Table to show the ISO percentile range.';
+    if (breakdownDim && breakdownDim !== 'none' && breakdownDim !== xDim) {
+      return 'Choose no breakdown to show one ISO percentile range per category.';
+    }
+  }
   const { kind } = METRIC_DEFINITIONS[metric];
   if (kind === 'date' && chartType !== 'table') return 'Choose Data Table to display a date for each group.';
   if (metric === 'median_first_export_days' && !['bar', 'hbar', 'line', 'area', 'table'].includes(chartType)) {
@@ -399,6 +405,11 @@ export function editExplorer(
     updated.calendarMetric ??= eventType(config.metric);
   } else if (config.chartType === 'calendar' && updated.chartType !== 'calendar' && !patch.metric) {
     updated.metric = ACTIVITIES[config.calendarMetric ?? 'captures'].metric;
+  }
+  if (config.metric === 'iso_percentile_range' && updated.metric === config.metric &&
+      (updated.chartType !== config.chartType || updated.breakdownDim !== config.breakdownDim) &&
+      metricIssue(updated, updated.metric)) {
+    updated.metric = updated.chartType === 'calendar' || metricIssue(updated, 'median_iso') ? 'count' : 'median_iso';
   }
   if (isActivityMetric(updated.metric) && updated.chartType === 'world_map') updated.metric = 'count';
   if (config.chartType !== 'scatter' && updated.chartType === 'scatter') {

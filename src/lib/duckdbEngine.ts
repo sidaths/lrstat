@@ -364,6 +364,8 @@ export interface ExplorerRow extends PopulationCounts {
   series_val: string;
   series_is_remainder?: true;
   metric_val: number | null;
+  iso_p10?: number | null;
+  iso_p90?: number | null;
   metric_y_val?: number | null;
   eligible_y_count?: number;
   denominator_y_count?: number;
@@ -389,6 +391,8 @@ function explorerRow(row: ExplorerSqlRow): ExplorerRow {
     ...(row.negative_delay_count == null ? {} : { negative_delay_count: Number(row.negative_delay_count) }),
     ...populationCounts(row),
   };
+  if (row.iso_p10 !== undefined) result.iso_p10 = row.iso_p10 === null ? null : Number(row.iso_p10);
+  if (row.iso_p90 !== undefined) result.iso_p90 = row.iso_p90 === null ? null : Number(row.iso_p90);
   if (row.metric_y_val !== undefined) {
     result.metric_y_val = row.metric_y_val === null ? null : Number(row.metric_y_val);
     for (const key of ['eligible_y_count', 'denominator_y_count', 'cropped_count', 'measured_crops'] as const) {

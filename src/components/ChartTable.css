@@ -101,6 +101,21 @@
   cursor: default;
 }
 
+.chart-table-iso-range {
+  container-type: inline-size;
+}
+
+@container (max-width: 400px) {
+  .chart-table-iso-range .data-table thead th,
+  .chart-table-iso-range .data-table tbody td {
+    padding-inline: 5px;
+  }
+
+  .chart-table-iso-range .chart-table-header {
+    flex-wrap: wrap;
+  }
+}
+
 @media (pointer: coarse) {
   .chart-table-header button {
     min-block-size: 36px;

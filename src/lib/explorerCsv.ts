@@ -36,8 +36,9 @@ export function explorerCsv(config: ExplorerChartConfig, rows: readonly Explorer
   const activity = isActivityMetric(metric);
   const editTime = isEditTimeMetric(metric);
   const exportDelay = metric === 'median_first_export_days';
-  const reportMetric = editTime || exportDelay || metric === 'total_video_minutes';
   const perDay = METRIC_DEFINITIONS[metric].kind === 'per_day';
+  const isoRange = metric === 'iso_percentile_range';
+  const reportMetric = editTime || exportDelay || isoRange || metric === 'total_video_minutes';
   const tools = metric === 'develop_actions' ? selectedDevelopTools(config) : [];
   const activityMedian = activity && medianAxis(config) === 'x';
   const context = activity ? [
@@ -54,6 +55,7 @@ export function explorerCsv(config: ExplorerChartConfig, rows: readonly Explorer
     ...(activity && config.activityRange ? ['activity_from_utc', 'activity_to_utc'] : []),
     ...(activityMedian ? ['median_date_utc'] : []),
     ...(exportDelay ? ['negative_delay_count'] : []),
+    ...(isoRange ? ['iso_p10', 'iso_p90'] : []),
     ...(reportMetric ? ['metric'] : []),
   ];
   return [header.join(','), ...rows.map(row => [
@@ -65,6 +67,7 @@ export function explorerCsv(config: ExplorerChartConfig, rows: readonly Explorer
     ...context,
     ...(activityMedian ? [formatActivityMedianDate(row.x_median)] : []),
     ...(exportDelay ? [row.negative_delay_count] : []),
+    ...(isoRange ? [formatMetricCell(row.iso_p10 ?? null, 'csv'), formatMetricCell(row.iso_p90 ?? null, 'csv')] : []),
     ...(reportMetric ? [metric] : []),
   ].join(','))].join('\n');
 }

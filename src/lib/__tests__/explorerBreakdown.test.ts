@@ -88,7 +88,7 @@ describe('Explorer breakdown analytics', () => {
       median_edit_seconds_60: null, median_edit_seconds_120: null, median_edit_seconds_300: null,
       pick_count: 2, reject_count: 0, pick_rate: 66.67, rated_3_plus_rate: 66.67,
       edited_rate: 0, avg_iso: 233.3, median_iso: 200,
-      iso_p10: 120, iso_p90: 360,
+      iso_p10: 120, iso_p90: 360, iso_percentile_range: 200,
       avg_focal_length: 50, avg_focal_length_35mm: 50, avg_crop_factor: 1,
       avg_aperture: 2, avg_aperture_35mm: 2,
       export_events: 2, develop_actions: 4,

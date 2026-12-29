@@ -51,13 +51,14 @@ export function ExplorerTable({
   const isDate = metric?.kind === 'date';
   const editTime = isEditTimeMetric(config.metric);
   const exportDelay = config.metric === 'median_first_export_days';
+  const isoRange = config.metric === 'iso_percentile_range';
   const formatValue = editTime ? formatEditTimeValue : metric?.unit === 'MB' ? formatStorageMb
     : (value: number | null) => formatMetricCell(value, 'table', config.metric);
   const seriesDimension = config.chartType === 'heatmap' ? config.yDim : config.breakdownDim;
-  const includeSeries = showSeries && (!(editTime || isDate || exportDelay) ||
+  const includeSeries = showSeries && !isoRange && (!(editTime || isDate || exportDelay) ||
     (seriesDimension !== 'none' && seriesDimension !== config.xDim));
   const seriesLabel = seriesDimension === 'none' ? 'Series' : dimensionLabel(seriesDimension, config.metric);
-  const valueLabel = metricLabel(config, media);
+  const valueLabel = isoRange ? 'Median ISO' : metricLabel(config, media);
   const populationLabel = countLabel(config, media);
   const noun = MEDIA_NOUNS[media];
   const unavailableExportRate = (row: ExplorerRow) => config.metric === 'recorded_export_rate' && row.metric_val === null;
@@ -66,7 +67,7 @@ export function ExplorerTable({
     ...(includeSeries ? [dimensionColumn<ExplorerRow>('series', seriesLabel, seriesDimension, row => row.series_val)] : []),
     {
       id: 'metric', label: valueLabel, numeric: !isDate,
-      shortLabel: valueLabel === COUNT_LABELS[media] ? noun : undefined,
+      shortLabel: isoRange ? 'P50' : valueLabel === COUNT_LABELS[media] ? noun : undefined,
       unit: countShare ? '%' : metric?.unit, value: row => isDate ? formatValue(row.metric_val) : row.metric_val,
       ...(isDate && {
         order: (row: ExplorerRow) => row.metric_val,
@@ -76,6 +77,10 @@ export function ExplorerTable({
         ? row => row.metric_val === null ? null : Number(fileSizeFilter.format(row.metric_val)) : undefined,
     },
   ];
+  if (isoRange) columns.push(
+    { id: 'iso_p10', label: 'ISO P10', shortLabel: 'P10', numeric: true, unit: 'ISO', value: row => row.iso_p10 ?? null },
+    { id: 'iso_p90', label: 'ISO P90', shortLabel: 'P90', numeric: true, unit: 'ISO', value: row => row.iso_p90 ?? null },
+  );
   if (!isCount) columns.push({
     id: 'population', label: populationLabel, numeric: true,
     shortLabel: populationLabel === COUNT_LABELS[media] ? noun
@@ -93,6 +98,7 @@ export function ExplorerTable({
   return (
     <ChartTable key={JSON.stringify([config.chartType, config.xDim, seriesDimension, config.metric, config.viewSwitch?.active, media])}
       rows={rows} columns={columns} label={label} page={config.chartType === 'table' ? pagination : undefined} paginate
+      className={isoRange ? 'chart-table-iso-range' : undefined}
       loading={loading} empty={emptyMessage} style={height ? { blockSize: height } : { maxBlockSize: 420 }}
       renderRow={row => {
         const filter = filterCategory?.(row.x_val);
@@ -111,6 +117,10 @@ export function ExplorerTable({
             </td>
             {includeSeries && <td>{row.series_val}</td>}
             <td className="num">{formatValue(row.metric_val)}</td>
+            {isoRange && <>
+              <td className="num">{formatValue(row.iso_p10 ?? null)}</td>
+              <td className="num">{formatValue(row.iso_p90 ?? null)}</td>
+            </>}
             {!isCount && <td className="num">{perDay ? row.eligible_count?.toLocaleString() ?? '—'
               : unavailableExportRate(row) ? '—' : populationValue(row)}</td>}
             {perDay && <td className="num">{row.denominator_count?.toLocaleString() ?? '—'}</td>}

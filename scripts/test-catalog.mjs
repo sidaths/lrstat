@@ -1420,6 +1420,53 @@ test('narrow Gear histograms and hour charts keep the plotted axes readable', as
   }
 });
 
+test('ISO band and median have gaps at missing readings and missing years', async t => {
+  const page = await openApp(t, '#/explorer?e.type=line&e.by=none&e.m=iso_percentile_range');
+  const years = [2019, 2019, 2020, 2021, 2022, 2022, 2024, 2024];
+  await selectFile(page, snapshot('Sparse ISO.lrstat', years.length, {
+    capture_time: years.map(year => `${year}-04-15T11:00:00`),
+    iso: [100, 800, 400, null, 200, 1000, 400, 800],
+    is_virtual_copy: years.map(() => false),
+    is_video: years.map(() => false),
+  }));
+  const card = previewChart(page);
+  await waitForChartPng(card);
+  const result = await card.locator('.chart-host').evaluate(async host => {
+    const { echarts } = await import('/src/lib/echartsCore.ts');
+    const chart = echarts.getInstanceByDom(host);
+    const option = chart.getOption();
+    const fill = chart.getModel().getSeriesByIndex(2);
+    const median = chart.getModel().getSeriesByIndex(0);
+    const path = (series, type) => {
+      let path;
+      chart.getViewOfSeriesModel(series).group.traverse(item => {
+        if (item.type === type) path = item;
+      });
+      return path;
+    };
+    const band = path(fill, 'ec-polygon');
+    const line = path(median, 'ec-polyline');
+    // The renderer leaves dummy lower-edge coordinates at gaps but starts a
+    // new polygon on every valid segment of the upper edge.
+    const starts = [];
+    band.buildPath({ moveTo: x => starts.push(x), lineTo() {}, closePath() {} }, band.shape);
+    const readings = points => option.xAxis[0].data.map((_, i) => Number.isFinite(points[i * 2 + 1]));
+    const singleReadingY = chart.convertToPixel({ seriesIndex: 0 }, [1, 400])[1];
+    return {
+      years: option.xAxis[0].data,
+      median: readings(line.shape.points),
+      upper: readings(band.shape.points),
+      separateSegments: starts.length === 3 && starts.every((x, i) => Math.abs(x - band.shape.points[[0, 6, 10][i]]) < 1),
+      singleReading: [band.shape.stackedOnPoints[3], band.shape.points[3]].every(y => Math.abs(y - singleReadingY) < 1),
+    };
+  });
+  assert.deepEqual(result.years, ['2019', '2020', '2021', '2022', '2023', '2024']);
+  assert.deepEqual(result.median, [true, true, false, true, false, true]);
+  assert.deepEqual(result.upper, result.median);
+  assert.ok(result.separateSegments, 'the filled path must not span either gap');
+  assert.ok(result.singleReading, 'one reading should collapse the range at its measured ISO');
+});
+
 test('Locations combines short lists and narrows a shared city name by country', async t => {
   const page = await openApp(t, '#/overview');
   await selectFile(page, snapshot('Shared city.lrstat', 3, {

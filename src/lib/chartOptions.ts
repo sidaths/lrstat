@@ -5,7 +5,7 @@ import {
   type XAXisComponentOption,
   type YAXisComponentOption,
 } from './echartsCore';
-import type { TooltipComponentPositionCallback } from 'echarts';
+import type { LineSeriesOption, TooltipComponentPositionCallback } from 'echarts';
 import type { ExplorerRow, GpsPointRow, HeatmapCell, HeatmapGrid } from './duckdbEngine';
 import {
   APERTURE_BUCKET_LIMITS,
@@ -2552,6 +2552,58 @@ export function naturalSeriesRank(dimension: SeriesConfig['breakdownDim']): ((na
   };
 }
 
+function fillIsoRangePeriods(categories: string[], { xDim, sortOrder }: SeriesConfig): string[] {
+  if ((xDim !== 'year' && xDim !== 'year_month') || !sortOrder?.startsWith('dim_')) return categories;
+  const rank = naturalSeriesRank(xDim)!;
+  const step = sortOrder === 'dim_desc' ? -1 : 1;
+  const result: string[] = [];
+  let previous = UNRANKED_SERIES;
+  for (const category of categories) {
+    const current = rank(category);
+    if (previous !== UNRANKED_SERIES && current !== UNRANKED_SERIES) {
+      for (let missing = previous + step; (current - missing) * step > 0; missing += step) {
+        const year = Math.floor((missing - 1) / 12);
+        const month = (missing - 1) % 12 + 1;
+        result.push(xDim === 'year' ? String(missing)
+          : `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}`);
+      }
+    }
+    result.push(category);
+    previous = current;
+  }
+  return result;
+}
+
+function isoRangeBand(
+  categories: readonly string[], ranges: ReadonlyMap<string, readonly [number, number]>, color: string,
+): LineSeriesOption[] {
+  const bounds = categories.map(category => ranges.get(category));
+  const common = {
+    type: 'line', stack: 'iso-percentile-band', stackStrategy: 'all', symbol: 'none', silent: true,
+    legendHoverLink: false, tooltip: { show: false }, emphasis: { disabled: true },
+    lineStyle: { opacity: 0 }, connectNulls: false, z: 2,
+  } satisfies LineSeriesOption;
+  // ECharts fills from the stacked base to its sum. The transparent
+  // base gives the lower bound and the visible thickness reaches the upper.
+  return [
+    { ...common, id: 'iso-p10-base', data: bounds.map(range => range?.[0] ?? '-') },
+    {
+      ...common, id: 'iso-p90-fill', data: bounds.map(range => range ? range[1] - range[0] : '-'),
+      areaStyle: { color, opacity: 0.25 },
+      // An isolated reading has no neighbouring area segment.
+      markLine: {
+        silent: true, symbol: 'none', z: 2, animation: false, label: { show: false },
+        tooltip: { show: false }, emphasis: { disabled: true }, precision: 1,
+        lineStyle: { color, opacity: 0.35, width: 5, type: 'solid' },
+        data: bounds.flatMap((range, i) => {
+          if (!range || bounds[i - 1] || bounds[i + 1] || range[0] === range[1]) return [];
+          return [[{ coord: [i, range[0]] }, { coord: [i, range[1]] }]];
+        }),
+      },
+    },
+  ];
+}
+
 export function buildSeriesOption(
   config: SeriesConfig,
   rows: ExplorerRow[],
@@ -2572,6 +2624,7 @@ export function buildSeriesOption(
   const { kind, unit } = metric;
   const editTime = isEditTimeMetric(config.metric);
   const exportDelay = config.metric === 'median_first_export_days';
+  const showIsoRange = config.metric === 'iso_percentile_range';
   const countShares = isStacked100 && (isCountMetric(config.metric) || kind === 'share');
   // Dashboards supply counts. Explorer may already have computed the
   // shares for its table and export. Never normalize a percentage twice.
@@ -2590,12 +2643,18 @@ export function buildSeriesOption(
   const qualifyingCounts = new Map<string, number>();
   const colSums = new Map<string, number>();
   const details = new Map<string, string>();
+  const isoRanges = new Map<string, readonly [number, number]>();
   const axis = medianAxis(config);
   const exactMedianBySeries = new Map<string, number | null>();
   for (const r of rows) {
     const key = seriesCellKey(r.x_val, r.series_val);
-    const detail = inlinePickDetails ? `${populationValue(r)} picked`
+    const population = inlinePickDetails ? `${populationValue(r)} picked`
       : countShares ? '' : populationDetail(config, r, config.media);
+    const { iso_p10: low, iso_p90: high } = r;
+    if (showIsoRange && low != null && high != null) isoRanges.set(r.x_val, [low, high]);
+    const detail = showIsoRange && low != null && high != null
+      ? [`P10–P90 ${formatTooltipNumber(low)}–${formatTooltipNumber(high)}`, population].filter(Boolean).join(' · ')
+      : population;
     if (detail) details.set(key, detail);
     if (r.metric_val !== null) lookup.set(key, r.metric_val);
     const count = countShares && kind === 'filtered_count' ? r.eligible_count ?? 0 : r.row_count;
@@ -2755,7 +2814,8 @@ export function buildSeriesOption(
     );
   }
 
-  const orderedCategories = isHorizontal ? [...categories].reverse() : categories;
+  const orderedCategories = isHorizontal ? [...categories].reverse()
+    : showIsoRange ? fillIsoRangePeriods(categories, config) : categories;
   const scrollBars = isHorizontal && config.scrollLongBars && orderedCategories.length > VISIBLE_HORIZONTAL_CATEGORIES;
   const showFlagCoverage = config.chartType === 'bar' && config.xDim === 'pick_label' &&
     seriesNames.length === 1 && (config.metric === 'recorded_export_rate' || editTime);
@@ -2768,7 +2828,7 @@ export function buildSeriesOption(
     type: isLine ? 'line' : 'bar',
     stack: isStacked ? 'total' : undefined,
     symbolSize: isLine ? 4 : undefined,
-    smooth: isLine && unit !== '%' ? 0.25 : undefined,
+    smooth: isLine && unit !== '%' && !showIsoRange ? 0.25 : undefined,
     areaStyle: config.chartType === 'area' ? { opacity: tc.areaOpacity } : undefined,
     emphasis: seriesNames.length > 1
       ? { focus: 'series', ...(isLine && { lineStyle: { width: 'bolder' as const } }) }
@@ -2804,6 +2864,7 @@ export function buildSeriesOption(
       return color ? { value: raw, itemStyle: { color } } : raw;
     }),
   }));
+  if (showIsoRange && isoRanges.size) series.push(...isoRangeBand(orderedCategories, isoRanges, tc.palette[0]));
 
   const computeSeriesWeights = (seriesName: string): number[] => {
     // Shares have different denominators across X. Weight the median and
@@ -2952,6 +3013,7 @@ export function buildSeriesOption(
     : config.metric === 'flag_coverage' ? 'Flag coverage'
     : config.metric === 'rated_3_plus_rate' ? '3★+ rate'
     : exportDelay ? 'Median delay'
+    : showIsoRange ? 'Median ISO'
     : editTime ? metric.compactLabel ?? metric.label : undefined;
   const tooltipBaseOpts: StackedTooltipOptions = {
     tc,

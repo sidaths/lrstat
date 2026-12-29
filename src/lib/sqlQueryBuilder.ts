@@ -1636,6 +1636,8 @@ export function buildExplorerQuery(
   const xSpec = getDimensionSpec(config.xDim, 'x_val', activity);
   const { kind, inputs, rowCountSql = 'COUNT(*)', rateSampleSql = 'COUNT(*)' } = METRIC_DEFINITIONS[config.metric];
   const metricExpr = metricSql(config.metric);
+  const isoRange = config.metric === 'iso_percentile_range';
+  const rangeAggregates = isoRange ? `, ${metricSql('iso_p10')} AS iso_p10, ${metricSql('iso_p90')} AS iso_p90` : '';
   const reference = medianAxis(config);
   const measurement = reference === 'y' ? inputs[0] : undefined;
   const measurementFilter = config.metric === 'iso_p10' || config.metric === 'iso_p90' ? VALID_ISO_READING : undefined;
@@ -1714,7 +1716,7 @@ WITH ${readings}agg AS (
   SELECT
     ${region ? 'MIN(country)' : readings ? 'x_val' : xSpec.selectExpr} AS x_val,
     ${usePieRemainder ? METRIC_DEFINITIONS[config.metric].aggregateSql : metricExpr} AS metric_val,
-    ${rowCountSql} AS row_count${eligibleCount}${groupDenominator}${negativeDelays}
+    ${rowCountSql} AS row_count${eligibleCount}${groupDenominator}${negativeDelays}${rangeAggregates}
   ${readings ? 'FROM readings' : fromSql}
   GROUP BY ${region ?? '1'}${minimum ? `\n  HAVING ${rateSampleSql} >= ${minimum}` : ''}
 )`;
@@ -1776,7 +1778,7 @@ SELECT
   x_val,
   'Total' AS series_val,
   ${metricSelectExpr} AS metric_val,
-  row_count${eligibleCount ? ', eligible_count' : ''}${negativeDelayColumn}${groupDenominator ? ', denominator_count' : denominatorSql(config.metric, totalCount)}${pageCount}
+  row_count${eligibleCount ? ', eligible_count' : ''}${negativeDelayColumn}${isoRange ? ', iso_p10, iso_p90' : ''}${groupDenominator ? ', denominator_count' : denominatorSql(config.metric, totalCount)}${pageCount}
 FROM ${usePercentile ? 'filtered' : 'agg'}
 ORDER BY ${orderBy}
 ${usePercentile ? '' : limitSql}`.trim();
@@ -1954,7 +1956,7 @@ SELECT
   b.series_val${measurement ? sortColumns : ''},
   ${remainderLabel('b')},
   ${cellMetric} AS metric_val,
-  CAST(${rowCountSql} AS DOUBLE) AS row_count${population}${negativeDelays}${pageCount}
+  CAST(${rowCountSql} AS DOUBLE) AS row_count${population}${negativeDelays}${rangeAggregates}${pageCount}
 FROM ${cellSource} b
 ${sortByValue ? 'JOIN x_totals t ON t.x_val IS NOT DISTINCT FROM b.x_val' : ''}
 GROUP BY b.x_val, b.series_val${sortColumns}`;
@@ -2015,6 +2017,7 @@ export function buildExplorerTablePageQuery(
   const population = eligibleCountSql(config.metric) ? 'eligible_count' : 'row_count';
   const values: Record<string, string> = {
     category: x, series, metric: 'metric_val',
+    ...(config.metric === 'iso_percentile_range' && { iso_p10: 'iso_p10', iso_p90: 'iso_p90' }),
     population: config.metric === 'recorded_export_rate'
       ? `CASE WHEN metric_val IS NOT NULL THEN ${population} END` : population,
     ...(config.metric === 'median_first_export_days' && { negative_delay: 'negative_delay_count' }),
