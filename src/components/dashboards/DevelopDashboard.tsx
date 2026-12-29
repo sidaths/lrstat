@@ -477,7 +477,7 @@ export function DevelopDashboard({
           onPointClick={handleYearClick}
         />
 
-        <DevelopActivityCards filters={filters} theme={theme} />
+        <DevelopActivityCards filters={filters} theme={theme} onOpenInExplorer={onOpenInExplorer} />
 
         <EChartCard
           className="col-6"

@@ -4,6 +4,7 @@ import { createPhotoArrowAccumulator } from '../../workers/photoArrow';
 import type { DevelopHistoryFields, DevelopHistoryToolCount } from '../../workers/photoSchema';
 import { createDefaultCleanupRules } from '../defaultCleanupRules';
 import { topDevelopTools } from '../developActivity';
+import { DEFAULT_EXPLORER_CONFIG } from '../explorerOptions';
 import { createDefaultFilters } from '../sqlQueryBuilder';
 import { openAnalyticsCatalog } from './analyticsHarness';
 import { createAnalyticsCatalog } from './fixtures/analyticsCatalog';
@@ -100,6 +101,24 @@ describe('recorded Develop activity', () => {
     expect(await catalog.engine.queryDevelopActivity({ ...defaults, media: 'videos' })).toMatchObject({
       matching: 0, covered: 0, years: [], tools: [],
     });
+  });
+
+  it('reproduces the annual median estimate and coverage in a Photos only data table', async () => {
+    const { engine } = catalog;
+    const config = {
+      ...DEFAULT_EXPLORER_CONFIG, chartType: 'table', xDim: 'year', breakdownDim: 'none', metric: 'median_edit_seconds_120',
+    } as const;
+    const match = async (filters: typeof defaults) => {
+      const years = (await engine.queryDevelopActivity(filters))?.years ?? [];
+      const { rows } = await engine.queryExplorerPage(config, filters, 0);
+      expect(rows.map(({ x_val, metric_val, eligible_count, row_count }) =>
+        [x_val, metric_val, eligible_count, row_count])).toEqual(years.map(({ year, median, measured, matching }) =>
+        [String(year), median, measured, matching]));
+      return rows;
+    };
+    expect((await match(defaults)).at(-1)).toMatchObject({ x_val: '2024', metric_val: null, eligible_count: 0, row_count: 1 });
+    const [fullyMeasured] = await match({ ...defaults, dateFrom: '2023-01-01', dateTo: '2023-12-31', cameras: ['Nikon Z 6'] });
+    expect(fullyMeasured).toMatchObject({ x_val: '2023', metric_val: 90, eligible_count: 1, row_count: 1 });
   });
 
   it('recognizes history availability after replacing the raw table', async () => {

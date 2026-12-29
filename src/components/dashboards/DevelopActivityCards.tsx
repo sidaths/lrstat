@@ -1,11 +1,16 @@
 import { useMemo, useState } from 'react';
+import { Compass } from 'lucide-react';
 import { attachActiveAxisTooltip, buildLegendOption, getThemeColors } from '../../lib/chartOptions';
 import type { ChartColumn } from '../../lib/chartTable';
 import { topDevelopTools, type DevelopActivity } from '../../lib/developActivity';
 import { duckdbEngine } from '../../lib/duckdbEngine';
 import type { EChartsOption, YAXisComponentOption } from '../../lib/echartsCore';
+import { DEFAULT_EXPLORER_CONFIG } from '../../lib/explorerOptions';
+import { formatEditTimeValue } from '../../lib/metricPresentation';
 import { STANDARD_EDIT_GAP_SECONDS } from '../../lib/metrics';
 import { formatEditDuration } from '../../lib/snapshotMeta';
+import type { ExplorerChartConfig } from '../../types/photo';
+import type { ChartAction } from '../ChartActions';
 import { ChartTable } from '../ChartTable';
 import { EChartCard } from '../EChart';
 import { PanelCard, usePanelFullscreen } from '../PanelCard';
@@ -20,6 +25,11 @@ const TIME_VIEWS = ['By cutoff', 'By year', 'Table'] as const;
 type TimeView = typeof TIME_VIEWS[number];
 const TOOL_TITLE = 'Recorded Develop Tool Use by Capture Year';
 const TIME_TITLE = 'Estimated Edit Time';
+const YEARLY_TIME_ACTION = 'Open edit time by capture year in Chart Explorer';
+const PHOTOS_FOR_YEARLY_TIME = 'Choose Photos only in Media to explore edit time by capture year.';
+const YEARLY_TIME_EXPLORER: ExplorerChartConfig = {
+  ...DEFAULT_EXPLORER_CONFIG, chartType: 'table', xDim: 'year', breakdownDim: 'none', metric: 'median_edit_seconds_120',
+};
 const CAPTURE_YEAR_COLUMN: ChartColumn<{ year: number }> = {
   id: 'year', label: 'Capture year', numeric: true, align: 'start', value: row => row.year,
 };
@@ -123,7 +133,7 @@ function EditTimeTables({ activity }: { activity: DevelopActivity }) {
           renderRow={({ year, median, measured, matching }) => (
             <tr key={year}>
               <th scope="row">{year}</th>
-              <td className="num">{formatEditDuration(median)}</td>
+              <td className="num">{formatEditTimeValue(median)}</td>
               <td className="num">{measured.toLocaleString()} / {matching.toLocaleString()}</td>
             </tr>
           )}
@@ -311,19 +321,22 @@ function ToolUseCard({ activity, theme, table, setTable, includeBatches, setIncl
   );
 }
 
-function EditTimeCard({ activity, theme, view, setView }: ActivityCardProps & {
+function EditTimeCard({ activity, theme, view, setView, photosOnly, onOpenInExplorer }: ActivityCardProps & Pick<DashboardProps, 'onOpenInExplorer'> & {
   view: TimeView;
   setView: (value: TimeView) => void;
+  photosOnly: boolean;
 }) {
   const fullscreen = usePanelFullscreen();
   const yearly = view === 'By year';
   const option = useMemo(() => yearly ? yearlyTimeOption(activity, theme) : timeOption(activity, theme), [activity, theme, yearly]);
   const standard = activity.timing.find(timing => timing.cutoff === STANDARD_EDIT_GAP_SECONDS)!;
+  const canExploreYearly = view === 'Table' && activity.years.length > 0;
   const subtitle = (
     <>
       <strong>{standard.median === null ? 'Median unavailable' : `${formatEditDuration(standard.median)} median per measured photo`}</strong>
       {` at the ${STANDARD_EDIT_GAP_SECONDS} s cutoff. ${measuredShare(standard.measured, activity.matching)}.`}
       {yearly ? ' Grouped by capture year.' : ' Gaps between tool actions can include idle time.'}
+      {canExploreYearly && !photosOnly && ` ${PHOTOS_FOR_YEARLY_TIME}`}
     </>
   );
   const card = {
@@ -334,9 +347,14 @@ function EditTimeCard({ activity, theme, view, setView }: ActivityCardProps & {
   const emptyMessage = yearly
     ? (activity.years.some(year => year.measured) ? undefined : 'No edit time estimates for dated photos.')
     : (activity.timing.some(cutoff => cutoff.measured) ? undefined : 'No recorded gaps between eligible tool actions.');
+  const actions: ChartAction[] = canExploreYearly ? [{
+    id: 'explorer', icon: Compass, label: YEARLY_TIME_ACTION, disabled: !photosOnly,
+    tooltip: photosOnly ? YEARLY_TIME_ACTION : PHOTOS_FOR_YEARLY_TIME,
+    run: () => onOpenInExplorer(YEARLY_TIME_EXPLORER),
+  }] : [];
 
   return (
-    <PanelCard {...card}>
+    <PanelCard {...card} actions={actions}>
       {view === 'Table' ? (
         <EditTimeTables activity={activity} />
       ) : (
@@ -348,7 +366,7 @@ function EditTimeCard({ activity, theme, view, setView }: ActivityCardProps & {
 
 const loadDevelopActivity = (filters: DashboardProps['filters']) => duckdbEngine.queryDevelopActivity(filters);
 
-export function DevelopActivityCards({ filters, theme }: Pick<DashboardProps, 'filters' | 'theme'>) {
+export function DevelopActivityCards({ filters, theme, onOpenInExplorer }: Pick<DashboardProps, 'filters' | 'theme' | 'onOpenInExplorer'>) {
   const [toolTable, setToolTable] = useState(false);
   const [timeView, setTimeView] = useState<TimeView>('By cutoff');
   const [includeBatches, setIncludeBatches] = useState(false);
@@ -358,7 +376,8 @@ export function DevelopActivityCards({ filters, theme }: Pick<DashboardProps, 'f
       <>
         <ToolUseCard activity={activity} theme={theme} table={toolTable} setTable={setToolTable}
           includeBatches={includeBatches} setIncludeBatches={setIncludeBatches} />
-        <EditTimeCard activity={activity} theme={theme} view={timeView} setView={setTimeView} />
+        <EditTimeCard activity={activity} theme={theme} view={timeView} setView={setTimeView}
+          photosOnly={filters.media === 'photos'} onOpenInExplorer={onOpenInExplorer} />
       </>
     );
   }

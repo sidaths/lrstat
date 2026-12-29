@@ -572,6 +572,56 @@ test('the bundled sample shows capture settings and usable Develop controls on p
   }
 });
 
+test('Develop opens the annual edit time table in Explorer with its selection intact', async t => {
+  const date = '2014-01-01..';
+  const page = await openSample(t, `develop?d=${date}`, { viewport: { width: 320, height: 830 } });
+  const time = card(page, 'Estimated Edit Time');
+  const action = 'Open edit time by capture year in Chart Explorer';
+  await selectedChartView(time, 'By cutoff').waitFor();
+  assert.equal(await button(time, action).count(), 0);
+  await chooseChartView(time, 'By year');
+  await selectedChartView(time, 'By year').waitFor();
+  assert.equal(await button(time, action).count(), 0);
+  await chooseChartView(time, 'Table');
+  await selectedChartView(time, 'Table').waitFor();
+  const yearly = time.getByRole('table', { name: 'Edit time by capture year', exact: true });
+  await yearly.getByText('Edit time by capture year at 120 s', { exact: true }).waitFor();
+  const readRows = table => table.locator('tbody tr').evaluateAll(rows =>
+    rows.map(row => [...row.cells].map(cell => cell.textContent.trim())));
+  const expected = (await readRows(yearly)).map(([year, duration, coverage]) =>
+    [year, duration, coverage.replace(' / ', ' of ')]);
+  assert.ok(expected.length > 0);
+  await checkHeader(time, { placement: 'below' });
+  assert.ok(await time.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+
+  await clickChartAction(time, action);
+  await page.waitForURL(url => url.hash.startsWith('#/explorer'));
+  assert.equal(hashParams(page).get('e.type'), 'table');
+  assert.equal(hashParams(page).get('e.m'), 'median_edit_seconds_120');
+  assert.equal(hashParams(page).get('e.x') ?? 'year', 'year');
+  assert.equal(hashParams(page).get('d'), date);
+  assert.equal(hashParams(page).get('media'), null);
+  const underlying = page.getByRole('table', { name: 'Underlying data', exact: true });
+  await underlying.locator('tbody tr').first().waitFor();
+  assert.deepEqual(await readRows(underlying), expected);
+  await page.reload();
+  await underlying.locator('tbody tr').first().waitFor();
+  assert.deepEqual(await readRows(underlying), expected);
+});
+
+test('Develop guides mixed-media selections to Photos only for annual edit time exploration', async t => {
+  const page = await openSample(t, 'develop?media=p,v');
+  const time = card(page, 'Estimated Edit Time');
+  await chooseChartView(time, 'Table');
+  await time.getByRole('table', { name: 'Edit time by capture year' }).waitFor();
+  const action = button(time, 'Open edit time by capture year in Chart Explorer');
+  const hint = 'Choose Photos only in Media to explore edit time by capture year.';
+  assert.ok(await action.isDisabled());
+  assert.equal(await action.getAttribute('title'), hint);
+  await time.locator('.card-subtitle').filter({ hasText: hint }).waitFor();
+  assert.equal(hashParams(page).get('media'), 'p,v');
+});
+
 test('Culling opens recorded file size and the latest export month in Explorer', async t => {
   const page = await openSample(t, 'culling');
   for (const [title, dimension, metric] of [
