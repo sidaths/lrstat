@@ -10,7 +10,7 @@ import {
   usesSeparateExplorerCategoryLimit,
 } from '../lib/explorerRules';
 import { buildScatterOption, hasScatterPoint, scatterSummary } from '../lib/scatter';
-import type { ExplorerChartConfig, GlobalFilters, ResolvedTheme } from '../types/photo';
+import type { ExplorerChartConfig, GlobalFilters, MetricKey, ResolvedTheme } from '../types/photo';
 import { buildExplorerCardOptions } from './EChart';
 import { useExplorerData } from './useExplorerData';
 import { developToolLabel } from '../lib/developToolLabels';
@@ -21,13 +21,23 @@ function usesDimension(config: ExplorerChartConfig, dimension: ExplorerChartConf
   return config.xDim === dimension || second === dimension;
 }
 
-function measurementNote(config: ExplorerChartConfig, filters: GlobalFilters): string | undefined {
-  if (config.metric === 'median_first_export_days') {
+function captureMetricNote(metric: MetricKey, filters: GlobalFilters): string | undefined {
+  if (metric === 'median_first_export_days') {
     const availability = duckdbEngine.activityCapabilities().exports
       ? 'Dates come from retained Export history and can be incomplete. Exports dated before capture are excluded.'
       : 'Dated export history is unavailable in this snapshot. Reimport the Lightroom catalog to include retained history.';
     return `Median calendar-day estimate from camera-local capture to the first recorded UTC export. ${availability}`;
   }
+  if (metric === 'recorded_export_rate') return 'Presence of a recorded last export date';
+  if (metric === 'median_file_size_mb') return 'One recorded measurement per source file';
+  if (metric === 'total_video_minutes') return filters.media === 'photos'
+    ? 'Video duration is blank in Photos only' : 'Based on videos with recorded durations';
+  if (METRIC_DEFINITIONS[metric]?.kind === 'per_day') return 'Based on matching entries with valid capture dates';
+  if (METRIC_DEFINITIONS[metric]?.kind === 'date') return 'Valid camera-local capture dates in the current selection';
+}
+
+function measurementNote(config: ExplorerChartConfig, filters: GlobalFilters): string | undefined {
+  if (config.metric === 'median_first_export_days' && !config.tableColumns) return captureMetricNote(config.metric, filters);
   const tools = usesDimension(config, 'saved_develop_tool');
   const masks = usesDimension(config, 'saved_mask_type');
   if (isActivityMetric(config.metric)) {
@@ -52,11 +62,7 @@ function measurementNote(config: ExplorerChartConfig, filters: GlobalFilters): s
   if (usesDimension(config, 'develop_tool_actions')) {
     return 'Recognized tool actions outside likely batches';
   }
-  if (config.metric === 'recorded_export_rate') return 'Presence of a recorded last export date';
-  if (config.metric === 'median_file_size_mb') return 'One recorded measurement per source file';
-  if (config.metric === 'total_video_minutes') return 'Based on videos with recorded durations';
-  if (METRIC_DEFINITIONS[config.metric]?.kind === 'per_day') return 'Based on matching entries with valid capture dates';
-  if (METRIC_DEFINITIONS[config.metric]?.kind === 'date') return 'Valid camera-local capture dates in the current selection';
+  return captureMetricNote(config.metric, filters);
 }
 
 function measurementMessage(config: ExplorerChartConfig, empty: boolean, noValues: boolean) {
@@ -123,6 +129,8 @@ export function useExplorerPreview(config: ExplorerChartConfig, filters: GlobalF
   const { media } = filters;
   const scatter = config.chartType === 'scatter';
   const table = config.chartType === 'table' || (scatter && config.scatterView === 'table');
+  const tableColumns = config.chartType === 'table' ? config.tableColumns : undefined;
+  const multipleMetrics = tableColumns !== undefined && tableColumns.length > 1;
   const map = isMapChart(config.chartType);
   const axes = useMemo(() => heatmap && heatmapDisplayAxes(displayConfig, heatmap), [displayConfig, heatmap]);
   const { option, emptyMessage: plotMessage, plotLimit } = useMemo(() => {
@@ -134,27 +142,31 @@ export function useExplorerPreview(config: ExplorerChartConfig, filters: GlobalF
   const emptyIntersection = heatmap && heatmap.xs.length > 0 && heatmap.ys.length > 0 && !heatCells.length;
   const empty = config.chartType === 'heatmap' ? !heatCells.length && !emptyIntersection : !rows.length;
   const measurements = config.chartType === 'heatmap' ? heatCells : rows;
-  const durationNote = editTimeNote(config);
+  const durationNote = tableColumns
+    ? tableColumns.some(isEditTimeMetric) ? 'Edit time estimates use retained Develop history' : undefined
+    : editTimeNote(config);
   const minimum = minimumRateGroupSize(config)?.toLocaleString();
   const minimumUnit = config.metric === 'pick_share_of_flags' ? 'flagged entries' : 'observations';
   const ratedOnly = config.excludeUnrated && supportsUnratedExclusion(config);
   const noMatchingGroups = ratedOnly ? 'No rated entries match the current filters'
     : minimum ? `No matching groups with at least ${minimum} ${minimumUnit}` : 'No matching data';
-  const photosOnly = config.metric === 'total_video_minutes' && media === 'photos';
+  const photosOnly = !multipleMetrics && config.metric === 'total_video_minutes' && media === 'photos';
   const mediaMessage = photosOnly ? 'Photos only is selected. Include videos in Media to see recorded durations.' : undefined;
   const emptyMessage = issue ?? mediaMessage ?? plotMessage ?? (loading ? undefined
-    : measurementMessage(config, empty, measurements.length > 0 && measurements.every(row => row.metric_val === null))
+    : (multipleMetrics ? undefined
+      : measurementMessage(config, empty, measurements.length > 0 && measurements.every(row => row.metric_val === null)))
       ?? (empty ? noMatchingGroups
         : scatter && !table && !rows.some(hasScatterPoint) ? 'No groups have both measurements' : undefined));
-  const note = [
+  const note = [...new Set([
     measurementNote(config, filters),
+    ...(tableColumns?.map(metric => captureMetricNote(metric, filters)) ?? []),
     durationNote,
     minimum ? `At least ${minimum} ${minimumUnit} per group` : undefined,
     ratedOnly ? 'Unrated excluded' : undefined,
     heatmap && config.metric === 'pct' ? 'Shares use the counts in cells retained by both axes' : undefined,
     emptyIntersection ? 'The selected X and Y categories have no matching cells' : undefined,
     'dataZoom' in option && option.dataZoom ? 'Browse the bars with the row controls, scrollbar or arrow keys' : undefined,
-  ].filter(Boolean).join(' · ');
+  ])].filter(Boolean).join(' · ');
   const limitedEditTime = !!durationNote && topLimitReached && config.breakdownDim === 'none';
   const limitedShootingDays = config.xDim === 'capture_date' && topLimitReached;
   const topCategories = (limitedEditTime || limitedShootingDays) && config.sortOrder === 'metric_desc'
@@ -162,7 +174,7 @@ export function useExplorerPreview(config: ExplorerChartConfig, filters: GlobalF
   const limitNote = (limitedEditTime || limitedShootingDays) && !topCategories ? '' : data.limitNote;
   const dateMetric = METRIC_DEFINITIONS[config.metric]?.kind === 'date';
   const summary = scatter ? [scatterSummary(config, rows, media), durationNote].filter(Boolean).join(' · ')
-    : table ? `${pagination.total.toLocaleString()} rows` + (note && (minimum || ratedOnly || isActivityMetric(config.metric)
+    : table ? `${pagination.total.toLocaleString()} rows` + (note && (tableColumns || minimum || ratedOnly || isActivityMetric(config.metric)
       || durationNote || dateMetric || config.metric === 'median_first_export_days') ? ` · ${note}` : '')
     : map || calendar ? '' : formatChartDataSummary(config, rows, heatCells, axes, topCategories)
       + (topCategories ? '' : limitNote) + (note ? ` · ${note}` : '');

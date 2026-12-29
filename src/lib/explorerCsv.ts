@@ -6,11 +6,21 @@ import { countUnit, denominatorScope } from './metricPresentation';
 import { dimensionLabel } from './explorerOptions';
 import { formatMetricCell, isActivityMetric, isEditTimeMetric, METRIC_DEFINITIONS } from './metrics';
 import { selectedDevelopTools } from './developToolSelection';
+import { hasTableBreakdown } from './tableColumns';
 
 const quote = (value: string) => `"${value.replace(/"/g, '""')}"`;
 
 export function explorerCsv(config: ExplorerChartConfig, rows: readonly ExplorerRow[], media: MediaFilter) {
   const { xDim, metric, yMetric } = config;
+  if (config.chartType === 'table' && config.tableColumns) {
+    const columns = config.tableColumns;
+    const split = hasTableBreakdown(config);
+    const header = [xDim, ...(split ? [config.breakdownDim] : []), ...columns];
+    return [header.join(','), ...rows.map(row => [
+      quote(row.x_val), ...(split ? [quote(row.series_val)] : []),
+      ...columns.map(key => formatMetricCell(row.tableValues?.[key] ?? null, 'csv', key)),
+    ].join(','))].join('\n');
+  }
   if (config.chartType === 'scatter') {
     const unit = countUnit({ ...config, metric: 'count' }, media);
     // Both axes have independent measurement coverage. Only crop analyses

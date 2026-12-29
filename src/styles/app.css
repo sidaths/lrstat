@@ -4054,11 +4054,29 @@ html:has(.filter-pin[aria-pressed='true']) {
   display: none;
 }
 
-/* Keep the chart visible while scrolling to its lower settings. */
+/* Keep a chart or standalone table in view beside its lower settings. */
 @media (min-width: 1021px) and (min-height: 720px) {
-  .explorer-preview:not(:has(.explorer-table, .is-fullscreen)) {
+  .explorer-preview:not(:has(.is-fullscreen), [data-standalone-table]:has(.card-filter-settings[open])):is(
+    [data-standalone-table], :not(:has(.explorer-table))
+  ) {
+    --explorer-preview-top: calc(var(--pinned-filter-height, 0px) + 16px);
     position: sticky;
-    inset-block-start: calc(var(--pinned-filter-height, 0px) + 16px);
+    inset-block-start: var(--explorer-preview-top);
+  }
+
+  /* Leave room for the footer when the sticky column reaches the grid end. */
+  .explorer-preview[data-standalone-table]:not(:has(.is-fullscreen, .card-filter-settings[open])) {
+    max-block-size: calc(100dvh - var(--explorer-preview-top) - 6rem);
+    overflow-y: auto;
+  }
+
+  .explorer-preview[data-standalone-table]:not(:has(.is-fullscreen, .card-filter-settings[open]))
+    > .card:first-child:has(.explorer-table) {
+    min-block-size: 16rem;
+  }
+
+  .explorer-preview[data-standalone-table] > .explorer-save {
+    flex: none;
   }
 }
 

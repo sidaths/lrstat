@@ -154,6 +154,29 @@
   }
 }
 
+@container (520px < width <= 620px) {
+  .chart-table .data-table:has(thead th:nth-child(4)) thead th {
+    --chart-table-cell-inset: 12px;
+    vertical-align: top;
+    padding-block-end: calc(var(--chart-table-action-height) + 2px);
+  }
+
+  .chart-table .data-table:has(thead th:nth-child(4)) .chart-table-header {
+    display: block;
+  }
+
+  .chart-table .data-table:has(thead th:nth-child(4)) .chart-table-header-actions {
+    position: absolute;
+    inset-block-end: 2px;
+    inset-inline-start: var(--chart-table-cell-inset);
+  }
+
+  .chart-table .data-table:has(thead th:nth-child(4)) .num .chart-table-header-actions {
+    inset-inline-start: auto;
+    inset-inline-end: var(--chart-table-cell-inset);
+  }
+}
+
 @container (max-width: 280px) {
   .chart-table-iso-range .data-table thead th,
   .chart-table-iso-range .data-table tbody td {

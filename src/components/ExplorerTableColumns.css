@@ -1,0 +1,61 @@
+.explorer-table-columns-heading,
+.explorer-table-columns-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.explorer-table-columns-heading > strong {
+  font-size: 13px;
+}
+
+.explorer-table-columns-heading > span,
+.explorer-table-columns-note {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.explorer-table-column-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.explorer-table-column-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) repeat(3, 32px);
+  align-items: center;
+  gap: 4px;
+}
+
+.explorer-table-column-action,
+.explorer-table-column-row .ssd-trigger,
+.explorer-table-columns-actions > .btn,
+.explorer-table-columns-actions .ssd-trigger {
+  min-block-size: 32px;
+}
+
+.explorer-table-column-action {
+  inline-size: 32px;
+  padding: 0;
+}
+
+.explorer-table-columns-actions > .ssd-box {
+  flex: 1 1 100px;
+  min-inline-size: 0;
+}
+
+.explorer-table-columns-actions > .ssd-box:has(.ssd-trigger:disabled) {
+  background: var(--bg-canvas);
+  border-color: var(--border-subtle);
+}
+
+.explorer-table-columns-actions .ssd-trigger:disabled {
+  color: var(--text-muted);
+  cursor: not-allowed;
+}

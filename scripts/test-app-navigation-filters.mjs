@@ -3500,6 +3500,229 @@ test('Explorer places each subject metric beside Chart Type', async t => {
   assert.equal(await scatter.count(), 0);
 });
 
+test('Explorer edits, orders and restores custom table columns', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=table&e.x=lens&e.by=none', { hasTouch: true });
+  await page.setViewportSize({ width: 1260, height: 900 });
+  const settings = page.getByRole('region', { name: 'Chart Settings', exact: true });
+  const columns = settings.getByRole('group', { name: 'Table columns', exact: true });
+  const preview = page.locator('.explorer-preview > section.card').first();
+  const headers = () => preview.locator('thead th').allTextContents();
+  const params = () => new URLSearchParams(hash(page).split('?')[1]);
+  const option = name => page.getByRole('option', { name });
+  const focus = page.locator(':focus');
+  const add = button(columns, 'Add column');
+  const sortColumn = button(settings, 'Sort column');
+
+  await button(settings, 'Metric').click();
+  await option(/^First Use Earliest valid/).click();
+  await preview.getByRole('columnheader', { name: /First Use/ }).waitFor();
+  await button(columns, 'Customize columns').click();
+  await add.and(focus).waitFor();
+  await preview.getByRole('columnheader', { name: /Dated photos/i }).waitFor({ state: 'hidden' });
+  await add.click();
+  await option(/^Most Recent Use Latest valid/).click();
+  await preview.getByRole('columnheader', { name: /Most Recent Use/ }).waitFor();
+  const expected = await headers();
+  assert.equal(expected.length, 3);
+  assert.match(expected[1], /First Use/);
+  assert.match(expected[2], /Most Recent Use/);
+  assert.match(await preview.getByRole('heading').innerText(), /^First Use and Most Recent Use by Lens/);
+
+  await sortColumn.click();
+  await option(/^Most Recent Use$/).click();
+  assert.equal(params().get('e.m'), 'most_recent_use');
+  assert.equal(params().get('e.sort'), 'metric_desc');
+  assert.deepEqual(await headers(), expected);
+
+  await page.setViewportSize({ width: 320, height: 844 });
+  assert.ok(await columns.evaluate(group => {
+    const { left, right } = group.getBoundingClientRect();
+    return left >= 0 && right <= document.documentElement.clientWidth && group.scrollWidth <= group.clientWidth + 1
+      && Array.from(group.querySelectorAll('button')).every(button => button.getBoundingClientRect().height >= 32);
+  }));
+  await button(columns, 'Move Most Recent Use up').press('Enter');
+  await button(columns, 'Metric column 1').and(focus).waitFor();
+  assert.equal(params().get('e.cols'), 'most_recent_use,first_use');
+  await button(columns, 'Move Most Recent Use down').tap();
+  await button(columns, 'Metric column 2').and(focus).waitFor();
+  assert.equal(params().get('e.cols'), 'first_use,most_recent_use');
+
+  await add.tap();
+  await option(/^Distinct Shooting Days$/).tap();
+  assert.equal(await add.isDisabled(), true);
+  assert.equal(await add.innerText(), 'Column limit reached');
+  await columns.getByRole('status').getByText('3 of 3 columns').waitFor();
+  await button(settings, 'Breakdown').tap();
+  const blocked = option(/^Camera Model Remove a metric column/);
+  await blocked.waitFor();
+  assert.equal(await blocked.isDisabled(), true);
+  await page.keyboard.press('Escape');
+  await button(columns, 'Remove Distinct Shooting Days').tap();
+  await button(columns, 'Metric column 2').and(focus).waitFor();
+  assert.equal(await add.isEnabled(), true);
+  await button(settings, 'Breakdown').tap();
+  await option(/^Camera Model$/).tap();
+  await columns.getByText('Grouped by Camera Model').waitFor();
+  await columns.getByRole('status').getByText('3 of 3 columns').waitFor();
+  assert.equal(await add.isDisabled(), true);
+  await button(settings, 'Breakdown').tap();
+  await option(/^None \(Single Series\)$/).tap();
+  await columns.getByRole('status').getByText('2 of 3 columns').waitFor();
+
+  await page.setViewportSize({ width: 1260, height: 900 });
+  const title = 'Editable Gear History';
+  await page.getByRole('textbox', { name: 'Card title', exact: true }).fill(title);
+  await saveFirstChart(page, title);
+  await openDashboard(page, 'My charts');
+  await page.reload();
+  const saved = page.locator('.custom-board-slot').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
+  await saved.getByRole('columnheader', { name: /Most Recent Use/ }).waitFor();
+  await clickChartAction(saved, `Open ${title} in Chart Explorer`);
+  await sortColumn.waitFor();
+  assert.equal(params().get('e.cols'), 'first_use,most_recent_use');
+  assert.equal(await sortColumn.innerText(), 'Most Recent Use');
+  await button(columns, 'Use default columns').click();
+  await button(settings, 'Metric').and(focus).waitFor();
+  assert.equal(params().get('e.cols'), null);
+  assert.equal(params().get('e.m'), 'most_recent_use');
+});
+
+test('Explorer converts the default ISO range into editable columns without adding a breakdown', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=table&e.x=lens&e.by=none&e.m=iso_percentile_range');
+  const settings = page.getByRole('region', { name: 'Chart Settings', exact: true });
+  const columns = settings.getByRole('group', { name: 'Table columns', exact: true });
+  await button(settings, 'Breakdown').click();
+  const blocked = page.getByRole('option', { name: /^Camera Model Choose a single ISO metric/ });
+  await blocked.waitFor();
+  assert.equal(await blocked.isDisabled(), true);
+  await page.keyboard.press('Escape');
+  await button(columns, 'Customize ISO columns').click();
+  await columns.getByRole('status').getByText('3 of 3 columns').waitFor();
+  const params = new URLSearchParams(hash(page).split('?')[1]);
+  assert.equal(params.get('e.by'), 'none');
+  assert.equal(params.get('e.m'), 'median_iso');
+  assert.equal(params.get('e.cols'), 'median_iso,iso_p10,iso_p90');
+});
+
+test('Explorer keeps a standalone table visible while editing on desktop', async t => {
+  const route = '#/explorer?sample=1&e.type=table&e.x=lens&e.by=none&e.m=most_recent_use&e.cols=first_use,most_recent_use&e.sort=metric_desc';
+  const page = await start(t, route);
+  await page.setViewportSize({ width: 1420, height: 768 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const pin = button(page, 'Pin filter summary');
+  if (await pin.getAttribute('aria-pressed') !== 'true') await pin.click();
+  const settings = page.getByRole('region', { name: 'Chart Settings', exact: true });
+  const columns = settings.getByRole('group', { name: 'Table columns', exact: true });
+  const preview = page.locator('.explorer-preview');
+  const position = () => preview.evaluate(el => getComputedStyle(el).position);
+  const useDefault = button(columns, 'Use default columns');
+  const save = page.getByRole('region', { name: 'Save to Dashboard', exact: true });
+
+  const checkPinnedTable = async () => {
+    await columns.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    await page.waitForFunction(() => {
+      const pane = document.querySelector('.explorer-preview');
+      const filter = document.querySelector('.filter-surface[data-docked="true"]');
+      const heading = pane?.querySelector('.card-title');
+      const header = pane?.querySelector('thead');
+      if (!pane || !filter || !heading || !header) return false;
+      const position = getComputedStyle(pane);
+      const bounds = pane.getBoundingClientRect();
+      const bottom = pane.parentElement.getBoundingClientRect().bottom;
+      const top = Math.min(parseFloat(position.insetBlockStart), bottom - bounds.height);
+      return position.position === 'sticky' && Math.abs(bounds.top - top) <= 1
+        && heading.getBoundingClientRect().top >= filter.getBoundingClientRect().bottom
+        && header.getBoundingClientRect().bottom < window.innerHeight;
+    });
+  };
+
+  await useDefault.waitFor();
+  await checkPinnedTable();
+  await page.setViewportSize({ width: 1024, height: 720 });
+  await checkPinnedTable();
+  await useDefault.click();
+  await button(columns, 'Customize columns').waitFor();
+  await checkPinnedTable();
+  await button(columns, 'Customize columns').click();
+  await checkPinnedTable();
+
+  const saveButton = button(save, 'Save');
+  await saveButton.click();
+  const manager = page.getByRole('dialog', { name: 'Dashboard Manager' });
+  await manager.waitFor();
+  await button(manager, 'Close dialog').click();
+  await manager.waitFor({ state: 'hidden' });
+
+  await preview.getByRole('button', { name: /^View .* full screen$/ }).click();
+  await preview.getByRole('dialog').waitFor();
+  assert.equal(await position(), 'static');
+  await preview.getByRole('button', { name: /^Exit full screen for / }).click();
+  assert.equal(await position(), 'sticky');
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.equal(await position(), 'static');
+  await page.setViewportSize({ width: 1420, height: 700 });
+  assert.equal(await position(), 'static');
+
+  await page.setViewportSize({ width: 1420, height: 768 });
+  await button(settings, 'Chart Type').click();
+  await page.getByRole('option', { name: 'Bar (Vertical)', exact: true }).click();
+  assert.equal(await position(), 'sticky');
+  await clickChartAction(preview, 'Show underlying data table');
+  await preview.getByRole('region', { name: 'Underlying data', exact: true }).waitFor();
+  assert.equal(await position(), 'static');
+});
+
+test('Explorer keeps long table headers readable and expanded card filters reachable', async t => {
+  const route = '#/explorer?sample=1&e.type=table&e.x=lens&e.by=none&e.m=median_first_export_days' +
+    '&e.cols=median_first_export_days,median_edit_seconds_120,photos_per_shooting_day';
+  const page = await start(t, route, { hasTouch: true });
+  const preview = page.locator('.explorer-preview');
+  const table = preview.getByRole('table', { name: 'Underlying data', exact: true });
+  const save = page.getByRole('region', { name: 'Save to Dashboard', exact: true });
+  const cardFilters = save.locator('.card-filter-settings > summary');
+  const position = () => preview.evaluate(el => getComputedStyle(el).position);
+  await page.setViewportSize({ width: 1024, height: 720 });
+  await table.locator('tbody tr').nth(2).waitFor();
+  const actions = table.locator('.chart-table-header-actions');
+  const stacked = () => actions.evaluateAll(elements =>
+    elements.every(element => getComputedStyle(element).position === 'absolute'));
+  assert.equal(await stacked(), true);
+
+  await cardFilters.click();
+  assert.equal(await position(), 'static');
+  assert.ok(await table.evaluate(element => {
+    const wrap = element.closest('.chart-table');
+    const header = element.tHead.getBoundingClientRect().height;
+    const row = element.tBodies[0].rows[0].getBoundingClientRect().height;
+    return wrap.clientHeight >= header + 2 * row;
+  }), 'expanded filters leave more than one visible row');
+  const saveButton = button(save, 'Save');
+  await saveButton.scrollIntoViewIfNeeded();
+  assert.ok(await saveButton.evaluate(el => {
+    const { top, bottom } = el.getBoundingClientRect();
+    return top >= 0 && bottom <= innerHeight;
+  }));
+  await cardFilters.click();
+  assert.equal(await position(), 'sticky');
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.equal(await position(), 'static');
+  assert.equal(await stacked(), true);
+  for (const word of ['Estimated', 'Shooting']) {
+    const label = table.locator('.chart-table-label').filter({ hasText: word });
+    assert.ok(await label.evaluate((element, word) => {
+      const text = element.firstChild;
+      const index = text.textContent.indexOf(word);
+      if (index < 0) return false;
+      const range = document.createRange();
+      range.setStart(text, index);
+      range.setEnd(text, index + word.length);
+      return range.getClientRects().length === 1;
+    }, word), word + ' fits on one line at 390px');
+  }
+});
+
 test('Back discards a pending view name without losing Forward on blur', async t => {
   const page = await start(t, '#/explorer?sample=1');
   const name = page.getByRole('textbox', { name: 'View name', exact: true });

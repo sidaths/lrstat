@@ -3,6 +3,7 @@ import { canCrossFilterCard, changeFixedFilterGroup, readCardFilters, resolveCar
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { BookmarkPlus, Camera, Download, SlidersHorizontal, Table2, Upload } from 'lucide-react';
 import { ExplorerLimit } from './ExplorerLimit';
+import { ExplorerTableColumns } from './ExplorerTableColumns';
 import { ExplorerPresets } from './ExplorerPresets';
 import { focusChartHeading } from './chartNavigation';
 import {
@@ -60,6 +61,7 @@ import {
 } from '../lib/explorerSubjects';
 import { medianAxis, medianOption } from '../lib/medianRules';
 import { metricLabel } from '../lib/metricPresentation';
+import { TABLE_COLUMN_LIMIT } from '../lib/tableColumns';
 import { explorerCsv } from '../lib/explorerCsv';
 import { explorerPointFilters } from '../lib/explorerPointFilters';
 import { ACTIVITIES, eventType, isActivityMetric, isCountMetric, isEditTimeMetric, METRIC_DEFINITIONS } from '../lib/metrics';
@@ -403,6 +405,10 @@ export function ExplorerView({
       options: [{ value: config.metric, label: 'Choose a metric', disabled: true }],
     });
   }
+  const dataTable = config.chartType === 'table';
+  const columns = config.tableColumns;
+  const breakdownBlock = columns?.length === TABLE_COLUMN_LIMIT ? 'Remove a metric column to add a breakdown.'
+    : dataTable && config.metric === 'iso_percentile_range' ? 'Choose a single ISO metric to add a breakdown.' : undefined;
   const metricPicker = (
     <div className="form-group explorer-setting-row explorer-metric">
       <label htmlFor="exp-metric">Metric</label>
@@ -415,6 +421,25 @@ export function ExplorerView({
         popoverWidth={develop ? 300 : 340}
         searchable={!develop}
         onChange={metric => patch({ metric })}
+      />
+    </div>
+  );
+  const metricField = exports ? (
+    <dl className="explorer-setting-row explorer-metric explorer-fixed-metric">
+      <dt>Metric</dt><dd>{metricLabel(displayConfig, filters.media)}</dd>
+    </dl>
+  ) : metricPicker;
+  const sortOrderPicker = (
+    <div className="form-group explorer-setting-row">
+      <label htmlFor="exp-sort">Sort Order</label>
+      <SearchableSelectDropdown
+        id="exp-sort"
+        ariaLabel="Sort Order"
+        groups={primaryOrderGroups(config)}
+        value={config.sortOrder}
+        searchPlaceholder="Search sort orders..."
+        popoverWidth={310}
+        onChange={sortOrder => patch({ sortOrder })}
       />
     </div>
   );
@@ -440,7 +465,11 @@ export function ExplorerView({
 
   const toolComparison = selectedToolBreakdown && selectedTools.length >= 2 && selectedTools.length <= 3
     ? selectedTools.map(developToolLabel).join(' vs ') : null;
+  const columnTitle = columns && new Intl.ListFormat('en').format(
+    columns.map(metric => metricLabel({ ...displayConfig, metric }, filters.media, true)),
+  );
   const autoTitle = calendar ? 'Activity Calendar' : clusters ? 'GPS Clusters'
+    : columnTitle ? presets[activePreset]?.label ?? `${columnTitle} by ${xLabel}${bLabel ? ` (${bLabel})` : ''}`
     : scatter ? `${mLabel} × ${metricLabel({ ...config, metric: config.yMetric ?? 'count' }, filters.media)} by ${xLabel}`
     : config.chartType === 'heatmap'
       ? `${mLabel}: ${xLabel} × ${yLabel}`
@@ -459,11 +488,12 @@ export function ExplorerView({
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState(false);
   const exportId = useRef(0);
+  const csvColumnOrder = columns?.join(',');
   useEffect(() => {
     setExporting(false);
     setExportError(false);
     return () => { exportId.current++; };
-  }, [queryConfig, filters]);
+  }, [queryConfig, filters, csvColumnOrder]);
 
   const downloadCsv = (data: readonly ExplorerRow[]) => {
     const blob = new Blob([explorerCsv(displayConfig, data, filters.media)], { type: 'text/csv;charset=utf-8' });
@@ -471,7 +501,7 @@ export function ExplorerView({
     const a = document.createElement('a');
     a.href = url;
     const tool = selectedTools.length === 1 ? `-${selectedTools[0]}` : '';
-    a.download = `lrstat-${config.xDim}-${displayConfig.metric}${tool}.csv`;
+    a.download = `lrstat-${config.xDim}-${columns?.join('-') ?? displayConfig.metric}${tool}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -522,7 +552,7 @@ export function ExplorerView({
     setSaveNotice(null);
   }
 
-  const videoAction = config.metric === 'total_video_minutes' && filters.media === 'photos' ? (
+  const videoAction = !columns && config.metric === 'total_video_minutes' && filters.media === 'photos' ? (
     <button type="button" className="btn btn-primary btn-sm" onClick={() => {
       changeCardFilters(changeFixedFilterGroup(fixed, 'media', { ...filters, media: 'videos' }));
       requestAnimationFrame(() => focusChartHeading(preview.current?.querySelector<HTMLElement>('.card-title')));
@@ -547,7 +577,7 @@ export function ExplorerView({
     return (
       <PanelCard
         fullscreen={table ? fullscreen : undefined}
-        title={`${autoTitle} — Underlying Data`}
+        title={columns ? autoTitle : `${autoTitle} — Underlying Data`}
         scope={table ? scope : undefined}
         subtitle={scatter ? summary
           : [`${pagination.total.toLocaleString()} ${pagination.total === 1 ? 'row' : 'rows'}${limitNote}`, measurementNote].filter(Boolean).join(' · ')}
@@ -741,11 +771,7 @@ export function ExplorerView({
               </div>
               {scatter ? (
                 <ScatterControls config={config} media={filters.media} onChange={patch} />
-              ) : !calendar && !clusters && (exports ? (
-                <dl className="explorer-setting-row explorer-metric explorer-fixed-metric">
-                  <dt>Metric</dt><dd>{mLabel}</dd>
-                </dl>
-              ) : metricPicker)}
+              ) : !calendar && !clusters && !dataTable && metricField}
               {showToolPicker && (
                 <DevelopToolPicker selected={selectedTools} tools={tools} failed={Boolean(currentTools?.failed)}
                   onChange={keys => patch(developToolPatch(keys))} />
@@ -832,20 +858,7 @@ export function ExplorerView({
                     <ScatterRanking config={config} onChange={patch} />
                   ) : isHeatmap ? (
                     <HeatmapAxisControls axis="X" config={config} onChange={patch} />
-                  ) : (
-                    <div className="form-group explorer-setting-row">
-                      <label htmlFor="exp-sort">Sort Order</label>
-                      <SearchableSelectDropdown
-                        id="exp-sort"
-                        ariaLabel="Sort Order"
-                        groups={primaryOrderGroups(config)}
-                        value={config.sortOrder}
-                        searchPlaceholder="Search sort orders..."
-                        popoverWidth={310}
-                        onChange={(sortOrder) => patch({ sortOrder })}
-                      />
-                    </div>
-                  )}
+                  ) : !dataTable && sortOrderPicker}
                 </>
               )}
             </div>}
@@ -874,7 +887,13 @@ export function ExplorerView({
                   <SearchableSelectDropdown
                     id="exp-breakdown"
                     ariaLabel="Breakdown"
-                    groups={dimensionGroups(BREAKDOWN_GROUPS, config.metric, hasTools)}
+                    groups={dimensionGroups(BREAKDOWN_GROUPS, config.metric, hasTools).map(group => ({
+                      ...group,
+                      options: group.options.map(option =>
+                        breakdownBlock && option.value !== 'none' && option.value !== config.xDim
+                          ? { ...option, disabled: true, description: breakdownBlock }
+                          : option),
+                    }))}
                     value={config.breakdownDim}
                     placeholder="Choose a dimension"
                     searchPlaceholder="Search breakdown dimensions..."
@@ -898,6 +917,36 @@ export function ExplorerView({
                   </div>
                 )}
               </div>
+            )}
+
+            {dataTable && (
+              <>
+                <ExplorerTableColumns config={config} media={filters.media} defaultMetric={metricField} onChange={patch} />
+                <div className="explorer-field-group" role="group" aria-label="Table order">
+                  {sortOrderPicker}
+                  {columns && (
+                    <div className="form-group explorer-setting-row">
+                      <label htmlFor="exp-sort-column">Sort column</label>
+                      <SearchableSelectDropdown
+                        id="exp-sort-column"
+                        ariaLabel="Sort column"
+                        groups={[{ id: 'table-columns', label: 'Table columns', options: columns.map(metric => ({
+                          value: metric, label: metricLabel({ ...config, metric }, filters.media),
+                        })) }]}
+                        value={config.sortOrder.startsWith('metric_') ? config.metric : ''}
+                        placeholder="Choose a column"
+                        searchable={false}
+                        onChange={metric => {
+                          if (!metric) return;
+                          const definition = METRIC_DEFINITIONS[metric];
+                          patch({ metric, sortOrder: definition.kind === 'date' ? definition.defaultSortOrder
+                            : config.sortOrder === 'metric_asc' ? 'metric_asc' : 'metric_desc' });
+                        }}
+                      />
+                    </div>
+                  )}
+                </div>
+              </>
             )}
 
             {!clusters && !calendar && !scatter && (showRateMinimum || isHeatmap || worldMap || reference) &&
@@ -954,7 +1003,7 @@ export function ExplorerView({
         </section>
       </aside>
 
-      <div className="explorer-preview" ref={preview} tabIndex={-1}>
+      <div className="explorer-preview" data-standalone-table={dataTable || undefined} ref={preview} tabIndex={-1}>
         {issue && !map && (multiple || fullscreen.isFullscreen || populationControls ? (
           <PanelCard title={autoTitle} scope={scope} fullscreen={fullscreen}
             viewControl={viewSwitch} headerRight={populationControls} optionReserve={optionReserve} actions={[]}>

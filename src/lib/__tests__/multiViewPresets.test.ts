@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import type { ExplorerChartConfig } from '../../types/photo';
 import { MAX_CHART_VIEWS, selectChartView, validViewLabels } from '../chartViews';
 import type { DuckDbEngine } from '../duckdbEngine';
+import { explorerCsv } from '../explorerCsv';
 import { DEFAULT_EXPLORER_CONFIG } from '../explorerOptions';
 import { EXPLORER_PRESETS } from '../explorerPresets';
 import { chartIssue, explorerLimitTarget } from '../explorerRules';
@@ -173,4 +174,24 @@ describe('multi-view presets on the bundled sample', () => {
       expect(Math.round(mb * 1_000_000)).toBe(105_245_767_503);
     }
   });
+});
+
+it('exports only configured table columns in display order, and keeps the old schema for default tables', () => {
+  const config: ExplorerChartConfig = {
+    ...DEFAULT_EXPLORER_CONFIG, chartType: 'table', xDim: 'camera', breakdownDim: 'country',
+    metric: 'most_recent_use', tableColumns: ['photos_per_shooting_day', 'most_recent_use'],
+  };
+  const rows = [
+    { x_val: 'Camera "A"', series_val: 'Japan', metric_val: 20089, row_count: 5,
+      tableValues: { photos_per_shooting_day: 1.25, most_recent_use: 20089 } },
+    { x_val: 'Camera B', series_val: 'United States', metric_val: null, row_count: 2,
+      tableValues: { photos_per_shooting_day: null, most_recent_use: null } },
+  ];
+  expect(explorerCsv(config, rows, 'photos').split('\n')).toEqual([
+    'camera,country,photos_per_shooting_day,most_recent_use',
+    '"Camera ""A""","Japan",1.25,2025-01-01',
+    '"Camera B","United States",,',
+  ]);
+  expect(explorerCsv({ ...config, tableColumns: undefined }, rows, 'photos').split('\n')[0])
+    .toMatch(/^x_value,series,metric_value,row_count,/);
 });

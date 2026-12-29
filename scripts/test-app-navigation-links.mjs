@@ -2123,7 +2123,7 @@ test('ISO percentile tables show all three readings together on phones', async t
     await table.getByRole('row').nth(1).waitFor();
     const headings = await table.getByRole('columnheader').evaluateAll(cells =>
       cells.map(cell => cell.getAttribute('aria-label')));
-    assert.deepEqual(headings, ['Camera Model', 'Median ISO', 'ISO P10', 'ISO P90', 'Photos measured']);
+    assert.deepEqual(headings, ['Camera Model', 'Median ISO', 'ISO P10', 'ISO P90']);
     const layout = await table.evaluate(table => {
       const scroller = table.closest('.chart-table');
       const limit = scroller.getBoundingClientRect().left + scroller.clientLeft + scroller.clientWidth;

@@ -106,7 +106,8 @@ function SavedChartCard({
   const fullscreen = usePanelFullscreen();
   const { displayConfig, rows, issue, loading, pagination, scatter, table, map, calendar, option, summary, emptyMessage } =
     useExplorerPreview(config, filters, theme);
-  const mLabel = metricLabel(displayConfig, filters.media, true);
+  const mLabel = displayConfig.tableColumns?.map(metric => metricLabel({ ...displayConfig, metric }, filters.media, true)).join(' · ')
+    ?? metricLabel(displayConfig, filters.media, true);
   const subtitle = issue ? undefined : scatter ? summary : `${mLabel} · ${summary}`;
 
   const isFullHeight = chart.height === 'full';
