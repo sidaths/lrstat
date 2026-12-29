@@ -22,6 +22,7 @@ type MetricDefinition = {
   // Breakdowns project these inputs before grouping. Each photographic
   // measurement also supplies exactly one raw column for a Y median.
   | { kind: 'measurement'; inputs: readonly [string]; medianLabel: string }
+  | { kind: 'filtered_count'; inputs: readonly [string]; plural: string }
   | { kind: 'count' | 'share' | 'running' | 'rate' | 'distinct' | 'sum'; inputs: readonly string[] }
 );
 
@@ -146,7 +147,7 @@ export function isEditTimeMetric(metric: MetricKey): metric is keyof typeof edit
 
 export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
   cropped_count: {
-    label: 'Cropped Count', kind: 'sum', unit: 'entries', inputs: ['is_cropped'],
+    label: 'Cropped Count', plural: 'Crops', kind: 'filtered_count', unit: 'entries', inputs: ['is_cropped'],
     aggregateSql: CROPPED_COUNT_SQL,
   },
   crop_rate: {
@@ -184,6 +185,14 @@ export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
     eligibleCountSql: 'COUNT(DISTINCT source_file_id) FILTER (WHERE file_size_bytes IS NOT NULL AND source_file_id > 0)',
     aggregateSql: `list_aggregate(${largestSizesByFile}, 'median') / 1000000.0`,
     decimalPlaces: 2,
+  },
+  pick_count: {
+    label: 'Pick Count', plural: 'Picks', kind: 'filtered_count', unit: 'entries', inputs: ['pick'],
+    aggregateSql: CULLING_RATES.pick_rate.countSql,
+  },
+  reject_count: {
+    label: 'Reject Count', plural: 'Rejects', kind: 'filtered_count', unit: 'entries', inputs: ['pick'],
+    aggregateSql: 'COUNT(*) FILTER (WHERE pick = -1)',
   },
   pick_rate: rate('pick_rate'),
   rated_3_plus_rate: rate('rated_3_plus_rate'),
@@ -247,6 +256,13 @@ export const COUNT_LABELS: Record<MediaFilter, string> = {
   videos: 'Video Count',
   all: 'Item Count',
 };
+
+// Both kinds support the Count / 100% scale. Only a plain count ranks
+// identically to the frequency of the underlying group.
+export function isCountMetric(metric: MetricKey): boolean {
+  const kind = METRIC_DEFINITIONS[metric]?.kind;
+  return kind === 'count' || kind === 'filtered_count';
+}
 
 // Only these metrics describe a distribution of photos along X. The exact
 // query and the chart's bucket estimate must agree on this eligibility.

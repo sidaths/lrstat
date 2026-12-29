@@ -39,7 +39,7 @@ import { medianAxis } from './medianRules';
 import type { LensSource } from './lensReview';
 import {
   CROPPED_COUNT_SQL, CULLING_RATES, DEVELOP_TOOL_ACTION_BUCKETS, MEASURED_CROPS_SQL, METRIC_DEFINITIONS,
-  isActivityMetric, metricSortOrder, metricSql, percentageSql, STANDARD_EDIT_GAP_SECONDS,
+  isActivityMetric, isCountMetric, metricSortOrder, metricSql, percentageSql, STANDARD_EDIT_GAP_SECONDS,
 } from './metrics';
 import {
   APERTURE_BUCKET_ORDER,
@@ -1555,7 +1555,6 @@ function buildScatterQuery(config: ExplorerChartConfig, filters: GlobalFilters):
     const { kind, inputs, rowCountSql, eligibleCountSql: explicitCount } = METRIC_DEFINITIONS[metric];
     const eligible = axis === 'x' ? 'eligible_count' : 'eligible_y_count';
     const denominator = axis === 'x' ? 'denominator_count' : 'denominator_y_count';
-    if (metric === 'cropped_count') return [];
     if (metric === 'avg_frame_retained_pct') return [
       `${MEASURED_CROPS_SQL} AS ${eligible}`,
       `${CROPPED_COUNT_SQL} AS ${denominator}`,
@@ -1650,7 +1649,7 @@ export function buildExplorerQuery(
       !isCumulative && explorerLimitTarget(config) === 'categories' && topMode !== 'all';
     const usePieRemainder = config.chartType === 'pie' && config.pieRemainder === true
       && rankCategories && (topN !== undefined || topMode === 'percentile')
-      && (kind === 'count' || kind === 'sum');
+      && (isCountMetric(config.metric) || kind === 'sum');
     const limitSql = rankCategories && topN !== undefined
       ? `LIMIT ${normalizeLimitCount(topN, 'categories')}`
       : pageLimit;

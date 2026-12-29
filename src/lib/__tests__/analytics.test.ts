@@ -5,7 +5,8 @@ import { TOP_CAMERAS_CONFIG, TOP_LENSES_CONFIG } from '../../components/dashboar
 import { createPhotoArrowAccumulator } from '../../workers/photoArrow';
 import { createDefaultCleanupRules } from '../defaultCleanupRules';
 import { buildSeriesOption } from '../chartOptions';
-import { stackShareRows } from '../metricPresentation';
+import { explorerCsv } from '../explorerCsv';
+import { metricLabel, stackShareRows } from '../metricPresentation';
 import { perfMonitor } from '../perfMonitor';
 import { deriveMediaCounts } from '../mediaFacets';
 import { deriveExposureFacets } from '../exposureFacets';
@@ -334,20 +335,53 @@ describe('analytics on a small catalog', () => {
       expect(await db.querySummaryKpis({ ...defaults, ratings: [0] })).toMatchObject({
         totalShots: 1, pickedCount: 1, rated3PlusCount: 0,
       });
-      for (const [metric, rate, rejectedRate] of [
+      for (const [metric, value, rejectedValue] of [
+        ['pick_count', 2, 0], ['reject_count', 1, 1],
         ['pick_rate', 40, 0], ['rated_3_plus_rate', 60, 100],
       ] as const) {
         expect(await db.queryExplorer({ ...annual, metric }, defaults))
-          .toMatchObject([{ metric_val: rate, row_count: 5 }]);
+          .toMatchObject([{ metric_val: value, row_count: 5 }]);
         const flags = await db.queryExplorer({ ...annual, metric, breakdownDim: 'pick_label' }, defaults);
         expect(flags.find(row => row.series_val === 'Rejected'))
-          .toMatchObject({ metric_val: rejectedRate, row_count: 1 });
+          .toMatchObject({ metric_val: rejectedValue, row_count: 1 });
         const heatmap = await db.queryHeatmap('year', 'month', metric, defaults);
-        expect(heatmap).toMatchObject([{ metric_val: rate, row_count: 5 }]);
+        expect(heatmap).toMatchObject([{ metric_val: value, row_count: 5 }]);
       }
     } finally {
       catalog.close();
     }
+  });
+
+  it('distinguishes Top N by flag count from frequency and rolls up the other slices', async () => {
+    const chart = { ...annual, xDim: 'camera', metric: 'reject_count', sortOrder: 'metric_desc', topN: 1 } as const;
+    expect(await engine.queryExplorer(chart, defaults)).toMatchObject([
+      { x_val: 'Nikon Z 6', row_count: 5, metric_val: 2 },
+    ]);
+    expect(await engine.queryExplorer({ ...chart, sortOrder: 'frequency_desc' }, defaults)).toMatchObject([
+      { x_val: 'Canon EOS R5', row_count: 6, metric_val: 0 },
+    ]);
+    expect(await engine.queryExplorer({ ...chart, chartType: 'pie', pieRemainder: true }, defaults)).toMatchObject([
+      { x_val: 'Nikon Z 6', row_count: 5, metric_val: 2 },
+      { series_is_remainder: true, row_count: 6, metric_val: 0 },
+    ]);
+  });
+
+  it('keeps group size separate from flag totals, including zero and 100% stacks', async () => {
+    const config = { ...annual, metric: 'pick_count', chartType: 'stacked_bar_100', breakdownDim: 'camera' } as const;
+    const counts = await engine.queryExplorer(config, defaults);
+    const rows = stackShareRows(counts, config.metric);
+    expect(metricLabel(config, 'photos')).toBe('Share of Picks (%)');
+    expect(rows.map(r => [r.x_val, r.row_count, r.eligible_count, r.denominator_count, r.metric_val])).toEqual([
+      ['2022', 3, 2, 2, 100], ['2022', 2, 0, 2, 0],
+      ['2023', 2, 0, 2, 0], ['2023', 2, 2, 2, 100],
+      ['2024', 1, 0, 0, 0], ['2024', 1, 0, 0, 0],
+    ]);
+    expect(explorerCsv(config, rows, 'photos')).toContain('100,3,photos,2,2,within_year');
+    const option = buildSeriesOption(config, rows, 'dark');
+    expect(option.series).toMatchObject([{ data: [100, 0, 0] }, { data: [0, 100, 0] }]);
+    expect(buildSeriesOption(config, counts, 'dark').series).toEqual(option.series);
+    const filtered = await engine.queryExplorer({ ...annual, metric: 'reject_count' }, { ...defaults, picks: ['picked'] });
+    expect(filtered).toEqual(['2022', '2023'].map(x_val => ({ x_val, series_val: 'Total', row_count: 2, metric_val: 0 })));
   });
 
   it('stacks up to twenty years of culling rates over the full gear population', async () => {

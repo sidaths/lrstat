@@ -37,7 +37,7 @@ import {
   LENS_TYPE_ORDER,
 } from './lensSpecsParser';
 import { countUnit, formatEditTimeValue, membershipUnit, populationDetail, populationValue, stackShareRows } from './metricPresentation';
-import { countPercentage, DEVELOP_TOOL_ACTION_BUCKETS, isActivityMetric, isEditTimeMetric, METRIC_DEFINITIONS, metricSuffix } from './metrics';
+import { countPercentage, DEVELOP_TOOL_ACTION_BUCKETS, isActivityMetric, isCountMetric, isEditTimeMetric, METRIC_DEFINITIONS, metricSuffix } from './metrics';
 import { formatStorageMb, formatStorageTick } from './fileSize';
 import { medianAxis, ORDERED_AREA_MEDIAN_DIMS } from './medianRules';
 import { loadWorldGeoJson, type WorldGeoJson } from './geoLookup';
@@ -2568,10 +2568,12 @@ export function buildSeriesOption(
   const inlinePickDetails = rateStack && config.metric === 'pick_rate';
   const { kind, unit } = metric;
   const editTime = isEditTimeMetric(config.metric);
-  const countShares = isStacked100 && (kind === 'count' || kind === 'share');
+  const countShares = isStacked100 && (isCountMetric(config.metric) || kind === 'share');
   // Dashboards supply counts. Explorer may already have computed the
   // shares for its table and export. Never normalize a percentage twice.
-  if (isStacked100 && kind === 'count' && rows[0]?.denominator_count === undefined) rows = stackShareRows(rows);
+  if (isStacked100 && isCountMetric(config.metric) && rows[0]?.denominator_count === undefined) {
+    rows = stackShareRows(rows, config.metric);
+  }
   const categories = Array.from(new Set([
     ...(config.fillClockHours && rows.length > 0 ? CLOCK_HOURS : []), ...rows.map(r => r.x_val),
   ]));
@@ -2592,9 +2594,10 @@ export function buildSeriesOption(
       : countShares ? '' : populationDetail(config, r, config.media);
     if (detail) details.set(key, detail);
     if (r.metric_val !== null) lookup.set(key, r.metric_val);
-    rowCountLookup.set(key, (rowCountLookup.get(key) ?? 0) + r.row_count);
+    const count = countShares && kind === 'filtered_count' ? r.eligible_count ?? 0 : r.row_count;
+    rowCountLookup.set(key, (rowCountLookup.get(key) ?? 0) + count);
     if (isStacked100 || (isStacked && editTime)) {
-      const amount = countShares ? r.row_count : r.metric_val ?? 0;
+      const amount = countShares ? count : r.metric_val ?? 0;
       colSums.set(r.x_val, r.denominator_count ?? (colSums.get(r.x_val) ?? 0) + amount);
     }
     if (rateStack && r.eligible_count !== undefined && r.denominator_count !== undefined) {
@@ -2916,7 +2919,7 @@ export function buildSeriesOption(
         ? value => formatStorageTick(Number(value)) : ySuffix ? `{value}${ySuffix}` : undefined),
       ...(isHorizontal && durationAxis && { showMinLabel: true, showMaxLabel: true }),
       hideOverlap: isHorizontal && !evenlySpacedCountTicks &&
-        (isStacked100 || kind === 'count' || kind === 'rate' || unit === 'MB' || editTime),
+        (isStacked100 || isCountMetric(config.metric) || kind === 'rate' || unit === 'MB' || editTime),
     },
     splitLine: { lineStyle: { color: tc.splitLine } },
   };
@@ -2936,6 +2939,7 @@ export function buildSeriesOption(
       : 34) + (exifHistogram ? 24 : 0);
 
   const tooltipLabel = config.metric === 'pick_rate' ? 'Pick rate'
+    : kind === 'filtered_count' ? metric.plural
     : config.metric === 'rated_3_plus_rate' ? '3★+ rate'
     : editTime ? metric.compactLabel ?? metric.label : undefined;
   const tooltipBaseOpts: StackedTooltipOptions = {

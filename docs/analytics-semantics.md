@@ -58,6 +58,7 @@ Catalog and chart displays use decimal units, with 1 GB equal to 1,000 MB and 1 
   The Media checkbox and Culling's Virtual Copies card show this count.
   Develop and the face count keep the ordinary filtered total. Lens Blur remains
   available in the edit filters and narrows Develop like any other filter.
+- **Pick Count** and **Reject Count** count matching entries flagged Picked and Rejected respectively, regardless of star rating. A group with no matching flags shows zero. The underlying table keeps the full group size alongside each absolute count. **Metric Descending** ranks groups by the selected flag count. **Most frequent first** ranks by all matching entries. On a 100% stack, each segment shows its share of the category’s picks or rejects.
 - **Pick Rate** counts entries flagged Picked. **Rated 3★ or Higher**
   counts entries with three, four or five stars. Each rate divides its own
   count by all matching entries in the group, including unflagged, rejected

@@ -3,7 +3,7 @@ import { DEFAULT_TABLE_QUERY, type ChartTableQuery } from '../lib/chartTable';
 import { duckdbEngine, type ExplorerRow, type HeatmapGrid } from '../lib/duckdbEngine';
 import { canLimitExplorerCategories, chartIssue, stackScales, usesSeparateExplorerCategoryLimit } from '../lib/explorerRules';
 import { displayMetricConfig, stackShareRows } from '../lib/metricPresentation';
-import { isActivityMetric } from '../lib/metrics';
+import { isCountMetric } from '../lib/metrics';
 import type { ExplorerChartConfig, GlobalFilters } from '../types/photo';
 
 interface Result {
@@ -31,7 +31,7 @@ function useQueryConfig(view: ExplorerChartConfig): ExplorerChartConfig {
     heatmapXLimit, heatmapYLimit, heatmapXOrder, heatmapYOrder,
     pieRemainder, excludeUnrated,
   } = view;
-  const chartType = metric === 'count' || isActivityMetric(metric) ? stackScales(view)?.count ?? view.chartType : view.chartType;
+  const chartType = isCountMetric(metric) ? stackScales(view)?.count ?? view.chartType : view.chartType;
   return useMemo(() => ({
     yMetric, minGroupSize, scatterRank, developTool, developTools, activityRange,
     chartType, xDim, yDim, breakdownDim, metric, median, topN, topMode, topPercentile,
@@ -110,9 +110,8 @@ export function useExplorerData(view: ExplorerChartConfig, filters: GlobalFilter
   const current = result?.config === config && result.filters === filters ? result : null;
   const rawRows = current?.rows ?? noRows;
   const displayConfig = useMemo(() => displayMetricConfig(view), [view]);
-  const showShares = (config.metric === 'count' || isActivityMetric(config.metric))
-    && view.chartType === stackScales(view)?.share;
-  const rows = useMemo(() => showShares ? stackShareRows(rawRows) : rawRows, [rawRows, showShares]);
+  const showShares = isCountMetric(config.metric) && view.chartType === stackScales(view)?.share;
+  const rows = useMemo(() => showShares ? stackShareRows(rawRows, config.metric) : rawRows, [rawRows, showShares, config.metric]);
   const limit = categoryLimit(config, rows);
   return {
     queryConfig: config,

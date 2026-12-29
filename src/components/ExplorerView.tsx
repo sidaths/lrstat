@@ -60,7 +60,7 @@ import { medianAxis, medianOption } from '../lib/medianRules';
 import { metricLabel } from '../lib/metricPresentation';
 import { explorerCsv } from '../lib/explorerCsv';
 import { explorerPointFilters } from '../lib/explorerPointFilters';
-import { ACTIVITIES, eventType, isActivityMetric, isEditTimeMetric, METRIC_DEFINITIONS } from '../lib/metrics';
+import { ACTIVITIES, eventType, isActivityMetric, isCountMetric, isEditTimeMetric, METRIC_DEFINITIONS } from '../lib/metrics';
 import { developToolPatch, selectedDevelopTools } from '../lib/developToolSelection';
 import { DevelopToolPicker } from './DevelopToolPicker';
 import { developToolLabel } from '../lib/developToolLabels';
@@ -106,10 +106,6 @@ interface ExplorerViewProps {
 }
 
 const DEFAULT_SIZE = { width: 'half', height: 'half' } as const;
-
-function hasStackScale(view: ExplorerViewConfig) {
-  return view.metric === 'count' || isActivityMetric(view.metric);
-}
 
 function previewRate(view: ExplorerViewConfig) {
   if (view.chartType !== 'scatter' && (view.metric === 'pick_rate' || view.metric === 'rated_3_plus_rate')) {
@@ -326,7 +322,7 @@ export function ExplorerView({
     <CullingRateSwitch className="explorer-mode" label="Culling rate" metric={rate}
       onChange={metric => patch({ metric })} />
   );
-  const scale = hasStackScale(config) ? stack : undefined;
+  const scale = isCountMetric(config.metric) ? stack : undefined;
   const plotOptions = (
     <>
       {scale && (
@@ -343,7 +339,7 @@ export function ExplorerView({
   );
   const optionReserve = views?.alternates.map(view => (
     <>
-      {hasStackScale(view) && stackScales(view) && chartModeWidth(STACK_SCALE_LABELS)}
+      {isCountMetric(view.metric) && stackScales(view) && chartModeWidth(STACK_SCALE_LABELS)}
       {previewRate(view) && chartModeWidth(CULLING_RATE_LABELS)}
       <ChartPopulationControlWidths config={view} />
     </>
@@ -390,7 +386,8 @@ export function ExplorerView({
       // A Develop Tool breakdown can become a single-series bar when switching to a photo metric.
       const target = develop && option.value !== config.metric ? editExplorer(config, { metric: option.value }) : config;
       const reason = metricIssue(target, option.value);
-      const label = develop ? option.label : metricLabel({ ...config, metric: option.value }, filters.media);
+      const label = develop || METRIC_DEFINITIONS[option.value].kind === 'filtered_count'
+        ? option.label : metricLabel({ ...config, metric: option.value }, filters.media);
       return reason ? { ...option, label, disabled: true, description: reason } : { ...option, label };
     }),
   }));

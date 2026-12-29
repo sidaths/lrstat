@@ -878,7 +878,7 @@ test('Explorer builds a two-metric scatter, reuses its rows, exports and saves t
 
 
 async function applyColumnFilter(owner, label, value) {
-  const filter = owner.getByRole('button', { name: new RegExp(`^Filter ${label}(?:, applied .*)?$`) });
+  const filter = owner.getByRole('button', { name: new RegExp(`^Filter ${RegExp.escape(label)}(?:, applied .*)?$`) });
   await filter.press('Enter');
   const input = owner.getByRole('searchbox', { name: `Filter ${label}`, exact: true });
   assert.equal(await input.evaluate(el => el === document.activeElement), true);
@@ -891,6 +891,24 @@ async function captureTable(owner, name) {
   const folder = process.env.LRSTAT_TABLE_SCREENSHOTS;
   if (folder) await owner.screenshot({ path: join(folder, name + '.png') });
 }
+
+test('Explorer filters a stack by share of picks and restores the absolute flag count', async t => {
+  const page = await openSample(t, 'explorer?e.m=pick_count');
+  const preview = page.locator('.explorer-preview');
+  await clickChartAction(preview, 'Show underlying data table');
+  const rows = preview.getByRole('table', { name: 'Underlying data' }).locator('tbody > tr');
+  await rows.first().locator('td.num').first().waitFor();
+  const total = await rows.count();
+  await applyColumnFilter(preview, 'Share of Picks (%)', '>=15%');
+  const shares = await rows.locator('td:nth-child(3)').allTextContents();
+  assert.ok(shares.length > 0 && shares.length < total);
+  assert.ok(shares.every(value => Number(value) >= 15));
+  await button(preview.getByRole('group', { name: 'Stack scale' }), 'Count').click();
+  await preview.getByRole('columnheader', { name: 'Photo Count', exact: true }).waitFor();
+  assert.equal(await rows.count(), total);
+  const picks = await rows.locator('td:nth-child(3)').allTextContents();
+  assert.equal(picks.reduce((sum, n) => sum + Number(n), 0), 817);
+});
 
 test('Explorer table combines column filters, resets on chart changes and exports chart results', async t => {
   const page = await openSample(t, 'explorer?e.type=table&e.x=year&e.by=none');

@@ -257,6 +257,8 @@ export type MetricKey =
   | 'count'
   | 'pct'
   | 'cumulative'
+  | 'pick_count'
+  | 'reject_count'
   | 'pick_rate'
   | 'rated_3_plus_rate'
   | 'recorded_export_rate'

@@ -4,7 +4,7 @@ import type { ExplorerRow } from '../lib/duckdbEngine';
 import { dimensionLabel } from '../lib/explorerOptions';
 import { formatStorageMb } from '../lib/fileSize';
 import { countLabel, formatEditTimeValue, MEDIA_NOUNS, metricLabel, populationValue } from '../lib/metricPresentation';
-import { COUNT_LABELS, formatMetricCell, isActivityMetric, isEditTimeMetric, METRIC_DEFINITIONS } from '../lib/metrics';
+import { COUNT_LABELS, formatMetricCell, isCountMetric, isEditTimeMetric, METRIC_DEFINITIONS } from '../lib/metrics';
 import type { DimensionKey, ExplorerChartConfig, GlobalFilters } from '../types/photo';
 import { ChartTable, type ChartTablePage } from './ChartTable';
 
@@ -45,7 +45,8 @@ export function ExplorerTable({
   pagination, loading, emptyMessage,
 }: ExplorerTableProps) {
   const metric = METRIC_DEFINITIONS[config.metric];
-  const isCount = metric?.kind === 'count' && !(isActivityMetric(config.metric) && config.chartType.endsWith('_100'));
+  const countShare = isCountMetric(config.metric) && config.chartType.endsWith('_100');
+  const isCount = metric?.kind === 'count' && !countShare;
   const editTime = isEditTimeMetric(config.metric);
   const formatValue = editTime ? formatEditTimeValue : metric?.unit === 'MB' ? formatStorageMb
     : (value: number | null) => formatMetricCell(value, 'table');
@@ -62,7 +63,7 @@ export function ExplorerTable({
     {
       id: 'metric', label: valueLabel, numeric: true,
       shortLabel: valueLabel === COUNT_LABELS[media] ? noun : undefined,
-      unit: metric?.unit, value: row => row.metric_val,
+      unit: countShare ? '%' : metric?.unit, value: row => row.metric_val,
       filterValue: config.metric === 'total_file_size_mb'
         ? row => row.metric_val === null ? null : Number(fileSizeFilter.format(row.metric_val)) : undefined,
     },

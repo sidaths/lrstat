@@ -332,6 +332,8 @@ export const METRIC_GROUPS: SelectOptionGroup<MetricKey>[] = [
     id: 'culling',
     label: 'Culling & Quality',
     options: [
+      metricOption('pick_count', ['flags', 'picked', 'picks', 'total']),
+      metricOption('reject_count', ['flags', 'rejected', 'rejects', 'total']),
       metricOption('pick_rate', ['flag', 'picked', 'selection']),
       metricOption('rated_3_plus_rate', ['stars', 'rating', 'rate']),
       {

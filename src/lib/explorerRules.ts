@@ -5,7 +5,7 @@ import { CROP_METRICS, DEFAULT_EXPLORER_CONFIG, DIMENSIONS, RETIRED_PROJECTION }
 import { validActivityRange } from './dateFilters';
 import { selectedDevelopTools } from './developToolSelection';
 import { isMedianChoice } from './medianRules';
-import { ACTIVITIES, eventType, isActivityMetric, METRIC_DEFINITIONS, metricSortOrder, type CullingRate } from './metrics';
+import { ACTIVITIES, eventType, isActivityMetric, isCountMetric, METRIC_DEFINITIONS, metricSortOrder, type CullingRate } from './metrics';
 
 export function supportsBreakdown(chart: ChartKind): boolean {
   return !['pie', 'treemap', 'world_map', 'gps_clusters', 'scatter', 'heatmap', 'calendar'].includes(chart);
@@ -88,7 +88,7 @@ export function metricIssue(
     return kind === 'share' || kind === 'running' ? 'Choose a metric calculated within each group.' : null;
   }
   if (CROP_METRICS.options.some(option => option.value === metric)) return 'Choose Scatter Plot to use crop metrics.';
-  const additive = kind === 'count' || kind === 'sum';
+  const additive = isCountMetric(metric) || kind === 'sum';
   if (chartType === 'pie' || chartType === 'treemap') {
     return additive ? null : 'Slices require an additive metric. Choose a count or Total Megapixels.';
   }
@@ -431,14 +431,14 @@ export function editExplorer(
     if (updated.chartType === 'stacked_bar_100' || updated.chartType === 'stacked_bar') updated.chartType = 'bar';
     if (updated.chartType === 'stacked_hbar_100' || updated.chartType === 'stacked_hbar') updated.chartType = 'hbar';
   }
-  // Counts and shares encode frequency as metric order in saved links.
-  // Preserve the visible choice when a rate or measurement separates them.
-  if (updated.metric !== config.metric && patch.sortOrder === undefined &&
-      (config.metric === 'count' || config.metric === 'pct')) {
-    if (config.sortOrder === 'metric_desc') updated.sortOrder = 'frequency_desc';
-    if (config.sortOrder === 'metric_asc') updated.sortOrder = 'frequency_asc';
-  }
-  if (updated.metric !== config.metric && (config.metric === 'count' || config.metric === 'pct')) {
+  // A Top N by photo count should re-rank by picks or rejects when selected.
+  // For rates and measurements preserve the existing frequency sort instead.
+  if (updated.metric !== config.metric && (config.metric === 'count' || config.metric === 'pct') &&
+      METRIC_DEFINITIONS[updated.metric]?.kind !== 'filtered_count') {
+    if (patch.sortOrder === undefined) {
+      if (config.sortOrder === 'metric_desc') updated.sortOrder = 'frequency_desc';
+      if (config.sortOrder === 'metric_asc') updated.sortOrder = 'frequency_asc';
+    }
     for (const key of ['heatmapXOrder', 'heatmapYOrder'] as const) {
       if (Object.hasOwn(patch, key)) continue;
       if (config[key] === 'metric_desc') updated[key] = 'frequency_desc';

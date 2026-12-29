@@ -1,11 +1,11 @@
-import type { ActivityType, ExplorerChartConfig, MediaFilter } from '../types/photo';
+import type { ActivityType, ExplorerChartConfig, MediaFilter, MetricKey } from '../types/photo';
 import type { ExplorerRow, PopulationCounts } from './duckdbEngine';
 import { DIMENSION_LABELS } from './explorerOptions';
 import { developToolLabel } from './developToolLabels';
 import { selectedDevelopTools } from './developToolSelection';
 import { isCullingRateStack, stackScales } from './explorerRules';
 import {
-  COUNT_LABELS, countPercentage, eventType, isActivityMetric, isEditTimeMetric, METRIC_DEFINITIONS, STANDARD_EDIT_GAP_SECONDS,
+  COUNT_LABELS, countPercentage, eventType, isActivityMetric, isCountMetric, isEditTimeMetric, METRIC_DEFINITIONS, STANDARD_EDIT_GAP_SECONDS,
 } from './metrics';
 import { formatEditDuration } from './snapshotMeta';
 
@@ -58,16 +58,22 @@ export function displayMetricConfig(config: ExplorerChartConfig): ExplorerChartC
 
 // Match the two-decimal SQL share. Sum the whole stack, including the
 // remainder and hidden series, before slicing the underlying table into pages.
-export function stackShareRows(counts: readonly ExplorerRow[]): ExplorerRow[] {
+export function stackShareRows(counts: readonly ExplorerRow[], metric: MetricKey = 'count'): ExplorerRow[] {
+  // For flags the group size can exceed the number of picks or rejects.
+  // Keep both numbers for the table and CSV when converting to shares.
+  const filtered = METRIC_DEFINITIONS[metric].kind === 'filtered_count';
+  const amount = (row: ExplorerRow) => filtered ? row.metric_val ?? 0 : row.row_count;
   const totals = new Map<string, number>();
   for (const row of counts) {
-    totals.set(row.x_val, (totals.get(row.x_val) ?? 0) + row.row_count);
+    totals.set(row.x_val, (totals.get(row.x_val) ?? 0) + amount(row));
   }
   return counts.map(row => {
     const total = totals.get(row.x_val)!;
+    const count = amount(row);
     return {
       ...row,
-      metric_val: countPercentage(row.row_count, total),
+      metric_val: countPercentage(count, total),
+      ...(filtered && { eligible_count: count }),
       denominator_count: total,
     };
   });
@@ -82,7 +88,7 @@ export function denominatorScope(config: ExplorerChartConfig) {
   const kind = METRIC_DEFINITIONS[config.metric].kind;
   if (isCullingRateStack(config)) return `within_${config.xDim}`;
   if (kind === 'rate') return 'group';
-  if (isActivityMetric(config.metric) && config.chartType === stackScales(config)?.share) return `within_${config.xDim}`;
+  if (isCountMetric(config.metric) && config.chartType === stackScales(config)?.share) return `within_${config.xDim}`;
   if (kind !== 'share') return '';
   if (withinX(config)) return `within_${config.xDim}`;
   return config.chartType === 'heatmap' ? 'all_cells' : 'selection';
@@ -94,6 +100,7 @@ function capitalize(value: string) {
 
 export function countLabel(config: Context, media: MediaFilter) {
   const kind = METRIC_DEFINITIONS[config.metric]?.kind;
+  if (kind === 'filtered_count' && config.chartType.endsWith('_100')) return METRIC_DEFINITIONS[config.metric].label;
   if (isActivityMetric(config.metric)) return METRIC_DEFINITIONS[config.metric].label;
   if (config.metric === 'recorded_export_rate') return 'With recorded export';
   if (config.metric === 'median_file_size_mb') return 'Source files measured';
@@ -123,6 +130,9 @@ export function metricLabel(config: ExplorerChartConfig, media: MediaFilter, com
     return config.chartType === stackScales(config)?.share ? `${label} (%)` : label;
   }
   if (metric.kind === 'count') return countLabel(config, media);
+  if (metric.kind === 'filtered_count' && config.chartType === stackScales(config)?.share) {
+    return `Share of ${metric.plural} (%)`;
+  }
   if (metric.kind === 'share') {
     if (!withinX(config)) return `% of ${countUnit(config, media)}`;
     const label = DIMENSION_LABELS.get(config.xDim) ?? config.xDim;
@@ -166,11 +176,13 @@ export function populationDetail(config: Context, row: Counts, media: MediaFilte
   const measured = row.eligible_count !== undefined;
   // A perfect rate for a single shot is otherwise indistinguishable from
   // a perfect rate over an entire trip. Each group's row count is its base.
-  const groupedRate = METRIC_DEFINITIONS[config.metric]?.kind === 'rate' &&
+  const kind = METRIC_DEFINITIONS[config.metric]?.kind;
+  const groupedRate = kind === 'rate' &&
     config.chartType !== 'world_map' && config.chartType !== 'heatmap';
   const editTime = isEditTimeMetric(config.metric);
   const showMeasuredCount = config.metric === 'median_file_size_mb' || editTime;
-  if (!groupedRate && !showMeasuredCount && !membershipUnit(config) && row.denominator_count === undefined &&
+  if (!groupedRate && !showMeasuredCount && kind !== 'filtered_count' &&
+      !membershipUnit(config) && row.denominator_count === undefined &&
       (!measured || row.eligible_count === row.row_count)) return '';
   const unit = countUnit(config, media);
   const noun = (row.denominator_count ?? row.row_count) === 1 ? unit.slice(0, -1) : unit;

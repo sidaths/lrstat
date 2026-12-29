@@ -2301,7 +2301,7 @@ export class DuckDbEngine {
         COUNT(DISTINCT source_file_id) FILTER (WHERE file_size_bytes IS NOT NULL) AS sized_files,
         MAX(last_export_date)::VARCHAR AS last_export_date,
         ${CULLING_RATES.pick_rate.countSql} AS picked_count,
-        COUNT(*) FILTER (WHERE pick = -1) AS rejected_count,
+        ${METRIC_DEFINITIONS.reject_count.aggregateSql} AS rejected_count,
         ${CULLING_RATES.rated_3_plus_rate.countSql} AS rated_3_plus_count,
         COUNT(*) FILTER (WHERE array_length(keywords) > 0) AS with_keywords,
         COUNT(*) FILTER (WHERE array_length(collections) > 0) AS in_collections,
