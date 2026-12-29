@@ -406,6 +406,8 @@ Build [search terms](../src/lib/filterSearchTerms.ts) from distinct camera, lens
 
 **Search filters** shares the [ten picker definitions](../src/components/useFilterPickers.ts) with the toolbar. Keep each draft under its picker ID so that matching names in different groups stay independent. Selecting a value adds to the draft using that field's normal rules. The footer counts the combined selection. Apply commits the changes together, so Back restores the preceding filters.
 
+Enter in a populated search box checks the listed results across groups, including any pages opened with **Show more**. It preserves other choices and leaves already checked results checked. Brand selections cover their models and checking an excluded model restores it. Years and decades can be combined. Competing radio choices or date presets need an individual selection. When edit types and their alternative edit status both match, the specific edit types take precedence.
+
 Search ranks exact labels and aliases first, followed by prefixes, text matches and group names. A query can include a field, such as `ISO 1600`, or a date range such as `2023-01-01..2023-01-31`. Every group has its own result limit and **Show more** action. Counts beside group names describe matching options. Only the footer reports matching catalog entries.
 
 Opening search loads the observed exposure ranges and distinct city, keyword and collection names. These lookups preserve eligible options even when the current selection matches zero items. Changing copy or date inclusion can change which values are available. Refresh the lists for that population, ignore late results and keep [text matching](../src/lib/filterSearch.ts) in memory.

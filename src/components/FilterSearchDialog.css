@@ -1,5 +1,10 @@
+.import-dialog.filter-search {
+  max-block-size: calc(100dvh - 22px);
+}
+
 .filter-search .dialog-body {
-  block-size: min(580px, 86dvh);
+  /* Fit five rows, two lines of selections and the keyboard hints. */
+  block-size: min(680px, 100dvh - 24px);
   gap: 12px;
 }
 
@@ -101,8 +106,16 @@
   margin-block-end: 4px;
 }
 
+.filter-search-list:has(.filter-search-browse) {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+}
+
 .filter-search-browse {
+  flex: 1 0 auto;
   display: grid;
+  grid-auto-rows: 1fr;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
@@ -218,22 +231,102 @@
 }
 
 .filter-search-footer {
-  display: flex;
-  align-items: center;
+  display: grid;
   gap: 6px;
+  flex-shrink: 0;
   border-block-start: 1px solid var(--border-subtle);
   padding-block-start: 12px;
 }
 
-.filter-search-footer span {
+.filter-search-footer-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 6px;
+}
+
+.filter-search-footer-actions > [role=status] {
   font-size: 12px;
   font-weight: 600;
   color: var(--text-secondary);
-  margin-inline-end: auto;
   font-variant-numeric: tabular-nums;
 }
 
+.filter-search-zero {
+  display: flex;
+  align-items: center;
+  justify-self: start;
+  gap: 6px;
+  padding: 6px 8px;
+  font-size: 12px;
+  color: color-mix(in srgb, var(--danger) 76%, var(--text-primary));
+  background: var(--danger-soft);
+  border-radius: var(--radius-sm);
+}
+
+.filter-search-zero strong {
+  white-space: nowrap;
+}
+
+.filter-search-shortcuts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  row-gap: 5px;
+  column-gap: 12px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.filter-search-shortcuts > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: inherit;
+}
+
+.filter-search-shortcuts > div > span {
+  white-space: nowrap;
+}
+
+/* Give both Enter hints the same space so moving focus never moves Apply. */
+.filter-search-enter {
+  display: inline-grid;
+  justify-items: center;
+}
+
+.filter-search-enter > span {
+  grid-area: 1 / 1;
+  visibility: hidden;
+}
+
+.filter-search:has(.filter-search-input input:focus) .filter-search-enter > :last-child,
+.filter-search:not(:has(.filter-search-input input:focus)) .filter-search-enter > :first-child {
+  visibility: visible;
+}
+
+.filter-search-shortcuts kbd {
+  display: inline-block;
+  min-inline-size: 1.5em;
+  padding-inline: 4px;
+  border: 1px solid var(--border-strong);
+  border-block-end-width: 2px;
+  border-radius: 4px;
+  background: var(--bg-elevated);
+  font: 600 11px/1.35 var(--font-sans);
+  text-align: center;
+  white-space: nowrap;
+}
+
 @media (max-width: 540px) {
+  .filter-search-zero > span {
+    display: none;
+  }
+
+  .filter-search .dialog-body {
+    block-size: min(848px, 100dvh - 24px);
+  }
+
   .filter-search-browse {
     grid-template-columns: minmax(0, 1fr);
     gap: 4px;
@@ -241,12 +334,49 @@
 
   .filter-search-browse button {
     min-block-size: 44px;
-    padding-block: 6px;
+    padding-block: 4px;
     border: none;
+    line-height: 1.3;
   }
 
   .filter-search-group [data-choice] {
     min-block-size: 44px;
+  }
+
+  .filter-search-footer-actions .btn {
+    min-block-size: 44px;
+  }
+
+  .filter-search-shortcuts {
+    column-gap: 8px;
+    font-size: 11px;
+  }
+}
+
+@media (max-width: 360px) {
+  .filter-search-footer-actions .btn {
+    padding-inline: 7px;
+  }
+}
+
+@media (max-height: 880px) and (max-width: 540px) {
+  .filter-search-browse {
+    gap: 1px;
+  }
+}
+
+@media (max-height: 670px) and (min-width: 541px) {
+  .filter-search .dialog-body {
+    padding-block: 14px;
+  }
+
+  .filter-search-browse {
+    gap: 5px;
+  }
+
+  .filter-search-browse button {
+    min-block-size: 48px;
+    padding-block: 4px;
   }
 }
 
@@ -276,5 +406,9 @@
 
   .filter-search-footer {
     padding-block-start: 6px;
+  }
+
+  .filter-search-shortcuts {
+    display: none;
   }
 }

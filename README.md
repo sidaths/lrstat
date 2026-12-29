@@ -112,9 +112,13 @@ workspace** and load it the same way.
 
 Choose **Search** on the filter bar. Hover over the button to see which shortcuts are available in your browser. LRStat supports **Ctrl Shift Space**, **Ctrl Shift F**, **/** and, on Apple devices, **⌘ K**. It skips known browser and system conflicts and leaves the shortcuts alone while you type in a field. To disable the single-key shortcut in this browser, uncheck **Use / shortcut** beside Browse filters.
 
-Search across all ten filters or choose a group to browse. For example, search for `Tokyo`, choose the city, then search for `Picked` and select it. The count previews both choices. **Apply** updates the dashboard in one step. **Cancel** or **Esc** discards your changes.
+Search across all ten filters or choose a group to browse. For example, search for `Tokyo`, choose the city, then search for `Picked` and select it. The count previews both choices. Choose **Apply** or press **⌘ Enter** on Mac or **Ctrl Enter** on other platforms to update the dashboard in one step.
 
-Use the arrow keys to move through results. **Enter** toggles a single match. When several choices match, it moves focus to the first one so you can choose. Press **⌘ Enter** or **Ctrl Enter** to apply. The regular browser Find shortcut stays available.
+After typing a search, press **Enter** in the search box to check the listed results. Searches with up to 100 matches show every result. For broader searches, check how many results each group shows and use **Show more** to include another page. If several results compete for a single choice, such as a collection, choose one yourself. Use **↑** and **↓** to move through results and **Space** or **Enter** to toggle the focused item.
+
+An item must match all selected filter groups. If the preview shows **0 matching**, try removing a filter. **⌘ Enter** and **Ctrl Enter** wait for the count and leave the dialog open at zero. You can still choose **Apply** to keep an empty result deliberately.
+
+**Esc** clears the search text first. With an empty search box, **Esc** takes you back from a group to all ten filters. Your choices stay selected until you apply them or discard them with **Cancel** or a final **Esc**. The regular browser Find shortcut stays available.
 
 Choose one or more shoots under **Media → Shoots / Folders**. To filter videos by extension, choose **Videos only** or **Photos + Videos** and select formats such as MP4 or MOV. **Ratings & Tags** lets you select several keywords along with a collection, ratings, flags and color labels. An item can match any selected keyword and any selected shoot. Search finds names beyond the first page. Selections from Travel and Culling appear in the same filters. [How LRStat counts these choices](docs/analytics-semantics.md#filter-options)
 

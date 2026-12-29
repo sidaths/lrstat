@@ -177,6 +177,7 @@ export function GlobalFilterBar({
       </FilterBarLayout>
       {activeSelectionDialog === 'search' && (
         <FilterSearchDialog key={revision} filters={filters} options={options}
+          applyShortcut={shortcuts.applyShortcut}
           slash={shortcuts.supportsSlash ? { enabled: slashEnabled, change: changeSlash } : undefined}
           countsStatus={countsStatus} pickers={pickers} onApply={onChange}
           onClose={() => onOpenSelectionDialog(null)} />

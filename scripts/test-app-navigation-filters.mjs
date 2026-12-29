@@ -144,8 +144,7 @@ test('global filter search distinguishes shared names and previews the combined 
   const cameras = dialog.getByRole('group', { name: 'Camera Models · Brands' });
   const lenses = dialog.getByRole('group', { name: 'Lenses · Brands' });
   await button(lenses, 'Sony').waitFor();
-  await search.press('Enter');
-  // Enter on an ambiguous query moves focus without picking a whole brand.
+  await search.press('ArrowDown');
   await button(cameras, 'Sony').and(page.locator(':focus')).waitFor();
   assert.equal(await button(cameras, 'Sony').getAttribute('aria-pressed'), 'false');
   await page.keyboard.press('Enter');
@@ -167,6 +166,154 @@ test('global filter search distinguishes shared names and previews the combined 
   assert.equal(params.get('d'), '2023-01-01..2023-01-31');
   assert.equal(params.get('cbrand'), 'Sony');
   assert.equal(params.has('cam.exclude'), false);
+});
+
+test('global filter search flags zero matches and applies only the current positive draft by shortcut', async t => {
+  const page = await start(t, canonSample);
+  await total(page, '683');
+  const lens = 'FE 24-70mm F2.8 GM';
+  await page.evaluate(async lens => {
+    const { duckdbEngine: db } = await import('/src/lib/duckdbEngine.ts');
+    const query = db.queryFilterCount.bind(db);
+    const held = new Set(['zero', 'positive']);
+    window.releaseSearchCount = {};
+    db.queryFilterCount = async filters => {
+      const count = await query(filters);
+      const draft = filters.cameras.length ? 'zero' : 'positive';
+      if (filters.lenses.includes(lens) && held.delete(draft)) {
+        await new Promise(resolve => { window.releaseSearchCount[draft] = resolve; });
+      }
+      return count;
+    };
+  }, lens);
+  const waitForCount = draft => page.waitForFunction(draft => Boolean(window.releaseSearchCount[draft]), draft);
+  const releaseCount = draft => page.evaluate(draft => {
+    window.releaseSearchCount[draft]();
+    return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  }, draft);
+
+  await button(page, 'Search filters').click();
+  const dialog = page.getByRole('dialog', { name: 'Search filters' });
+  const search = dialog.getByRole('searchbox');
+  const alert = dialog.getByRole('alert').getByText('0 matching', { exact: true });
+  const apply = button(dialog, 'Apply');
+  const hints = dialog.getByRole('group', { name: 'Keyboard shortcuts' });
+  const applyHint = hints.getByText(/^(⌘|Ctrl) Enter$/);
+  const clearCamera = button(dialog, 'Clear Camera Models filter · Canon EOS 5D Mark IV');
+  await search.fill(lens);
+  await button(dialog, lens).waitFor();
+  await search.press('Enter');
+  assert.equal(await button(dialog, lens).getAttribute('aria-pressed'), 'true');
+  await waitForCount('zero');
+  await search.press('Meta+Enter');
+  assert.ok(await dialog.isVisible());
+  assert.equal(hash(page), canonSample);
+
+  await releaseCount('zero');
+  await alert.waitFor();
+  assert.equal(await apply.getAttribute('aria-keyshortcuts'), null);
+  assert.equal(await applyHint.count(), 0);
+  await search.press('Control+Enter');
+  await button(dialog, 'Cancel').press('Meta+Enter');
+  assert.ok(await dialog.isVisible());
+  assert.equal(hash(page), canonSample);
+
+  await clearCamera.click();
+  await waitForCount('positive');
+  await search.press('Meta+Enter');
+  await search.fill('Canon EOS 5D Mark IV');
+  await button(dialog, 'Canon EOS 5D Mark IV').click();
+  await alert.waitFor();
+  await releaseCount('positive');
+  assert.ok(await alert.isVisible());
+  assert.equal(hash(page), canonSample);
+
+  await clearCamera.click();
+  await dialog.getByText('176 matching', { exact: true }).waitFor();
+  assert.equal(await alert.count(), 0);
+  assert.equal(await apply.getAttribute('aria-keyshortcuts'), 'Control+Enter Meta+Enter');
+  await applyHint.waitFor();
+  await search.press('Meta+Enter');
+  await dialog.waitFor({ state: 'hidden' });
+  await page.waitForURL(url => new URLSearchParams(url.hash.split('?')[1]).get('lens') === lens);
+  assert.equal(new URLSearchParams(hash(page).split('?')[1]).has('cam'), false);
+  await total(page, '176');
+});
+
+test('global filter search checks only displayed results across groups before applying', async t => {
+  const initial = '#/overview?sample=1';
+  const page = await start(t, initial);
+  await total(page, '3,415');
+  await button(page, 'Search filters').click();
+  const dialog = page.getByRole('dialog', { name: 'Search filters' });
+  const search = dialog.getByRole('searchbox');
+  const date = button(dialog.getByRole('group', { name: 'Dates · Date Range' }), '2026');
+  const hints = dialog.getByRole('group', { name: 'Keyboard shortcuts' });
+  const shoots = dialog.getByRole('group', { name: 'Media · Shoots / Folders' });
+  const rows = shoots.locator('[data-choice]');
+  const checked = shoots.locator('[data-choice][aria-pressed="true"]');
+  const more = shoots.getByRole('button', { name: /^Show more/ });
+  await search.fill('2026');
+  await more.waitFor();
+  await dialog.getByText('Loading filter options…').waitFor({ state: 'hidden' });
+  const shown = await rows.allTextContents();
+  assert.equal(shown.length, 6);
+  assert.match(await shoots.getByRole('heading').innerText(), /6 of 202 shown/);
+  assert.match(await hints.innerText(), /Enter Check 7 of 203/);
+
+  await search.press('ArrowDown');
+  await date.and(page.locator(':focus')).waitFor();
+  assert.match(await hints.innerText(), /Enter or Space Toggle result/);
+  assert.doesNotMatch(await hints.innerText(), /Check 7 of 203/);
+  await page.keyboard.press('Space');
+  assert.equal(await date.getAttribute('aria-pressed'), 'true');
+  assert.equal(await checked.count(), 0);
+  await page.keyboard.press('Enter');
+  assert.equal(await date.getAttribute('aria-pressed'), 'false');
+  await page.keyboard.press('ArrowUp');
+  await search.and(page.locator(':focus')).waitFor();
+
+  for (let press = 0; press < 2; press++) {
+    await page.keyboard.press('Enter');
+    assert.equal(await date.getAttribute('aria-pressed'), 'true');
+    assert.deepEqual(await checked.allTextContents(), shown);
+    await search.and(page.locator(':focus')).waitFor();
+    assert.deepEqual(await search.evaluate(input => [input.value, input.selectionStart, input.selectionEnd]), ['2026', 0, 4]);
+    assert.equal(hash(page), initial);
+  }
+
+  await more.click();
+  assert.ok(await rows.count() > shown.length);
+  assert.match(await shoots.getByRole('heading').innerText(), /26 of 202 shown/);
+  assert.deepEqual(await checked.allTextContents(), shown);
+  await button(dialog, 'Cancel').press('Meta+Enter');
+  await dialog.waitFor({ state: 'hidden' });
+  await page.waitForURL(url => new URLSearchParams(url.hash.split('?')[1]).get('y') === '2026');
+  const params = new URLSearchParams(hash(page).split('?')[1]);
+  assert.deepEqual(params.getAll('shoot').sort(), shown.sort());
+});
+
+test('global filter search offers a choice when only one collection can be selected', async t => {
+  const page = await start(t, '#/overview?sample=1');
+  await total(page, '3,415');
+  await button(page, 'Search filters').click();
+  const dialog = page.getByRole('dialog', { name: 'Search filters' });
+  const search = dialog.getByRole('searchbox');
+  const hints = dialog.getByRole('group', { name: 'Keyboard shortcuts' });
+  await button(dialog, 'Ratings & Tags').click();
+  await search.fill('Collections');
+  const travel = button(dialog, 'Travel Highlights');
+  await travel.click();
+  assert.equal(await travel.getAttribute('aria-pressed'), 'true');
+  await search.focus();
+  assert.match(await hints.innerText(), /Enter Go to choices/);
+  await search.press('Enter');
+  await dialog.locator('[data-choice]').first().and(page.locator(':focus')).waitFor();
+  assert.equal(await travel.getAttribute('aria-pressed'), 'true');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Space');
+  assert.equal(await travel.getAttribute('aria-pressed'), 'false');
+  assert.equal(await dialog.locator('[data-choice][aria-pressed=true]').count(), 1);
 });
 
 test('global filter search keeps choices across media changes and prioritizes exact field names', async t => {
@@ -203,6 +350,98 @@ test('global filter search keeps choices across media changes and prioritizes ex
     ctype: 'Mirrorless', ltype: 'Prime', lens: 'FE 35mm F1.4 ZA', feat: 'global_exposure',
   })) assert.equal(params.get(key), value, key);
   assert.equal(params.has('edit'), false, 'a specific edit replaces the status filter');
+});
+
+test('global filter search shows all ten groups when they fit and scrolls only the list on short screens', async t => {
+  const page = await start(t, '#/overview?sample=1&country=Japan&pick=picked&ctype=Mirrorless&media=p,vc&y=2025');
+  await button(page, 'Search filters').click();
+  const dialog = page.getByRole('dialog', { name: 'Search filters' });
+  await button(dialog, 'Media').waitFor();
+  await dialog.getByText('Loading filter options…').waitFor({ state: 'hidden' });
+  await page.evaluate(() => document.fonts.ready);
+  for (const [width, height, fits] of [[1360, 768, true], [1024, 640, true], [430, 932, true],
+    [390, 844, true], [320, 568, false], [320, 320, false]]) {
+    await page.setViewportSize({ width, height });
+    const result = await dialog.evaluate(async el => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const list = el.querySelector('.filter-search-list');
+      const groups = el.querySelectorAll('.filter-search-browse button');
+      const bounds = list.getBoundingClientRect();
+      const footer = el.querySelector('.filter-search-footer').getBoundingClientRect();
+      const hints = el.querySelector('.filter-search-shortcuts');
+      const actions = el.querySelector('.filter-search-footer-actions').getBoundingClientRect();
+      const hintBounds = hints.getBoundingClientRect();
+      const rows = new Map();
+      for (const group of hints.children) {
+        const { left, top, right } = group.getBoundingClientRect();
+        rows.set(top, { left: rows.get(top)?.left ?? left, right });
+      }
+      const visible = [...groups].filter(group => {
+        const rect = group.getBoundingClientRect();
+        return rect.top >= bounds.top && rect.bottom <= bounds.bottom;
+      });
+      list.scrollTop = list.scrollHeight;
+      const last = groups[groups.length - 1].getBoundingClientRect();
+      list.scrollTop = 0;
+      return {
+        allVisible: visible.length === 10, scrolls: list.scrollHeight > list.clientHeight,
+        reachable: last.bottom <= bounds.bottom + 1 && last.top >= bounds.top,
+        footerVisible: footer.top >= bounds.bottom && footer.bottom <= innerHeight,
+        hintsAboveActions: hintBounds.bottom <= actions.top,
+        hintsCentered: innerHeight <= 440 ? !hintBounds.height : hintBounds.height > 0 && [...rows.values()].every(
+          row => Math.abs(row.left + row.right - footer.left - footer.right) < 2),
+        contained: el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth,
+      };
+    });
+    assert.deepEqual(result, {
+      allVisible: fits, scrolls: !fits, reachable: true, footerVisible: true, contained: true,
+      hintsAboveActions: true, hintsCentered: true,
+    }, width + ' × ' + height);
+  }
+});
+
+test('global filter search clears text, leaves the group and discards the draft on successive Escapes', async t => {
+  const initial = '#/overview?sample=1';
+  const page = await start(t, initial);
+  await total(page, '3,415');
+  const trigger = button(page, 'Search filters');
+  await trigger.click();
+  const dialog = page.getByRole('dialog', { name: 'Search filters' });
+  const all = dialog.getByRole('searchbox', { name: 'Search all filters' });
+  const locations = dialog.getByRole('searchbox', { name: 'Search Locations' });
+  const hints = dialog.getByRole('group', { name: 'Keyboard shortcuts' });
+  const tokyo = button(dialog, 'Tokyo');
+  await button(dialog, 'Locations').click();
+  await locations.fill('Tokyo');
+  await tokyo.click();
+  assert.match(await hints.innerText(), /Esc Clear search/);
+  await tokyo.press('Escape');
+  await locations.and(page.locator(':focus')).waitFor();
+  assert.equal(await locations.inputValue(), '');
+  assert.match(await hints.innerText(), /Esc Back to groups/);
+  await dialog.getByRole('group', { name: 'Current choices' }).getByText('Tokyo').waitFor();
+  await locations.fill('Tokyo');
+  assert.equal(await tokyo.getAttribute('aria-pressed'), 'true');
+
+  await locations.fill(' ');
+  await button(dialog, 'Apply').press('Escape');
+  await locations.and(page.locator(':focus')).waitFor();
+  assert.equal(await locations.inputValue(), '');
+  await button(dialog, 'Apply').press('Escape');
+  await all.and(page.locator(':focus')).waitFor();
+  assert.equal(await all.inputValue(), '');
+  assert.equal(await dialog.locator('.filter-search-browse button').count(), 10);
+  assert.match(await hints.innerText(), /Esc Close/);
+  await dialog.getByRole('group', { name: 'Current choices' }).getByText('Tokyo').waitFor();
+  await button(dialog, 'Cancel').press('Escape');
+  await page.locator('dialog.filter-search').waitFor({ state: 'detached' });
+  await trigger.and(page.locator(':focus')).waitFor();
+  assert.equal(hash(page), initial);
+
+  await trigger.click();
+  await button(dialog, 'Locations').click();
+  await locations.fill('Tokyo');
+  assert.equal(await tokyo.getAttribute('aria-pressed'), 'false');
 });
 
 test('global filter search shortcuts leave text entry and browser Find available', async t => {
@@ -248,8 +487,15 @@ test('global filter search shortcuts leave text entry and browser Find available
   for (const shortcut of keys) {
     await page.keyboard.press(shortcut);
     await search.and(page.locator(':focus')).waitFor();
+    const apply = button(dialog, 'Apply');
+    assert.equal(await apply.getAttribute('aria-keyshortcuts'), 'Control+Enter Meta+Enter');
+    assert.equal(await apply.innerText(), 'Apply');
+    const hints = dialog.getByRole('group', { name: 'Keyboard shortcuts' });
+    await hints.getByText(mac ? '⌘ Enter' : 'Ctrl Enter', { exact: true }).waitFor();
     await page.keyboard.press('/');
     assert.equal(await search.inputValue(), '/');
+    await page.keyboard.press('Escape');
+    assert.equal(await search.inputValue(), '');
     await page.keyboard.press('Escape');
     // Native focus returns before the close event clears the active dialog.
     await page.locator('dialog.filter-search').waitFor({ state: 'detached' });

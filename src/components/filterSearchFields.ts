@@ -1,6 +1,6 @@
 import { DATE_PRESETS, DATE_PRESET_LABELS, formatIsoYear } from '../lib/dateFilters';
 import {
-  checkboxRows, filterDatePresets, getDateDraftError, parseDateEntry, selectedPresetYears,
+  bulkUpdateShown, checkboxRows, filterDatePresets, getDateDraftError, parseDateEntry, selectedPresetYears,
   selectRadioOption, setToggleValue, toggleCheckboxOption, toggleDatePreset, toggleModelExclusion,
   type DateRangeSectionValue, type FilterDropdownValue, type FilterOptionItem, type FilterSectionConfig,
 } from '../lib/filterDropdownState';
@@ -12,6 +12,11 @@ export interface SearchField {
   section: FilterSectionConfig;
   label: string;
   index: FilterOptionIndex;
+}
+
+interface VisibleSearchGroup {
+  field: SearchField;
+  options: FilterOptionItem[];
 }
 
 function dateOptions(years: number[]) {
@@ -46,7 +51,7 @@ function typedRange(query: string) {
   if (!getDateDraftError(range)) return range;
 }
 
-export function findOptions(field: SearchField, query: string, limit: number) {
+function findOptions(field: SearchField, query: string, limit: number) {
   const { picker, section, label, index } = field;
   const match = searchFilterOptions(index, query, limit, picker.label + ' ' + label);
   // A field name like "Lens Type" should lead partial matches such as
@@ -60,6 +65,33 @@ export function findOptions(field: SearchField, query: string, limit: number) {
     }
   }
   return match;
+}
+
+// A field name alone can match every keyword or shoot in the catalog.
+// Reserve a preview for each field, then expand complete groups in rank
+// order. Show more is independent so opening one group never shrinks another.
+const AUTO_EXPAND_ROWS = 100;
+
+export function searchGroups(
+  fields: SearchField[], query: string, scoped: boolean, limits: Record<string, number>,
+) {
+  const preview = scoped ? 12 : 6;
+  const groups = fields.flatMap(field => {
+    const key = field.picker.id + '/' + field.section.id;
+    const limit = Math.max(limits[key] ?? 0, query ? AUTO_EXPAND_ROWS : preview);
+    const result = findOptions(field, query, limit);
+    return result.total ? [{ ...result, field, key }] : [];
+  }).sort((a, b) => a.rank - b.rank);
+  if (!query) return groups;
+
+  let remaining = AUTO_EXPAND_ROWS - groups.reduce((n, group) => n + Math.min(preview, group.total), 0);
+  for (const group of groups) {
+    const extra = group.total - preview;
+    if (extra <= 0) continue;
+    if (extra <= remaining) remaining -= extra;
+    else group.options = group.options.slice(0, limits[group.key] ?? preview);
+  }
+  return groups;
 }
 
 function dateChoice(value: string, current: DateRangeSectionValue, selected: Set<number>) {
@@ -105,4 +137,79 @@ export function searchRows({ picker, section }: SearchField, options: FilterOpti
     }
     return { option, checked, excluded: false, toggle };
   });
+}
+
+function canSelectGroup({ field: { picker, section }, options }: VisibleSearchGroup, groups: readonly VisibleSearchGroup[]) {
+  if (!options.length) return false;
+  if (section.kind === 'radio') {
+    // Choosing an edit status would clear the edit types in these results.
+    return options.length === 1 && !groups.some(({ field }) =>
+      field.picker.id === picker.id && field.section.kind === 'checkbox' &&
+      (section.alternativeToSectionIds?.includes(field.section.id) ||
+        field.section.clearsRadioSectionIds?.includes(section.id)));
+  }
+  // Years and decades form a union, but a relative preset or a typed range
+  // occupies the whole date field.
+  return section.kind !== 'date-range' || options.length === 1 || options.every(({ value }) => /^\d{1,4}s?$/.test(value));
+}
+
+function selectGroup({ field: { picker, section }, options }: VisibleSearchGroup, value: FilterDropdownValue) {
+  const current = value[section.id];
+  switch (section.kind) {
+    case 'checkbox': {
+      const { rows } = checkboxRows(section, options, value, { canCollapse: false, expanded: true });
+      const additions: string[] = [];
+      const restored = new Set<string>();
+      for (const { option, checked, covered, isExcluded } of rows) {
+        if (!checked && !covered) additions.push(option.value);
+        if (isExcluded) restored.add(option.value);
+      }
+      const next = additions.length
+        ? bulkUpdateShown(picker.sections, value, section.id, additions, 'select')
+        : value;
+      const checkbox = next[section.id];
+      return restored.size && checkbox?.kind === 'checkbox'
+        ? { ...next, [section.id]: { ...checkbox, excluded: checkbox.excluded?.filter(model => !restored.has(model)) } }
+        : next;
+    }
+    case 'radio': {
+      const option = options[0].value;
+      return current?.kind === 'radio' && current.value === option
+        ? value : selectRadioOption(picker.sections, value, section.id, option);
+    }
+    case 'toggle':
+      return current?.kind === 'toggle' && current.checked ? value : setToggleValue(value, section.id, true);
+    case 'date-range': {
+      const selected = selectedPresetYears(current);
+      const missing = new Set<number>();
+      for (const option of options) {
+        const choice = dateChoice(option.value, current?.kind === 'date-range' ? current : emptyRange, selected);
+        if (choice.checked) continue;
+        if (choice.date) return { ...value, [section.id]: choice.date };
+        for (const year of choice.years) {
+          if (!selected.has(year)) missing.add(year);
+        }
+      }
+      return missing.size ? toggleDatePreset(value, section.id, [...missing], true) : value;
+    }
+  }
+}
+
+// Share eligibility between the hint and Enter. Only build drafts on Enter.
+export function planSearchSelection(groups: readonly VisibleSearchGroup[]) {
+  const selectable = groups.filter(group => canSelectGroup(group, groups));
+  return {
+    hasConflicts: selectable.length < groups.length,
+    needsChoice: groups.length > 0 && !selectable.length,
+    select() {
+      const changed: Record<string, FilterDropdownValue> = {};
+      for (const group of selectable) {
+        const { id, value } = group.field.picker;
+        const draft = changed[id] ?? value;
+        const next = selectGroup(group, draft);
+        if (draft !== next) changed[id] = next;
+      }
+      return changed;
+    },
+  };
 }

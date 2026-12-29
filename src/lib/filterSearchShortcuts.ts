@@ -23,6 +23,7 @@ export function filterSearchShortcuts(
 
   return {
     supportsSlash,
+    applyShortcut: apple ? '⌘ Enter' : 'Ctrl Enter',
     aria: keys.join(' '),
     title: 'Search filters (' + bindings.map(binding => binding.label).join(', ') + ')',
     matches({ key, ctrlKey, altKey, shiftKey, metaKey }: Key) {

@@ -22,6 +22,7 @@ it.each([
 ])('advertises only working shortcuts on %s with %s', (platform, userAgent, enabled) => {
   const bindings = filterSearchShortcuts({ platform, userAgent });
   expect(bindings.aria).toBe(enabled);
+  expect(bindings.applyShortcut).toBe(platform === 'MacIntel' ? '⌘ Enter' : 'Ctrl Enter');
   for (const [name, event] of Object.entries(shortcuts)) {
     expect(bindings.matches(event)).toBe(enabled.split(' ').includes(name));
   }
