@@ -1,13 +1,14 @@
 import { WORLD_PHOTO_COVERAGE, WORLD_PHOTO_MAP } from './mapConfig';
 import { CROP_SCATTER_VIEWS } from './scatterConfig';
 import type { ActivityType, ExplorerChartConfig, ExplorerViewConfig } from '../types/photo';
-import { DEFAULT_EXPLORER_CONFIG, DEVELOP_TOOL_KEYWORDS } from './explorerOptions';
+import { CHART_TYPE_GROUPS, DEFAULT_EXPLORER_CONFIG, DEVELOP_TOOL_KEYWORDS } from './explorerOptions';
 import { dashboardViews, selectChartView } from './chartViews';
 import { DEFAULT_GROUP_SIZE } from './explorerRules';
 import { explorerPanelKey } from './urlState';
 import { explorerSubject } from './explorerSubjects';
 import { developToolLabel } from './developToolLabels';
 import { SAVED_DEVELOP_TOOLS } from './savedDevelopTools';
+import { ACTIVITIES } from './metrics';
 
 export interface ExplorerPreset {
   label: string;
@@ -824,11 +825,22 @@ export const EXPLORER_PRESETS: readonly ExplorerPreset[] = [
   },
 ];
 
-const featuredCaptures = [
-  'Camera Models / Year (100%)', 'Activity Calendar', 'Saved Develop Tools', 'Saved Mask Types',
-  'Shooting Rhythm', 'Develop Intensity by Flag',
+const featuredPresetLabels = [
+  'Camera Models / Year (100%)', 'Activity Calendar', 'Develop Actions by Edit Year',
+  'Exports by Year', 'Compare Develop Tools', 'Photo Locations', 'Shooting Rhythm',
+  'Crop Aggressiveness by Lens', 'Saved Develop Tools', 'Export Year × Capture Year',
 ];
-const cachedSessionPresets = new Map<ActivityType, readonly ExplorerPreset[]>();
+let sessionPresets: readonly ExplorerPreset[] | undefined;
+
+export const STARTING_EXPLORER_CONFIGS = {
+  captures: DEFAULT_EXPLORER_CONFIG,
+  develop: DEVELOP_BY_YEAR,
+  exports: EXPORTS_BY_YEAR,
+} satisfies Record<ActivityType, ExplorerChartConfig>;
+
+const chartTypeLabel = new Map(CHART_TYPE_GROUPS.flatMap(group => group.options.map(
+  ({ value, label }) => [value, label] as const,
+)));
 
 /**
  * Returns a shuffled copy of `items` using Fisher-Yates without mutating input.
@@ -846,34 +858,28 @@ export function shufflePresets<T>(
 }
 
 /**
- * Feature common starting points first. Rotate the rest of Captures across
- * sessions while keeping each subject's order stable during the session.
+ * Feature examples across subjects and styles. Rotate the other presets
+ * between sessions and spread multi-view examples across the pages.
  */
-export function getSessionExplorerPresets(subject: ActivityType): readonly ExplorerPreset[] {
-  const cached = cachedSessionPresets.get(subject);
-  if (cached) return cached;
-
-  const matching = EXPLORER_PRESETS.flatMap(preset => {
-    const { config } = preset;
-    if (explorerSubject(config) === subject) return [preset];
-    // Keep every view of a mixed preset and open it on a view of this subject.
-    for (const index of config.viewSwitch?.labels.keys() ?? []) {
-      const view = selectChartView(config, index);
-      if (explorerSubject(view) === subject) return [{ ...preset, config: view }];
-    }
-    return [];
-  });
-  if (subject !== 'captures') {
-    cachedSessionPresets.set(subject, matching);
-    return matching;
-  }
-  const featured = featuredCaptures.map(label => matching.find(preset => preset.label === label)!);
-  const remaining = matching.filter(preset => !featured.includes(preset));
+export function getSessionExplorerPresets(): readonly ExplorerPreset[] {
+  if (sessionPresets) return sessionPresets;
+  const featured = featuredPresetLabels.map(label => EXPLORER_PRESETS.find(preset => preset.label === label)!);
+  const remaining = EXPLORER_PRESETS.filter(preset => !featured.includes(preset));
   const presets = [...featured, ...shufflePresets(remaining.filter(preset => !preset.config.viewSwitch))];
   const examples = shufflePresets(remaining.filter(preset => preset.config.viewSwitch));
   examples.forEach((preset, index) => presets.splice((index + 1) * PRESETS_PER_PAGE, 0, preset));
-  cachedSessionPresets.set(subject, presets);
-  return presets;
+  sessionPresets = presets;
+  return sessionPresets;
+}
+
+export function explorerPresetConfig({ config }: ExplorerPreset, subject: ActivityType): ExplorerChartConfig {
+  if (explorerSubject(config) === subject) return config;
+  // Prefer a view of the current subject when the preset has one.
+  for (const index of config.viewSwitch?.labels.keys() ?? []) {
+    const view = selectChartView(config, index);
+    if (explorerSubject(view) === subject) return view;
+  }
+  return config;
 }
 
 export function filterExplorerPresets(
@@ -884,9 +890,11 @@ export function filterExplorerPresets(
   const terms = text.split(/\s+/);
   const tools = recordedTools?.map(developToolLabel).join(' ');
   return presets.filter(({ label, config, keywords }) => {
+    const views = [config, ...(config.viewSwitch?.alternates ?? [])];
     const names = [
       label, ...(config.viewSwitch?.labels ?? []), ...(keywords ?? []),
-      config.breakdownDim === 'develop_tool' ? tools : '',
+      ...views.flatMap(view => [chartTypeLabel.get(view.chartType), ACTIVITIES[explorerSubject(view)].shortLabel]),
+      views.some(view => view.breakdownDim === 'develop_tool') ? tools : '',
     ].join(' ').toLowerCase();
     return terms.every(term => names.includes(term));
   });

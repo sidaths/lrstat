@@ -11,6 +11,7 @@ import {
 } from '../explorerOptions';
 import {
   EXPLORER_PRESETS,
+  explorerPresetConfig,
   filterExplorerPresets,
   findMatchingPresetIndex,
   getSessionExplorerPresets,
@@ -105,26 +106,25 @@ describe('explorerPresets', () => {
     expect([...first].sort()).toEqual([...input].sort());
   });
 
-  it.each(ACTIVITY_TYPES)('offers a stable %s preset list with its own calendar', subject => {
-    const presets = getSessionExplorerPresets(subject);
-    expect(presets).toBe(getSessionExplorerPresets(subject));
-    const matching = EXPLORER_PRESETS.filter(({ config }) =>
-      [config, ...(config.viewSwitch?.alternates ?? [])].some(view => explorerSubject(view) === subject));
-    expect(new Set(presets.map(preset => preset.label))).toEqual(new Set(matching.map(preset => preset.label)));
-    expect(presets.every(({ config }) => explorerSubject(config) === subject)).toBe(true);
-    expect(presets.slice(0, PRESETS_PER_PAGE).some(p => p.config.chartType === 'calendar')).toBe(true);
+  it('offers one stable list with every preset and a mix of examples on the first page', () => {
+    const presets = getSessionExplorerPresets();
+    expect(presets).toBe(getSessionExplorerPresets());
+    expect(presets).toHaveLength(EXPLORER_PRESETS.length);
+    expect(new Set(presets)).toEqual(new Set(EXPLORER_PRESETS));
+    const firstPage = presets.slice(0, PRESETS_PER_PAGE).map(preset => preset.config);
+    expect(new Set(firstPage.map(explorerSubject))).toEqual(new Set(ACTIVITY_TYPES));
+    const chartTypes = firstPage.flatMap(config =>
+      [config, ...(config.viewSwitch?.alternates ?? [])].map(view => view.chartType));
+    expect(chartTypes).toEqual(expect.arrayContaining(['calendar', 'world_map', 'scatter', 'table']));
   });
 
   it.each(['clarity', 'Texture', 'local dehaze'])('finds saved and dated presets for %s', query => {
-    expect(filterExplorerPresets(getSessionExplorerPresets('captures'), query).map(p => p.label))
-      .toEqual(['Saved Develop Tools']);
-    expect(filterExplorerPresets(getSessionExplorerPresets('develop'), query).map(p => p.label))
-      .toEqual(['Compare Develop Tools', 'Develop Tools by Edit Year']);
-    expect(filterExplorerPresets(getSessionExplorerPresets('exports'), query)).toEqual([]);
+    const matches = filterExplorerPresets(getSessionExplorerPresets(), query).map(p => p.label);
+    expect(matches.sort()).toEqual(['Compare Develop Tools', 'Develop Tools by Edit Year', 'Saved Develop Tools']);
   });
 
   it('opens a chronological tool comparison without requiring specific tools in the catalog', () => {
-    const [preset] = filterExplorerPresets(getSessionExplorerPresets('develop'), 'compare texture clarity');
+    const [preset] = filterExplorerPresets(getSessionExplorerPresets(), 'compare texture clarity');
     expect(preset.config).toMatchObject({
       metric: 'develop_actions', chartType: 'line', xDim: 'year', sortOrder: 'dim_asc', breakdownDim: 'develop_tool',
     });
@@ -132,12 +132,12 @@ describe('explorerPresets', () => {
   });
 
   it('searches names from the current tool picker without carrying them across catalogs', () => {
-    const presets = getSessionExplorerPresets('develop');
+    const presets = getSessionExplorerPresets();
     const query = 'compare sky mask';
     expect(filterExplorerPresets(presets, query, ['mask_sky']).map(p => p.label))
       .toEqual(['Compare Develop Tools']);
     expect(filterExplorerPresets(presets, query, ['crop'])).toEqual([]);
-    expect(filterExplorerPresets(getSessionExplorerPresets('captures'), 'local grain').map(p => p.label))
+    expect(filterExplorerPresets(presets, 'local grain').map(p => p.label))
       .toEqual(['Saved Develop Tools']);
   });
 
@@ -176,6 +176,19 @@ describe('explorerPresets', () => {
     expect(filterExplorerPresets(presets, 'cOuNtR')).toEqual([countries, locations]);
     expect(filterExplorerPresets(presets, '  TABLE    locations ')).toEqual([locations]);
     expect(filterExplorerPresets(presets, 'camera locations')).toEqual([]);
+  });
+
+  it('searches subjects and chart styles, including in alternate views', () => {
+    const presets = getSessionExplorerPresets();
+    expect(filterExplorerPresets(presets, 'captures world map').map(p => p.label))
+      .toEqual(expect.arrayContaining(['Photo Locations', 'World Photo Map']));
+    expect(filterExplorerPresets(presets, 'exports heatmap').map(p => p.label))
+      .toContain('Export Year × Capture Year');
+    expect(filterExplorerPresets(presets, 'saved mask heatmap').map(p => p.label))
+      .toEqual(['Saved Mask Types']);
+    expect(filterExplorerPresets(presets, 'area').map(p => p.label)).toContain('Cumulative Growth');
+    expect(filterExplorerPresets(presets, 'pie').map(p => p.label)).toContain('Camera Brands Share');
+    expect(filterExplorerPresets(presets, 'line').map(p => p.label)).toContain('Median ISO Trend');
   });
 
   it('compares the settings used by each chart, including limits, axes and missing values', () => {
@@ -295,19 +308,17 @@ describe('explorerPresets', () => {
 
   it('opens the same flag preset on a matching named view in Captures and Develop', () => {
     const label = 'Develop Intensity by Flag';
-    const captures = getSessionExplorerPresets('captures');
-    const develop = getSessionExplorerPresets('develop');
-    const preset = captures.find(preset => preset.label === label)!;
-    const developPreset = develop.find(preset => preset.label === label)!;
-    expect(develop.slice(0, PRESETS_PER_PAGE).some(preset => preset.label === 'Total Edit Time by Shoot')).toBe(true);
+    const presets = getSessionExplorerPresets();
+    const preset = presets.find(preset => preset.label === label)!;
     expect(preset.config.viewSwitch?.labels).toEqual([
       'Tool Actions', 'Median · 1 min gap', 'Median · 2 min gap', 'Median · 5 min gap',
     ]);
     expect(preset.config.viewSwitch?.active).toBe(0);
-    expect(developPreset.config).toEqual(selectChartView(preset.config, 1));
+    expect(explorerPresetConfig(preset, 'captures')).toBe(preset.config);
+    expect(explorerPresetConfig(preset, 'exports')).toBe(preset.config);
+    expect(explorerPresetConfig(preset, 'develop')).toEqual(selectChartView(preset.config, 1));
     for (const index of [0, 1, 2, 3]) {
       const view = selectChartView(preset.config, index);
-      const presets = index === 0 ? captures : develop;
       expect(explorerSubject(view)).toBe(index === 0 ? 'captures' : 'develop');
       expect(presets[findMatchingPresetIndex(view, presets)]?.label).toBe(label);
     }

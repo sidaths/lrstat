@@ -689,6 +689,7 @@ export function App() {
                   <ExplorerView
                     key={navigation.explorerSource?.sessionId ?? (navigation.explorerSource
                       ? navigation.explorerSource.boardId + ':' + navigation.explorerSource.card.id : 'new')}
+                    revision={revision}
                     camera={navigation.explorerCamera}
                     filterScope={explorerFilterScope}
                     onCrossFilter={handleCrossFilter}

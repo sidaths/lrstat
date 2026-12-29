@@ -8,7 +8,7 @@ import {
   filterExplorerPresets, paginatePresets, PRESETS_PER_PAGE, type ExplorerPreset,
 } from '../lib/explorerPresets';
 import { getPresetChartTone } from '../lib/selectDropdownState';
-import type { ChartKind, ExplorerChartConfig } from '../types/photo';
+import type { ChartKind } from '../types/photo';
 
 function renderPresetIcon(chartType: ChartKind) {
   switch (chartType) {
@@ -40,31 +40,33 @@ function renderPresetIcon(chartType: ChartKind) {
 
 interface ExplorerPresetsProps {
   presets: readonly ExplorerPreset[];
+  query: string;
+  onQueryChange: (query: string) => void;
   recordedTools?: readonly string[];
   active: number;
   unsaved: boolean;
   editingCard?: boolean;
-  onLoad: (config: ExplorerChartConfig, keepCard?: boolean) => void;
+  onLoad: (preset: ExplorerPreset, keepCard?: boolean) => void;
   onViewChart: () => void;
 }
 
-export function ExplorerPresets({ presets, recordedTools, active, unsaved, editingCard, onLoad, onViewChart }: ExplorerPresetsProps) {
+export function ExplorerPresets({
+  presets, query, onQueryChange, recordedTools, active, unsaved, editingCard, onLoad, onViewChart,
+}: ExplorerPresetsProps) {
   const id = useId();
   const [expanded, setExpanded] = useState(true);
-  const [query, setQuery] = useState('');
   const [searchPage, setSearchPage] = useState(0);
-  const initialPage = Math.floor(Math.max(0, active) / PRESETS_PER_PAGE);
-  const [presetPage, setPresetPage] = useState(initialPage);
-  const [previousPresets, setPreviousPresets] = useState(presets);
-  // Each subject has a stable list. Start on its matching page, keeping
-  // the search and the user's choice to collapse the panel.
-  if (presets !== previousPresets) {
-    setPreviousPresets(presets);
-    setPresetPage(initialPage);
-    setSearchPage(0);
+  const activePage = Math.floor(Math.max(0, active) / PRESETS_PER_PAGE);
+  const [presetPage, setPresetPage] = useState(activePage);
+  const [previousActive, setPreviousActive] = useState(active);
+  const searching = !!query.trim();
+  // Follow a chart opened by navigation, while letting an active search
+  // return to the page the user was browsing.
+  if (active !== previousActive) {
+    setPreviousActive(active);
+    if (!searching && active >= 0) setPresetPage(activePage);
   }
   const searchInput = useRef<HTMLInputElement>(null);
-  const searching = !!query.trim();
   const matches = useMemo(() => filterExplorerPresets(presets, query, recordedTools), [presets, query, recordedTools]);
   const pagedPresets = paginatePresets(matches, searching ? searchPage : presetPage);
   const setPage = searching ? setSearchPage : setPresetPage;
@@ -87,51 +89,24 @@ export function ExplorerPresets({ presets, recordedTools, active, unsaved, editi
   const Chevron = expanded ? ChevronDown : ChevronRight;
 
   function updateSearch(next: string) {
-    setQuery(next);
+    onQueryChange(next);
     setSearchPage(0);
   }
 
   return (
     <section className="card explorer-presets" aria-label="Quick Presets">
-      <div className="explorer-panel-header">
-        <h3>
-          <button
-            type="button"
-            className="explorer-presets-toggle"
-            aria-expanded={expanded}
-            aria-controls={id}
-            onClick={() => setExpanded(value => !value)}
-          >
-            Quick Presets <Chevron size={15} aria-hidden="true" />
-          </button>
-        </h3>
-        {expanded && pagedPresets.totalPages > 1 && (
-          <div className="preset-pager" role="navigation" aria-label="Preset pages">
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm chart-legend-pager-btn"
-              disabled={pagedPresets.page <= 0}
-              onClick={() => setPage(pagedPresets.page - 1)}
-              aria-label="Previous preset page"
-            >
-              <ChevronLeft size={13} aria-hidden="true" />
-            </button>
-            <span className="chart-legend-pager-label" aria-live="polite">
-              {pagedPresets.page + 1} / {pagedPresets.totalPages}
-            </span>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm chart-legend-pager-btn"
-              disabled={pagedPresets.page >= pagedPresets.totalPages - 1}
-              onClick={() => setPage(pagedPresets.page + 1)}
-              aria-label="Next preset page"
-            >
-              <ChevronRight size={13} aria-hidden="true" />
-            </button>
-          </div>
-        )}
-      </div>
-      <div id={id} hidden={!expanded}>
+      <h3>
+        <button
+          type="button"
+          className="explorer-presets-toggle"
+          aria-expanded={expanded}
+          aria-controls={id}
+          onClick={() => setExpanded(value => !value)}
+        >
+          Quick Presets <Chevron size={15} aria-hidden="true" />
+        </button>
+      </h3>
+      <div className="preset-content" id={id} hidden={!expanded}>
         <search className="preset-search" aria-label="Quick Presets">
           <Search size={15} aria-hidden="true" />
           <input
@@ -158,6 +133,31 @@ export function ExplorerPresets({ presets, recordedTools, active, unsaved, editi
             </button>
           )}
         </search>
+        {pagedPresets.totalPages > 1 && (
+          <div className="preset-pager" role="navigation" aria-label="Preset pages">
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm preset-pager-btn"
+              disabled={pagedPresets.page <= 0}
+              onClick={() => setPage(pagedPresets.page - 1)}
+              aria-label="Previous preset page"
+            >
+              <ChevronLeft size={13} aria-hidden="true" />
+            </button>
+            <span className="preset-pager-label" aria-live="polite">
+              {pagedPresets.page + 1} / {pagedPresets.totalPages}
+            </span>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm preset-pager-btn"
+              disabled={pagedPresets.page >= pagedPresets.totalPages - 1}
+              onClick={() => setPage(pagedPresets.page + 1)}
+              aria-label="Next preset page"
+            >
+              <ChevronRight size={13} aria-hidden="true" />
+            </button>
+          </div>
+        )}
         <p className={searching ? 'preset-search-status' : 'visually-hidden'} role="status">
           {searching && (matches.length === 0 ? 'No presets match your search.' :
             `${matches.length} ${matches.length === 1 ? 'preset' : 'presets'} found`)}
@@ -176,7 +176,7 @@ export function ExplorerPresets({ presets, recordedTools, active, unsaved, editi
                 aria-haspopup={unsaved || editingCard ? 'dialog' : undefined}
                 aria-description={views ? `${views.length} views: ${views.join(', ')}` : undefined}
                 title={views?.join(' · ')}
-                onClick={() => unsaved || editingCard ? setPending(preset) : onLoad(preset.config)}
+                onClick={() => unsaved || editingCard ? setPending(preset) : onLoad(preset)}
               >
                 {views ? <Layers size={12} aria-hidden="true" /> : renderPresetIcon(preset.config.chartType)}
                 <span>{preset.label}</span>
@@ -185,10 +185,10 @@ export function ExplorerPresets({ presets, recordedTools, active, unsaved, editi
             );
           })}
         </div>
+        {active >= 0 && (
+          <button type="button" className="btn btn-ghost btn-sm preset-view-chart" onClick={onViewChart}>View chart</button>
+        )}
       </div>
-      {expanded && active >= 0 && (
-        <button type="button" className="btn btn-ghost btn-sm" onClick={onViewChart}>View chart</button>
-      )}
       {pending && (
         <dialog ref={dialog} className="import-dialog preset-confirm" aria-labelledby="preset-confirm-title"
           aria-describedby="preset-confirm-detail" {...({ closedby: 'any' } as Record<string, string>)}
@@ -206,10 +206,10 @@ export function ExplorerPresets({ presets, recordedTools, active, unsaved, editi
               <button type="button" className="btn" onClick={() => dialog.current?.close()}>Keep editing</button>
               {editingCard && (
                 <button type="button" className="btn"
-                  onClick={() => { dialog.current?.close(); onLoad(pending.config, true); }}>Apply to card</button>
+                  onClick={() => { dialog.current?.close(); onLoad(pending, true); }}>Apply to card</button>
               )}
               <button type="button" className="btn btn-danger-ghost"
-                onClick={() => { dialog.current?.close(); onLoad(pending.config); }}>
+                onClick={() => { dialog.current?.close(); onLoad(pending); }}>
                 {editingCard ? 'Start new chart' : 'Load preset'}
               </button>
             </div>

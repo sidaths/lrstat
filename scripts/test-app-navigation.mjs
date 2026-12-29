@@ -444,6 +444,12 @@ test('Explorer Calendar drills with the keyboard, fits mobile and restores on a 
     assert.ok(actionOffset <= 2, `Calendar title and action centres differ by ${actionOffset}px`);
     if (wide) assert.ok(measureOffset <= 2, `Title and Activity centres differ by ${measureOffset}px`);
   };
+  const resizeExplorer = async width => {
+    await page.setViewportSize({ width, height: 844 });
+    // The chart header uses ResizeObserver to move its options to a new row.
+    const placement = width === 320 ? '[data-tools-below]' : ':not([data-tools-below])';
+    await card.locator(`.chart-card-header${placement}`).waitFor();
+  };
   const download = async action => {
     const pending = page.waitForEvent('download');
     await action();
@@ -485,7 +491,7 @@ test('Explorer Calendar drills with the keyboard, fits mobile and restores on a 
 
   const monthHeights = new Map();
   for (const width of [1280, 320]) {
-    await page.setViewportSize({ width, height: 844 });
+    await resizeExplorer(width);
     await checkMeasure(width === 1280);
     monthHeights.set(width, (await card.boundingBox()).height);
     const { chartFits, keyBottomGap } = await card.locator('.activity-calendar-days').evaluate(grid => {
@@ -522,7 +528,7 @@ test('Explorer Calendar drills with the keyboard, fits mobile and restores on a 
   });
   assert.equal(await year.locator('button').count(), 12);
   for (const width of [320, 1280]) {
-    await page.setViewportSize({ width, height: 844 });
+    await resizeExplorer(width);
     assert.deepEqual(await checkYear(), { columns: 4, rows: 3 });
     await checkHeight(440);
     assert.equal((await card.boundingBox()).height, monthHeights.get(width));
@@ -532,7 +538,7 @@ test('Explorer Calendar drills with the keyboard, fits mobile and restores on a 
   assert.ok((await year.boundingBox()).height > 540, 'The year plot expands with the fullscreen card');
   await button(card, 'Exit full screen for Activity Calendar').click();
   await button(card, 'View Activity Calendar full screen').waitFor();
-  await page.setViewportSize({ width: 320, height: 844 });
+  await resizeExplorer(320);
   await card.getByRole('button', { name: 'Latest', exact: true }).click();
   await cells.first().waitFor();
   const month = new URLSearchParams(hash(page).split('?')[1]).get('e.period');
@@ -1048,10 +1054,10 @@ test('Explorer subjects keep the preset search and capture selection on phones',
   const params = () => new URLSearchParams(hash(page).split('?')[1]);
   await search.fill('clarity');
   await button(page, 'Saved Develop Tools').waitFor();
+  await button(page, 'Develop Tools by Edit Year').waitFor();
   await button(subjects, 'Develop').tap();
   assert.equal(await search.inputValue(), 'clarity');
-  await button(page, 'Develop Tools by Edit Year').waitFor();
-  assert.equal(await button(page, 'Saved Develop Tools').count(), 0);
+  await button(page, 'Saved Develop Tools').waitFor();
   assert.equal(params().get('e.m'), 'develop_actions');
   assert.equal(params().get('e.type'), 'line');
   assert.equal(params().get('y'), '2020');
@@ -1069,6 +1075,21 @@ test('Explorer subjects keep the preset search and capture selection on phones',
   assert.equal(await presets.getAttribute('aria-expanded'), 'false');
   assert.equal(params().get('e.activity'), 'exports');
   assert.equal(await subjects.evaluate(group => group.scrollWidth <= group.clientWidth), true);
+
+  await presets.tap();
+  assert.equal(await search.inputValue(), 'clarity');
+  await search.fill('captures world map locations');
+  const locations = button(page, 'Photo Locations');
+  const dialog = page.getByRole('dialog', { name: 'Replace unsaved chart?' });
+  await locations.tap();
+  await button(dialog, 'Keep editing').tap();
+  assert.equal(params().get('e.activity'), 'exports');
+  await locations.tap();
+  await button(dialog, 'Load preset').tap();
+  await subjects.getByRole('button', { name: 'Captures', pressed: true }).waitFor();
+  assert.equal(await locations.getAttribute('aria-pressed'), 'true');
+  assert.equal(params().get('e.type'), 'world_map');
+  assert.equal(params().get('y'), '2020');
 });
 
 test('Explorer keeps saved tools tied to the scan when counting dated activity', async t => {
@@ -1301,6 +1322,10 @@ test('Explorer preserves the flag preset title when switching between Captures a
   await verifyView(2);
   await preset.click();
   await verifyView(1);
+  await page.goBack();
+  await verifyView(2);
+  await page.goForward();
+  await verifyView(1);
   for (const index of [0, 2, 3]) {
     await editor.getByRole('tab', { name: labels[index], exact: true }).click();
     await verifyView(index);
@@ -1338,8 +1363,8 @@ test('Explorer compares selected Develop tools in bars and lines and restores th
   assert.deepEqual(await readExplorerYearSeries(page, 3, 'line'), plot);
 });
 
-test('Compare Develop Tools finds recorded names and exports a median date for each chosen tool', async t => {
-  const page = await start(t, '#/explorer?sample=1&e.type=bar&e.by=none&e.m=develop_actions');
+test('Compare Develop Tools finds recorded names from Captures and exports a median date for each tool', async t => {
+  const page = await start(t, '#/explorer?sample=1');
   await page.getByRole('searchbox', { name: 'Search presets' }).fill('compare retouch');
   await button(page, 'Compare Develop Tools').click();
   await chooseTools(page, 'Exposure', 'Retouch');

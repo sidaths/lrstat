@@ -1402,7 +1402,7 @@ test('a late-page preset follows its link across tabs, return visits and reshuff
   const next = button(page, 'Next preset page');
   const prev = button(page, 'Previous preset page');
   await pager.waitFor();
-  const [initialPage, pageCount] = (await pager.locator('.chart-legend-pager-label').innerText()).split('/').map(Number);
+  const [initialPage, pageCount] = (await pager.locator('.preset-pager-label').innerText()).split('/').map(Number);
   const latePage = Math.min(initialPage + 3, pageCount);
   const waitForPage = number => pager.getByText(`${number} / ${pageCount}`, { exact: true }).waitFor();
   for (let i = initialPage + 1; i <= latePage; i++) {

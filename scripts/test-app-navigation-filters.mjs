@@ -3325,6 +3325,7 @@ test('Explorer sidebar groups category and series controls and fits at phone, ta
   const page = await start(t, '#/explorer?sample=1&e.type=stacked_hbar&e.x=camera&e.by=lens&e.top=4&e.xtop=3');
   const sidebar = page.getByRole('complementary', { name: 'Chart configuration' });
   const region = name => sidebar.getByRole('region', { name, exact: true });
+  const subject = region('Explore by');
   const presets = region('Quick Presets');
   const settings = region('Chart Settings');
   const save = page.getByRole('region', { name: 'Save to Dashboard' });
@@ -3335,13 +3336,22 @@ test('Explorer sidebar groups category and series controls and fits at phone, ta
   const toggle = button(presets, 'Quick Presets');
   const list = presets.locator('.preset-list');
   await list.waitFor();
+  assert.ok(await presets.evaluate(panel =>
+    panel === panel.parentElement.firstElementChild &&
+    panel.nextElementSibling?.matches('.explorer-subject')));
   assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
   await toggle.press('Enter');
   await list.waitFor({ state: 'hidden' });
   assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+  await page.keyboard.press('Tab');
+  await button(subject, 'Captures').and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('Shift+Tab');
+  await toggle.and(page.locator(':focus')).waitFor();
   await toggle.press('Enter');
   await list.waitFor();
   assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+  await page.keyboard.press('Tab');
+  await presets.getByRole('searchbox', { name: 'Search presets' }).and(page.locator(':focus')).waitFor();
 
   await primary.locator('#exp-x-dim').waitFor();
   await primary.locator('#exp-sort').waitFor();
@@ -3362,6 +3372,17 @@ test('Explorer sidebar groups category and series controls and fits at phone, ta
   for (const width of [1440, 1021, 768, 390, 320]) {
     await page.setViewportSize({ width, height: 900 });
     await checkFit(width);
+    assert.ok(await presets.evaluate(panel => {
+      const bounds = panel.getBoundingClientRect();
+      const subject = panel.nextElementSibling.getBoundingClientRect();
+      return bounds.bottom <= subject.top && Math.abs(bounds.left - subject.left) <= 1 &&
+        Math.abs(bounds.width - subject.width) <= 1;
+    }), `Quick Presets sits above Explore by in the same column at ${width}px`);
+    if (width === 320) assert.ok(await presets.locator('button, input[type="search"]').evaluateAll(controls =>
+      controls.every(control => {
+        const { width, height } = control.getBoundingClientRect();
+        return width >= 32 && height >= 32;
+      })));
     // Both rectangles must come from the same frame while presets reflow.
     const [x, series] = await settings.evaluate(el => ['.explorer-primary', '.explorer-breakdown']
       .map(selector => el.querySelector(selector).getBoundingClientRect().toJSON()));
@@ -3394,7 +3415,6 @@ test('Explorer sidebar groups category and series controls and fits at phone, ta
   await add.click();
   await focusedTab.waitFor();
   // A rename commits on blur. If the label wraps, the tabs move between pointerdown and click.
-  const subject = page.getByRole('region', { name: 'Explore by', exact: true });
   const subjectHeight = (await subject.boundingBox()).height;
   const longName = 'W'.repeat(24);
   await viewName.fill(longName);

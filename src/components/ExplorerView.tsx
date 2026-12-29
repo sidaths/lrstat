@@ -5,7 +5,9 @@ import { BookmarkPlus, Camera, Download, SlidersHorizontal, Table2, Upload } fro
 import { ExplorerLimit } from './ExplorerLimit';
 import { ExplorerPresets } from './ExplorerPresets';
 import { focusChartHeading } from './chartNavigation';
-import { findMatchingPresetIndex, getSessionExplorerPresets } from '../lib/explorerPresets';
+import {
+  explorerPresetConfig, findMatchingPresetIndex, getSessionExplorerPresets, STARTING_EXPLORER_CONFIGS,
+} from '../lib/explorerPresets';
 import { EChartCard } from './EChart';
 import { ActivityDates } from './ActivityDates';
 import { ActivityCalendarCard } from './ActivityCalendarCard';
@@ -84,6 +86,7 @@ import type {
 } from '../types/photo';
 
 interface ExplorerViewProps {
+  revision: number;
   camera?: GpsViewportBounds | null;
   onCrossFilter: (patch: Partial<GlobalFilters>) => void;
   filterScope?: { current: { fixed: GlobalFilters | null; effective: GlobalFilters } | null };
@@ -181,6 +184,7 @@ const SAVE_HEIGHT_GROUPS: SelectOptionGroup<SavedChartHeight>[] = [
 ];
 
 export function ExplorerView({
+  revision,
   filters: globalFilters,
   filterScope,
   theme,
@@ -200,7 +204,7 @@ export function ExplorerView({
 }: ExplorerViewProps) {
   const [showTable, setShowTable] = useState(false);
   const subject = explorerSubject(config);
-  const presets = getSessionExplorerPresets(subject);
+  const presets = getSessionExplorerPresets();
   const activePreset = useMemo(() => findMatchingPresetIndex(config, presets), [config, presets]);
   const sourceCard = editTarget?.card;
   const [saveTitle, setSaveTitle] = useState<string>();
@@ -364,18 +368,20 @@ export function ExplorerView({
   const selectedTools = selectedDevelopTools(config);
   const showToolPicker = config.metric === 'develop_actions' && (hasTools || selectedTools.length > 0);
   const selectedToolBreakdown = config.breakdownDim === 'develop_tool' && selectedTools.length > 0;
-  const [tools, setTools] = useState<string[]>();
-  const [toolsFailed, setToolsFailed] = useState(false);
+  const [toolResult, setToolResult] = useState<{ revision: number; tools?: string[]; failed?: true }>();
+  const currentTools = toolResult?.revision === revision ? toolResult : undefined;
+  const tools = currentTools?.tools;
+  const [presetQuery, setPresetQuery] = useState('');
+  const readTools = showToolPicker || (hasTools && !!presetQuery.trim());
   useEffect(() => {
-    if (!showToolPicker) return;
+    if (!readTools || tools) return;
     let current = true;
-    setToolsFailed(false);
     duckdbEngine.queryDevelopTools().then(
-      keys => { if (current) setTools(keys); },
-      () => { if (current) setToolsFailed(true); },
+      keys => { if (current) setToolResult({ revision, tools: keys }); },
+      () => { if (current) setToolResult({ revision, failed: true }); },
     );
     return () => { current = false; };
-  }, [showToolPicker, hasTools]);
+  }, [readTools, revision, tools]);
   const dimensions = dimensionGroups(DIMENSION_GROUPS, config.metric, hasTools);
   const defaultOrder = defaultSeriesOrder(config.breakdownDim);
   const develop = subject === 'develop';
@@ -627,7 +633,7 @@ export function ExplorerView({
     const next = recalled ? {
       ...(recalled.filterKey === selectionKey ? recalled.config : refitExplorerCalendars(recalled.config)), viewSwitch,
     }
-      : startingView ? getSessionExplorerPresets(key)[0].config : selectExplorerSubject(config, key);
+      : startingView ? STARTING_EXPLORER_CONFIGS[key] : selectExplorerSubject(config, key);
     setSaveNotice(null);
     // A clean single view can browse subjects without a discard prompt.
     if (unsaved || views || editTarget) changeConfig(next);
@@ -660,6 +666,10 @@ export function ExplorerView({
   return (
     <div className="explorer-layout">
       <aside className="explorer-sidebar" aria-label="Chart configuration">
+        <ExplorerPresets presets={presets} query={presetQuery} onQueryChange={setPresetQuery} recordedTools={tools}
+          active={activePreset} unsaved={unsaved} editingCard={Boolean(editTarget)}
+          onLoad={(preset, keepCard) => loadPreset(explorerPresetConfig(preset, subject), keepCard)}
+          onViewChart={() => focusChartHeading(preview.current?.querySelector<HTMLElement>('.card-title'))} />
         <section className="card explorer-subject" aria-labelledby="exp-subject-label">
           <div className="explorer-panel-header">
             <h3 id="exp-subject-label">Explore by</h3>
@@ -684,10 +694,6 @@ export function ExplorerView({
             {activity !== 'captures' && !capabilities[activity] && ' Reimport the Lightroom catalog to include dated activity.'}
           </p>
         </section>
-        <ExplorerPresets presets={presets} recordedTools={tools}
-          active={activePreset} unsaved={unsaved} editingCard={Boolean(editTarget)} onLoad={loadPreset}
-          onViewChart={() => focusChartHeading(preview.current?.querySelector<HTMLElement>('.card-title'))} />
-
         <section className="card explorer-settings" aria-label="Chart Settings">
           <ChartViewEditor config={config} onChange={changeView} />
           {editTarget && (
@@ -719,7 +725,7 @@ export function ExplorerView({
                 </dl>
               ) : metricPicker)}
               {showToolPicker && (
-                <DevelopToolPicker selected={selectedTools} tools={tools} failed={toolsFailed}
+                <DevelopToolPicker selected={selectedTools} tools={tools} failed={Boolean(currentTools?.failed)}
                   onChange={keys => patch(developToolPatch(keys))} />
               )}
               {activity !== 'captures' && (

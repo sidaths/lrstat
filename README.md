@@ -196,26 +196,13 @@ Choose a view by name. Where there is less room, the current view opens a list o
 
 ### Build charts in Chart Explorer
 
-In **Chart Explorer**, choose **Captures**, **Develop** or **Exports** under
-**Explore by**. Then choose a preset or configure **View 1** under **Chart
-Settings**. Use **+** beside the tabs to copy the selected view, up to four
-views per card.
-With two or more tabs, use **View name** to replace a numbered placeholder.
-Each tab keeps its own settings. **Remove view** deletes the selected tab
-when there are at least two.
+In **Chart Explorer**, find **Quick Presets** at the top of the sidebar above **Explore by**. To build a chart from scratch, choose **Captures**, **Develop** or **Exports** under **Explore by** and configure **View 1** under **Chart Settings**. Use **+** beside the tabs to copy the selected view, up to four views per card. With two or more tabs, use **View name** to replace a numbered placeholder. Each tab keeps its own settings. **Remove view** deletes the selected tab when there are at least two.
 
 **Chart Settings** puts **Metric** next to **Chart Type**. Captures and Develop provide a metric picker. Export charts display their fixed measure, and scatter plots offer **X metric** and **Y metric** together. Choose the activity shown on a calendar from its chart controls.
 
-**Quick Presets** replaces the whole chart, including all its views.
-If you have unsaved edits, choose **Keep editing** and save the chart to
-a dashboard first, or choose **Load preset** to discard them. Your global
-filters stay in place. From a saved card, choose **Apply to card** or
-**Start new chart**. **Update card** commits changes to the original.
-Switching subjects remembers the settings for each subject in that view.
-Choose **View chart** from Quick Presets to jump to the result.
-Presets match the subject you selected. Try
-**Focal Length and Picks** to compare how often you used each focal length
-with how often you flagged those photos as picks.
+Search **Quick Presets** by name, subject, chart style or view name. For example, search “exports heatmap” to find **Export Year × Capture Year**. Selecting a preset loads all its views and can switch the active subject. A preset with a view for the current subject opens on that view. Choose **View chart** to jump to the result.
+
+If you have unsaved edits, choose **Keep editing** and save the chart to a dashboard first, or choose **Load preset** to discard them. Your global filters stay in place. From a saved card, choose **Apply to card** or **Start new chart**. **Update card** commits changes to the original. Switching subjects under **Explore by** remembers the settings for each subject in that view.
 
 For your busiest shooting days, choose **Bar (Vertical)** or **Bar (Horizontal)**, set **Primary Dimension** to **Capture Date**, then choose **Photo Count**, **Most frequent first** and **Top N**. Select a bar in a single-series chart to filter the catalog to that date. Use **Oldest first** or **Newest first** to browse dates in order.
 
@@ -241,10 +228,7 @@ to see which adjustments you made in 2021 to photos taken in 2020.
   date order to see each series' median date in UTC. Every recorded
   action or export counts, including repeat exports. Hover or tap a
   series, or focus the chart and press ↑ or ↓ to read its date.
-- To see how many photos have Clarity active at scan time, find **Saved
-  Develop Tools** under **Captures** and open **All Tools**. Search presets
-  for “clarity” under **Develop** to find the dated tool charts, then choose
-  the adjustment under **Tools** if the catalog has recorded actions for it.
+- Search presets for “clarity” to find both **Saved Develop Tools** and the dated tool charts. Open **All Tools** in the saved tools preset to see how many photos have Clarity active at scan time. To count dated actions, choose **Compare Develop Tools**, then select Clarity under **Tools** if the catalog has recorded actions for it.
 - To see when older photos were edited, choose **Develop**, **2D Heatmap**,
   **Edit Year (UTC)** on X and **Capture Year** on Y. Camera, lens and
   location also describe the [photo behind each action](docs/analytics-semantics.md#explorer-event-types).
