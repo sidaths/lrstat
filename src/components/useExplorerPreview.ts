@@ -136,9 +136,10 @@ export function useExplorerPreview(config: ExplorerChartConfig, filters: GlobalF
   const measurements = config.chartType === 'heatmap' ? heatCells : rows;
   const durationNote = editTimeNote(config);
   const minimum = minimumRateGroupSize(config)?.toLocaleString();
+  const minimumUnit = config.metric === 'pick_share_of_flags' ? 'flagged entries' : 'observations';
   const ratedOnly = config.excludeUnrated && supportsUnratedExclusion(config);
   const noMatchingGroups = ratedOnly ? 'No rated entries match the current filters'
-    : minimum ? `No matching groups with at least ${minimum} observations` : 'No matching data';
+    : minimum ? `No matching groups with at least ${minimum} ${minimumUnit}` : 'No matching data';
   const photosOnly = config.metric === 'total_video_minutes' && media === 'photos';
   const mediaMessage = photosOnly ? 'Photos only is selected. Include videos in Media to see recorded durations.' : undefined;
   const emptyMessage = issue ?? mediaMessage ?? plotMessage ?? (loading ? undefined
@@ -148,7 +149,7 @@ export function useExplorerPreview(config: ExplorerChartConfig, filters: GlobalF
   const note = [
     measurementNote(config, filters),
     durationNote,
-    minimum ? `At least ${minimum} observations per group` : undefined,
+    minimum ? `At least ${minimum} ${minimumUnit} per group` : undefined,
     ratedOnly ? 'Unrated excluded' : undefined,
     heatmap && config.metric === 'pct' ? 'Shares use the counts in cells retained by both axes' : undefined,
     emptyIntersection ? 'The selected X and Y categories have no matching cells' : undefined,

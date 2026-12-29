@@ -10,7 +10,7 @@ import { explorerCsv } from '../explorerCsv';
 import { DEFAULT_EXPLORER_CONFIG } from '../explorerOptions';
 import { chartIssue } from '../explorerRules';
 import { metricLabel } from '../metricPresentation';
-import { scatterAxisCoverage } from '../scatter';
+import { scatterAxisCoverage, scatterSummary } from '../scatter';
 import { createDefaultFilters } from '../sqlQueryBuilder';
 import { formatHash, parseUrlState } from '../urlState';
 import { createDefaultWorkspace, parseWorkspaceImport } from '../workspaceStore';
@@ -21,6 +21,7 @@ import { workspaceWithLegacyDashboard } from './fixtures/legacyWorkspace';
 const picks = 'picks_per_shooting_day';
 const photos = 'photos_per_shooting_day';
 const flags = 'flag_coverage';
+const flaggedPicks = 'pick_share_of_flags';
 const config = {
   ...DEFAULT_EXPLORER_CONFIG, chartType: 'bar', xDim: 'camera', breakdownDim: 'none',
   sortOrder: 'dim_asc', topMode: 'all', minGroupSize: 1, hideUnknown: false,
@@ -83,6 +84,65 @@ it('counts both flags independently of dates and ranks by the requested ratio', 
   expect(await engine.queryExplorer({ ...ranked, minGroupSize: 2 }, filters)).toMatchObject([
     { x_val: canon }, { x_val: nikon },
   ]);
+});
+
+it('counts picks among flagged entries and distinguishes rejects from unflagged entries', async () => {
+  const countries = { ...config, xDim: 'country', metric: flaggedPicks } as const;
+  expect(await engine.queryExplorer(countries, filters)).toMatchObject([
+    { x_val: 'Iceland', row_count: 1, eligible_count: 0, denominator_count: 0, metric_val: null },
+    { x_val: 'Italy', row_count: 1, eligible_count: 1, denominator_count: 1, metric_val: 100 },
+    { x_val: 'Japan', row_count: 5, eligible_count: 3, denominator_count: 4, metric_val: 75 },
+  ]);
+  expect(await engine.queryExplorer(countries, { ...filters, picks: ['rejected', 'unflagged'] })).toMatchObject([
+    { x_val: 'Iceland', row_count: 1, eligible_count: 0, denominator_count: 0, metric_val: null },
+    { x_val: 'Japan', row_count: 2, eligible_count: 0, denominator_count: 1, metric_val: 0 },
+  ]);
+  const allUnflagged = await engine.queryExplorer(countries, { ...filters, picks: ['unflagged'] });
+  expect(allUnflagged).toHaveLength(2);
+  expect(allUnflagged.every(row => row.metric_val === null && row.denominator_count === 0)).toBe(true);
+});
+
+it('uses the flagged population for thresholds including a scatter Y metric', async () => {
+  const bar = { ...config, metric: flaggedPicks, minGroupSize: 2 } as const;
+  const rows = await engine.queryExplorer(bar, filters);
+  expect(rows).toMatchObject([{ x_val: canon, row_count: 4, denominator_count: 3 }]);
+  const scatter = { ...bar, chartType: 'scatter', metric: 'count', yMetric: flaggedPicks } as const;
+  const scatterRows = await engine.queryExplorer(scatter, filters);
+  expect(scatterRows).toMatchObject([{ x_val: canon, row_count: 4, denominator_y_count: 3, metric_y_val: 100 }]);
+  expect(scatterAxisCoverage(scatter, scatterRows[0], 'y', 'photos')).toBe('3 of 3 flagged photos picked');
+  expect(scatterSummary(scatter, scatterRows, 'photos')).toContain('At least 2 flagged photos per group');
+  const unrestricted = { ...scatter, xDim: 'country', minGroupSize: 1 } as const;
+  expect((await engine.queryExplorer(unrestricted, filters)).find(row => row.x_val === 'Iceland'))
+    .toMatchObject({ row_count: 1, denominator_y_count: 0, metric_y_val: null });
+});
+
+it('keeps the actual picked and flagged counts on charts, tables and CSV', async () => {
+  const bar = { ...config, xDim: 'country', metric: flaggedPicks } as const;
+  const split = await engine.queryExplorer({ ...bar, breakdownDim: 'camera' }, filters);
+  expect(split).toContainEqual({
+    x_val: 'Japan', series_val: nikon, row_count: 1, eligible_count: 0, denominator_count: 1, metric_val: 0,
+  });
+  const heatmap = { ...bar, chartType: 'heatmap', yDim: 'year', heatmapXOrder: 'metric_desc', heatmapXLimit: 2 } as const;
+  const grid = await engine.queryExplorerHeatmap(heatmap, filters);
+  expect(grid.xs).toEqual(['Italy', 'Japan']);
+  const cells = await engine.queryHeatmap('country', 'year', flaggedPicks, filters);
+  expect(cells).toContainEqual({
+    x_val: 'Iceland', y_val: '2024', row_count: 1, eligible_count: 0, denominator_count: 0, metric_val: null,
+  });
+
+  const table = { ...bar, chartType: 'table' } as const;
+  const { rows, totalRows } = await engine.queryExplorerPage(table, filters, 0, { filters: { metric: '>=75%' } });
+  expect(totalRows).toBe(2);
+  const html = renderToStaticMarkup(createElement(ExplorerTable, { config: table, rows, media: 'photos', label: 'Data' }));
+  expect(html).toContain('aria-label="Picked of flagged"');
+  expect(html).toContain('<td class="num">75</td><td class="num">3 of 4</td>');
+  expect(explorerCsv(table, rows, 'photos')).toContain('"Japan","Total",75,5,photos,3,4,group');
+  const chartRows = await engine.queryExplorer(bar, filters);
+  expect(explorerCsv(bar, chartRows, 'photos')).toContain('"Iceland","Total",,1,photos,0,0,group');
+  const option = buildSeriesOption(bar, chartRows, 'light');
+  const { formatter } = option.tooltip as { formatter: (params: unknown) => string };
+  expect(formatter([{ axisValue: 'Japan', seriesName: 'Total', value: 75 }]))
+    .toContain('3 of 4 flagged photos picked');
 });
 
 it('retains the group denominator in a breakdown, both heatmap paths and scatter axes', async () => {
@@ -155,7 +215,7 @@ it('distinguishes a zero day ratio and an unavailable one on the map and in data
   expect(html).toContain('No matching entries have a valid capture date');
 });
 
-it.each([picks, photos, flags] as const)('preserves %s in links and saved cards and rejects additive views', metric => {
+it.each([picks, photos, flags, flaggedPicks] as const)('preserves %s in links and saved cards and rejects additive views', metric => {
   const view = { ...config, metric };
   expect(chartIssue(view)).toBeNull();
   expect(chartIssue({ ...view, chartType: 'pie' })).toContain('additive');

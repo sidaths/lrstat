@@ -49,7 +49,7 @@ function rate(key: CullingRate): MetricDefinition {
 }
 
 const shootingDays = 'COUNT(DISTINCT capture_date)';
-const flagged = 'COUNT(*) FILTER (WHERE pick IN (-1, 1))';
+export const FLAGGED_COUNT_SQL = 'COUNT(*) FILTER (WHERE pick IN (-1, 1))';
 
 function perShootingDay(label: string, inputs: readonly string[], numerator: string): MetricDefinition {
   // Days come from every dated reading in the group, including unpicked days.
@@ -234,10 +234,18 @@ export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
     'COUNT(*) FILTER (WHERE pick = 1 AND capture_date IS NOT NULL)'),
   flag_coverage: {
     label: 'Flag Coverage (%)', kind: 'rate', unit: '%', inputs: ['pick'],
-    aggregateSql: percentageSql(flagged, 'COUNT(*)'),
-    rankSql: `${flagged}::DOUBLE / NULLIF(COUNT(*), 0)`,
-    eligibleCountSql: flagged,
+    aggregateSql: percentageSql(FLAGGED_COUNT_SQL, 'COUNT(*)'),
+    rankSql: `${FLAGGED_COUNT_SQL}::DOUBLE / NULLIF(COUNT(*), 0)`,
+    eligibleCountSql: FLAGGED_COUNT_SQL,
     denominatorCountSql: 'COUNT(*)',
+  },
+  pick_share_of_flags: {
+    label: 'Picks Among Flags (%)', kind: 'rate', unit: '%', inputs: ['pick'],
+    aggregateSql: percentageSql(CULLING_RATES.pick_rate.countSql, FLAGGED_COUNT_SQL),
+    rankSql: `${CULLING_RATES.pick_rate.countSql}::DOUBLE / NULLIF(${FLAGGED_COUNT_SQL}, 0)`,
+    eligibleCountSql: CULLING_RATES.pick_rate.countSql,
+    denominatorCountSql: FLAGGED_COUNT_SQL,
+    rateSampleSql: FLAGGED_COUNT_SQL,
   },
   pick_rate: rate('pick_rate'),
   rated_3_plus_rate: rate('rated_3_plus_rate'),

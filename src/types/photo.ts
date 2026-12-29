@@ -263,6 +263,7 @@ export type MetricKey =
   | 'picks_per_shooting_day'
   | 'photos_per_shooting_day'
   | 'flag_coverage'
+  | 'pick_share_of_flags'
   | 'pick_rate'
   | 'rated_3_plus_rate'
   | 'recorded_export_rate'

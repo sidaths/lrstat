@@ -83,7 +83,7 @@ describe('Explorer breakdown analytics', () => {
       median_first_export_days: 59, // 5 January to 5 March, despite two exports in the same hour.
       total_video_minutes: 0.2,
       most_recent_use: Date.UTC(2022, 9, 10) / 86_400_000,
-      photos_per_shooting_day: 1, picks_per_shooting_day: 0.67, flag_coverage: 66.67,
+      photos_per_shooting_day: 1, picks_per_shooting_day: 0.67, flag_coverage: 66.67, pick_share_of_flags: 100,
       total_edit_seconds: null, avg_edit_seconds: null,
       median_edit_seconds_60: null, median_edit_seconds_120: null, median_edit_seconds_300: null,
       pick_count: 2, reject_count: 0, pick_rate: 66.67, rated_3_plus_rate: 66.67,

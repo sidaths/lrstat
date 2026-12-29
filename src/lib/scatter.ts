@@ -53,9 +53,10 @@ export function scatterSummary(config: ExplorerChartConfig, rows: readonly Explo
   const limited = config.topMode !== 'all' && rows.length === config.topN;
   const ranked = limited ? `Top ${count} ${groups}` : `${count} ${groups}`;
   const minimum = config.minGroupSize ?? 1;
+  const flagsOnly = config.metric === 'pick_share_of_flags' || config.yMetric === 'pick_share_of_flags';
   return [
     config.scatterRank === 'cropped' ? `${ranked} by cropped count` : ranked,
-    minimum > 1 ? `At least ${minimum.toLocaleString()} ${countUnit(config, media)} per group` : '',
+    minimum > 1 ? `At least ${minimum.toLocaleString()} ${flagsOnly ? 'flagged ' : ''}${countUnit(config, media)} per group` : '',
     scatterCoverageNote(config, rows),
     rows.some(hasScatterPoint) ? scatterBubbleNote(config, media) : '',
   ].filter(Boolean).join(' · ');
@@ -91,7 +92,8 @@ export function scatterAxisCoverage(
   if (metric === 'recorded_export_rate' && eligible !== undefined) {
     return `${eligible.toLocaleString()} of ${entries} ${unit} with a recorded export`;
   }
-  if (isEditTimeMetric(metric) || METRIC_DEFINITIONS[metric].kind === 'per_day' || metric === 'flag_coverage') {
+  if (isEditTimeMetric(metric) || METRIC_DEFINITIONS[metric].kind === 'per_day' ||
+      metric === 'flag_coverage' || metric === 'pick_share_of_flags') {
     return populationDetail({ ...config, metric }, {
       row_count: row.row_count, eligible_count: eligible, denominator_count: denominator,
     }, media);

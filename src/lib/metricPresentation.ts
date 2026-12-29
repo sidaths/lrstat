@@ -105,6 +105,7 @@ export function countLabel(config: Context, media: MediaFilter) {
   if (kind === 'filtered_count' && config.chartType.endsWith('_100')) return METRIC_DEFINITIONS[config.metric].label;
   if (isActivityMetric(config.metric)) return METRIC_DEFINITIONS[config.metric].label;
   if (config.metric === 'flag_coverage') return 'Flagged';
+  if (config.metric === 'pick_share_of_flags') return 'Picked of flagged';
   if (config.metric === 'picks_per_shooting_day') return 'Dated Picks';
   if (config.metric === 'photos_per_shooting_day') return `Dated ${capitalize(countUnit(config, media))}`;
   if (config.metric === 'recorded_export_rate') return 'With recorded export';
@@ -162,6 +163,7 @@ export const EDIT_TIME_UNAVAILABLE = 'No matching photos have enough recorded De
 
 export function captureMeasurementUnavailable(metric: MetricKey): string | undefined {
   if (metric === 'total_video_minutes') return 'No matching videos have a recorded duration';
+  if (metric === 'pick_share_of_flags') return 'No matching entries are flagged Picked or Rejected';
   if (METRIC_DEFINITIONS[metric]?.kind === 'per_day') return 'No matching entries have a valid capture date';
 }
 
@@ -214,6 +216,7 @@ export function populationDetail(config: Context, row: Counts, media: MediaFilte
   const unit = countUnit(config, media);
   const noun = (row.denominator_count ?? row.row_count) === 1 ? unit.slice(0, -1) : unit;
   if (config.metric === 'flag_coverage') return `${populationValue(row)} ${noun} flagged`;
+  if (config.metric === 'pick_share_of_flags') return `${populationValue(row)} flagged ${noun} picked`;
   if (config.metric === 'total_video_minutes') return `${populationValue(row)} ${noun} with a recorded duration`;
   if (config.metric === 'recorded_export_rate') {
     return measured ? `${populationValue(row)} ${noun} with a recorded export` : 'Export metadata unavailable';

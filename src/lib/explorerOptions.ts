@@ -358,6 +358,10 @@ export const METRIC_GROUPS: SelectOptionGroup<MetricKey>[] = [
         ...metricOption('flag_coverage', ['flagged', 'picked', 'rejected', 'unflagged']),
         description: 'Share of matching entries flagged Picked or Rejected',
       },
+      {
+        ...metricOption('pick_share_of_flags', ['flagged', 'picked', 'rejected', 'selection']),
+        description: 'Share of picked entries among entries flagged Picked or Rejected',
+      },
       metricOption('pick_rate', ['flag', 'picked', 'selection']),
       metricOption('rated_3_plus_rate', ['stars', 'rating', 'rate']),
       {

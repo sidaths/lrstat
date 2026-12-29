@@ -38,7 +38,7 @@ import { hasAlphabeticOrder } from './explorerOptions';
 import { medianAxis } from './medianRules';
 import type { LensSource } from './lensReview';
 import {
-  CROPPED_COUNT_SQL, CULLING_RATES, DEVELOP_TOOL_ACTION_BUCKETS, MEASURED_CROPS_SQL, METRIC_DEFINITIONS,
+  CROPPED_COUNT_SQL, CULLING_RATES, DEVELOP_TOOL_ACTION_BUCKETS, FLAGGED_COUNT_SQL, MEASURED_CROPS_SQL, METRIC_DEFINITIONS,
   isActivityMetric, isCountMetric, metricSortOrder, metricSql, percentageSql, STANDARD_EDIT_GAP_SECONDS, VALID_ISO_READING,
 } from './metrics';
 import {
@@ -1566,6 +1566,8 @@ function buildScatterQuery(config: ExplorerChartConfig, filters: GlobalFilters):
   const fromSql = buildFromWithUnnest(filteredPhotoSource(filters), [group], conditions);
   const requestedSize = config.minGroupSize ?? 1;
   const minGroupSize = Number.isSafeInteger(requestedSize) ? Math.max(1, Math.min(requestedSize, MAX_GROUP_SIZE)) : 1;
+  const sample = minGroupSize > 1 && (xMetric === 'pick_share_of_flags' || yMetric === 'pick_share_of_flags')
+    ? FLAGGED_COUNT_SQL : 'COUNT(*)';
   const coverage = (metric: MetricKey, axis: 'x' | 'y') => {
     const { kind, inputs, rowCountSql, denominatorCountSql, eligibleCountSql: explicitCount } = METRIC_DEFINITIONS[metric];
     const eligible = axis === 'x' ? 'eligible_count' : 'eligible_y_count';
@@ -1605,7 +1607,7 @@ function buildScatterQuery(config: ExplorerChartConfig, filters: GlobalFilters):
 SELECT ${columns.join(',\n  ')}
 ${fromSql}
 GROUP BY 1
-HAVING COUNT(*) >= ${minGroupSize}
+HAVING ${sample} >= ${minGroupSize}
 ORDER BY ${orderBy}, x_val ASC NULLS LAST
 ${limit}`.trim();
 }

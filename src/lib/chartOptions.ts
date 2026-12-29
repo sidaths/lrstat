@@ -3011,6 +3011,7 @@ export function buildSeriesOption(
     : kind === 'filtered_count' ? metric.plural
     : kind === 'per_day' ? 'Daily average'
     : config.metric === 'flag_coverage' ? 'Flag coverage'
+    : config.metric === 'pick_share_of_flags' ? 'Picks among flags'
     : config.metric === 'rated_3_plus_rate' ? '3★+ rate'
     : exportDelay ? 'Median delay'
     : showIsoRange ? 'Median ISO'

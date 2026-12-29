@@ -15,7 +15,7 @@ it('allows only additive metrics in slices and also shares in stacks', () => {
   expect(allowed('pie')).toEqual(additive);
   expect(allowed('stacked_bar')).toEqual([...additive, 'pct'].sort());
   expect(METRICS.filter(metric => metricSuffix(metric) === '%').sort())
-    .toEqual(['edited_rate', 'flag_coverage', 'pct', 'pick_rate', 'rated_3_plus_rate', 'recorded_export_rate']);
+    .toEqual(['edited_rate', 'flag_coverage', 'pct', 'pick_rate', 'pick_share_of_flags', 'rated_3_plus_rate', 'recorded_export_rate']);
 });
 
 it.each(['pick_count', 'reject_count'] as const)('switches a photo ranking to %s without losing its direction', metric => {
