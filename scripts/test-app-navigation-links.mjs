@@ -112,6 +112,66 @@ for (const title of ['File Formats', 'Pick Rate by Camera Model']) {
   });
 }
 
+test('Top Shooting Days ranks each flag independently and saves all three views', async t => {
+  const page = await start(t, '#/explorer?sample=1');
+  const title = 'Top Shooting Days';
+  await button(page, title).click();
+  const chart = previewChart(page);
+  const checkBars = async (scope, date, value) => {
+    const host = await scope.locator('.chart-host').elementHandle();
+    const charts = await page.evaluateHandle(() => import('/src/lib/echartsCore.ts'));
+    try {
+      // Horizontal category axes run from the bottom up.
+      await page.waitForFunction(({ host, charts: { echarts }, date, value }) => {
+        const option = echarts.getInstanceByDom(host)?.getOption();
+        const bars = option?.series?.[0];
+        return bars?.type === 'bar' && bars.data.length === 10 && bars.data.at(-1) === value &&
+          option.yAxis[0].data.at(-1) === date && bars.data.every((n, i, a) => !i || n >= a[i - 1]);
+      }, { host, charts, date, value });
+    } finally {
+      await charts.dispose();
+      await host.dispose();
+    }
+  };
+  await checkBars(chart, '2024-01-05', 7);
+  await chooseChartView(chart, 'Rejects');
+  await checkBars(chart, '2023-12-25', 3);
+  await chooseChartView(chart, 'Picks');
+  await checkBars(chart, '2024-02-01', 4);
+  await page.reload();
+  await selectedChartView(chart, 'Picks').waitFor();
+  const [download] = await Promise.all([
+    page.waitForEvent('download'), clickChartAction(chart, 'Download underlying data as CSV'),
+  ]);
+  const lines = (await readFile(await download.path(), 'utf8')).trim().split('\n');
+  assert.equal(lines.length, 11);
+  assert.match(lines[1], /^"2024-02-01","Total",4,4,photos,/);
+  assert.match(lines[2], /^"2026-12-19","Total",4,4,photos,/);
+  assert.match(lines[3], /^"2022-02-07","Total",3,4,photos,/);
+  await saveFirstChart(page, title);
+  await openDashboard(page, 'My charts');
+  const card = chartCard(page, title);
+  await checkBars(card, '2024-02-01', 4);
+  await chooseChartView(card, 'Total');
+  await checkBars(card, '2024-01-05', 7);
+});
+
+test('changing the metric on a daily photo ranking selects new days and keeps Top N', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.x=capture_date&e.type=bar&e.by=none&e.top=2&e.sort=metric_desc');
+  const chart = previewChart(page);
+  await clickChartAction(chart, 'Show underlying data table');
+  const table = page.getByRole('region', { name: 'Underlying data' });
+  for (const [metric, expected] of [
+    ['Pick Count', ['2024-02-01', 'Total', '4', '4', '2026-12-19', 'Total', '4', '4']],
+    ['Reject Count', ['2023-12-25', 'Total', '3', '3', '2024-10-04', 'Total', '2', '2']],
+  ]) {
+    await button(page, 'Metric').click();
+    await page.getByRole('option', { name: metric, exact: true }).click();
+    await table.getByText(expected[0], { exact: true }).waitFor();
+    assert.deepEqual(await table.locator('tbody td').allTextContents(), expected);
+  }
+});
+
 test('Explorer remembers median choices in history and saved cards', async t => {
   const page = await start(t, '#/explorer?sample=1&e.type=line&e.x=year_month&e.by=none');
   // Check the live ECharts option after each asynchronous query as well

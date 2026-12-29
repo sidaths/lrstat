@@ -81,6 +81,11 @@ const PICKS_BY_HOUR: ExplorerViewConfig = {
   ...PHOTOS_BY_HOUR, metric: 'pick_rate', minGroupSize: DEFAULT_GROUP_SIZE,
 };
 
+const TOP_SHOOTING_DAYS: ExplorerViewConfig = {
+  ...DEFAULT_EXPLORER_CONFIG, chartType: 'hbar', xDim: 'capture_date', breakdownDim: 'none',
+  sortOrder: 'metric_desc', topN: 10,
+};
+
 const EXPORT_RATE_BY_FLAG: ExplorerViewConfig = {
   ...DEFAULT_EXPLORER_CONFIG,
   chartType: 'bar',
@@ -140,6 +145,15 @@ export const EXPLORER_PRESETS: readonly ExplorerPreset[] = [
   {
     label: 'Activity Calendar',
     config: { ...DEFAULT_EXPLORER_CONFIG, chartType: 'calendar', breakdownDim: 'none' },
+  },
+  {
+    label: 'Top Shooting Days',
+    keywords: ['capture date', 'daily', 'busiest', 'productive', 'photos', 'flags', 'count'],
+    config: dashboardViews([
+      { label: 'Total', config: TOP_SHOOTING_DAYS },
+      { label: 'Picks', config: { ...TOP_SHOOTING_DAYS, metric: 'pick_count' } },
+      { label: 'Rejects', config: { ...TOP_SHOOTING_DAYS, metric: 'reject_count' } },
+    ]),
   },
   {
     label: 'Exports by Year',
@@ -826,9 +840,9 @@ export const EXPLORER_PRESETS: readonly ExplorerPreset[] = [
 ];
 
 const featuredPresetLabels = [
-  'Camera Models / Year (100%)', 'Activity Calendar', 'Develop Actions by Edit Year',
+  'Camera Models / Year (100%)', 'Top Shooting Days', 'Activity Calendar', 'Develop Actions by Edit Year',
   'Exports by Year', 'Compare Develop Tools', 'Photo Locations', 'Shooting Rhythm',
-  'Crop Aggressiveness by Lens', 'Saved Develop Tools', 'Export Year × Capture Year',
+  'Crop Aggressiveness by Lens', 'Saved Develop Tools',
 ];
 let sessionPresets: readonly ExplorerPreset[] | undefined;
 

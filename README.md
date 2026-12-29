@@ -204,7 +204,9 @@ Search **Quick Presets** by name, subject, chart style or view name. For example
 
 If you have unsaved edits, choose **Keep editing** and save the chart to a dashboard first, or choose **Load preset** to discard them. Your global filters stay in place. From a saved card, choose **Apply to card** or **Start new chart**. **Update card** commits changes to the original. Switching subjects under **Explore by** remembers the settings for each subject in that view.
 
-For your busiest shooting days, choose **Bar (Vertical)** or **Bar (Horizontal)**, set **Primary Dimension** to **Capture Date**, then choose **Photo Count**, **Most frequent first** and **Top N**. Select a bar in a single-series chart to filter the catalog to that date. Use **Oldest first** or **Newest first** to browse dates in order.
+Choose **Top Shooting Days** in **Quick Presets** to compare your busiest days with the days you flagged the most picks or rejects. **Total**, **Picks** and **Rejects** each rank ten dates using the camera clock and the current filters. Adjust **Categories → Top N** for each view. Select a bar to filter the catalog to that day.
+
+To build your own, choose **Captures**, a vertical or horizontal bar chart, **Capture Date** as the primary dimension and **None (Single Series)** as the breakdown. For **Photo Count**, sort by **Most frequent first**. For **Pick Count** or **Reject Count**, choose **Metric Descending** to rank by that flag. **Oldest first** and **Newest first** select dates in chronological order.
 
 **Captures** uses the camera clock for capture axes. It offers item counts,
 photographic measurements, saved settings and lifetime edit time estimates.
