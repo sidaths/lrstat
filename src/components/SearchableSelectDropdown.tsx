@@ -8,6 +8,7 @@ import {
   useState,
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
 } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { Check, ChevronDown, Search, X } from 'lucide-react';
@@ -27,6 +28,7 @@ export interface SearchableSelectDropdownProps<T extends string = string> {
   groups: SelectOptionGroup<T>[];
   value: T;
   placeholder?: string;
+  iconTrigger?: { icon: ReactNode; title: string };
   onChange: (next: T) => void;
   searchable?: boolean;
   searchPlaceholder?: string;
@@ -54,6 +56,7 @@ export function SearchableSelectDropdown<T extends string = string>({
   groups,
   value,
   placeholder,
+  iconTrigger,
   onChange,
   searchable = true,
   searchPlaceholder = 'Filter options...',
@@ -238,9 +241,11 @@ export function SearchableSelectDropdown<T extends string = string>({
     if (!open) return;
     const focusTimer = requestAnimationFrame(() => {
       const isCoarsePointer = window.matchMedia?.('(pointer: coarse)').matches ?? false;
-      if (isSheet && isCoarsePointer) {
+      if (!searchable) {
+        listboxRef.current?.focus({ preventScroll: true });
+      } else if (isSheet && isCoarsePointer) {
         popoverRef.current?.focus();
-      } else if (searchable && searchInputRef.current) {
+      } else if (searchInputRef.current) {
         searchInputRef.current.focus();
       } else {
         popoverRef.current?.focus();
@@ -382,15 +387,20 @@ export function SearchableSelectDropdown<T extends string = string>({
         aria-haspopup="listbox"
         aria-expanded={open && !disabled}
         aria-controls={open && !disabled ? popoverId : undefined}
+        title={iconTrigger?.title}
         autoFocus={autoFocus}
         disabled={disabled}
         onClick={() => (open ? closePopover(false) : openPopover())}
         onKeyDown={handleTriggerKeyDown}
       >
-        <span className="sfd-trigger-label">{selectedLabel}</span>
-        <span className="sfd-chevron ssd-chevron" aria-hidden="true">
-          <ChevronDown size={14} />
-        </span>
+        {iconTrigger ? iconTrigger.icon : (
+          <>
+            <span className="sfd-trigger-label">{selectedLabel}</span>
+            <span className="sfd-chevron ssd-chevron" aria-hidden="true">
+              <ChevronDown size={14} />
+            </span>
+          </>
+        )}
       </button>
 
       {open &&
@@ -458,6 +468,8 @@ export function SearchableSelectDropdown<T extends string = string>({
                   role="listbox"
                   aria-label={ariaLabel}
                   aria-labelledby={ariaLabelledBy}
+                  aria-activedescendant={searchable ? undefined : activeOptionDomId}
+                  tabIndex={searchable ? undefined : -1}
                 >
                   {visibleGroups.length === 0 ? (
                     <div className="sfd-empty">No matching options</div>

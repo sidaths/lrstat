@@ -1,5 +1,5 @@
-import { useRef, type ReactNode } from 'react';
-import { ArrowDown, ArrowUp, X } from 'lucide-react';
+import { useRef, useState, type ReactNode } from 'react';
+import { GripVertical, Trash2 } from 'lucide-react';
 import { DEVELOP_METRIC_GROUPS, DIMENSION_LABELS, METRIC_GROUPS } from '../lib/explorerOptions';
 import { metricLabel } from '../lib/metricPresentation';
 import { METRIC_DEFINITIONS } from '../lib/metrics';
@@ -7,7 +7,9 @@ import {
   hasTableBreakdown, supportsExposureAverageRounding, TABLE_COLUMN_LIMIT, tableColumnMetricIssue, tableMetricCapacity,
 } from '../lib/tableColumns';
 import type { ExplorerChartConfig, MediaFilter, MetricKey } from '../types/photo';
+import { dockedFilterBottom } from './chartNavigation';
 import { SearchableSelectDropdown } from './SearchableSelectDropdown';
+import { useListReorder } from './useListReorder';
 import './ExplorerTableColumns.css';
 
 interface Props {
@@ -19,6 +21,9 @@ interface Props {
 
 export function ExplorerTableColumns({ config, media, defaultMetric, onChange }: Props) {
   const editor = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLOListElement>(null);
+  const [orderStatus, setOrderStatus] = useState('');
+  const startReorder = useListReorder({ list, pageViewportTop: dockedFilterBottom, onMove: moveColumn });
   const columns = config.tableColumns;
   const capacity = tableMetricCapacity(config);
   const breakdown = hasTableBreakdown(config) && config.breakdownDim !== 'none'
@@ -44,6 +49,16 @@ export function ExplorerTableColumns({ config, media, defaultMetric, onChange }:
     const sortOrder = rankingMetric !== config.metric && config.sortOrder.startsWith('metric_') &&
       definition.kind === 'date' ? definition.defaultSortOrder : config.sortOrder;
     onChange({ tableColumns: next, metric: rankingMetric, sortOrder });
+  }
+
+  function moveColumn(from: number, to: number) {
+    if (!columns || from === to || to < 0) return false;
+    const next = [...columns];
+    const [metric] = next.splice(from, 1);
+    next.splice(to, 0, metric);
+    update(next);
+    setOrderStatus(`Moved ${label(metric)} to position ${to + 1} of ${next.length}.`);
+    return true;
   }
 
   const rounding = supportsExposureAverageRounding(config) && (
@@ -89,9 +104,27 @@ export function ExplorerTableColumns({ config, media, defaultMetric, onChange }:
         </span>
       </div>
       {breakdown && <p className="explorer-table-columns-note">Grouped by {breakdown}</p>}
-      <ol className="explorer-table-column-list">
+      <ol className="explorer-table-column-list list-reorder" ref={list} onPointerDown={startReorder}>
         {columns.map((metric, index) => (
           <li className="explorer-table-column-row" key={metric}>
+            <div className="explorer-table-column-grip" data-reorder-grip>
+              <SearchableSelectDropdown
+                id={`exp-column-reorder-${metric}`}
+                ariaLabel={`Reorder ${label(metric)}`}
+                iconTrigger={{
+                  icon: <GripVertical size={16} aria-hidden="true" />,
+                  title: columns.length === 1 ? 'Add another column to reorder' : 'Drag to reorder or choose a position',
+                }}
+                groups={[{ id: 'positions', label: 'Move to position', options: columns.map((key, position) => ({
+                  value: key, label: `Position ${position + 1}`,
+                })) }]}
+                value={metric}
+                disabled={columns.length === 1}
+                searchable={false}
+                popoverWidth={180}
+                onChange={target => moveColumn(index, columns.indexOf(target))}
+              />
+            </div>
             <SearchableSelectDropdown
               id={`exp-column-${metric}`}
               ariaLabel={`Metric column ${index + 1}`}
@@ -103,38 +136,19 @@ export function ExplorerTableColumns({ config, media, defaultMetric, onChange }:
                 focus(`exp-column-${next}`);
               }}
             />
-            {([-1, 1] as const).map(direction => {
-              const target = index + direction;
-              const position = direction === -1 ? 'up' : 'down';
-              const Arrow = direction === -1 ? ArrowUp : ArrowDown;
-              const action = `Move ${label(metric)} ${position}`;
-              return (
-                <button key={direction} type="button" id={`exp-column-${metric}-${position}`}
-                  className="btn btn-sm btn-ghost explorer-table-column-action"
-                  aria-label={action} title={action} disabled={target < 0 || target >= columns.length}
-                  onClick={() => {
-                    const next = [...columns];
-                    [next[index], next[target]] = [next[target], next[index]];
-                    update(next);
-                    const sameAction = target + direction >= 0 && target + direction < next.length;
-                    focus(`exp-column-${metric}${sameAction ? '-' + position : ''}`);
-                  }}>
-                  <Arrow size={15} aria-hidden="true" />
-                </button>
-              );
-            })}
-            <button type="button" className="btn btn-sm btn-ghost explorer-table-column-action"
+            <button type="button" className="btn btn-sm btn-ghost explorer-table-column-remove"
               aria-label={`Remove ${label(metric)}`} title={`Remove ${label(metric)}`} disabled={columns.length === 1}
               onClick={() => {
                 const next = columns.filter(key => key !== metric);
                 update(next, config.metric === metric ? next[0] : config.metric);
                 focus(`exp-column-${next[Math.min(index, next.length - 1)]}`);
               }}>
-              <X size={16} aria-hidden="true" />
+              <Trash2 size={16} aria-hidden="true" />
             </button>
           </li>
         ))}
       </ol>
+      <p className="visually-hidden" role="status">{orderStatus}</p>
       <div className="explorer-table-columns-actions">
         <SearchableSelectDropdown
           id="exp-column-add"

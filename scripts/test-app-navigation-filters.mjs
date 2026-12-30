@@ -3518,6 +3518,10 @@ test('Explorer edits, orders and restores custom table columns', async t => {
   await preview.getByRole('columnheader', { name: /First Use/ }).waitFor();
   await button(columns, 'Customize columns').click();
   await add.and(focus).waitFor();
+  assert.equal(await button(columns, 'Reorder First Use').isDisabled(), true);
+  const remove = button(columns, 'Remove First Use');
+  assert.equal(await remove.isDisabled(), true);
+  assert.equal(await remove.locator('svg.lucide-trash-2').count(), 1);
   await preview.getByRole('columnheader', { name: /Dated photos/i }).waitFor({ state: 'hidden' });
   await add.click();
   await option(/^Most Recent Use Latest valid/).click();
@@ -3540,11 +3544,22 @@ test('Explorer edits, orders and restores custom table columns', async t => {
     return left >= 0 && right <= document.documentElement.clientWidth && group.scrollWidth <= group.clientWidth + 1
       && Array.from(group.querySelectorAll('button')).every(button => button.getBoundingClientRect().height >= 32);
   }));
-  await button(columns, 'Move Most Recent Use up').press('Enter');
-  await button(columns, 'Metric column 1').and(focus).waitFor();
+  const grip = button(columns, 'Reorder Most Recent Use');
+  const positions = page.getByRole('listbox', { name: 'Reorder Most Recent Use', exact: true });
+  await grip.press('Space');
+  await positions.and(focus).waitFor();
+  await page.keyboard.press('ArrowUp');
+  assert.equal(await positions.getAttribute('aria-activedescendant'),
+    await positions.getByRole('option', { name: 'Position 1', exact: true }).getAttribute('id'));
+  await page.keyboard.press('Enter');
+  await grip.and(focus).waitFor();
   assert.equal(params().get('e.cols'), 'most_recent_use,first_use');
-  await button(columns, 'Move Most Recent Use down').tap();
-  await button(columns, 'Metric column 2').and(focus).waitFor();
+  await columns.getByRole('status').getByText('Moved Most Recent Use to position 1 of 2.').waitFor();
+  assert.equal(params().get('e.m'), 'most_recent_use');
+  assert.equal(params().get('e.sort'), 'metric_desc');
+  await grip.tap();
+  await positions.getByRole('option', { name: 'Position 2', exact: true }).tap();
+  await grip.and(focus).waitFor();
   assert.equal(params().get('e.cols'), 'first_use,most_recent_use');
 
   await add.tap();
@@ -3592,6 +3607,107 @@ test('Explorer edits, orders and restores custom table columns', async t => {
   await button(settings, 'Metric').and(focus).waitFor();
   assert.equal(params().get('e.cols'), null);
   assert.equal(params().get('e.m'), 'most_recent_use');
+});
+
+test('Explorer previews column dragging and commits only on drop with mouse or touch', async t => {
+  const route = '#/explorer?sample=1&e.type=table&e.x=lens&e.by=none&e.m=most_recent_use&e.sort=metric_desc' +
+    '&e.cols=first_use,most_recent_use,count';
+  const page = await start(t, route, { hasTouch: true });
+  await page.setViewportSize({ width: 1260, height: 900 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const columns = page.getByRole('group', { name: 'Table columns', exact: true });
+  const grip = button(columns, 'Reorder First Use');
+  const rows = columns.getByRole('listitem');
+  const copy = page.locator('.list-reorder-copy');
+  const table = page.getByRole('table', { name: 'Underlying data', exact: true });
+  const params = () => new URLSearchParams(hash(page).split('?')[1]);
+  const center = box => ({ x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) });
+
+  await table.getByRole('columnheader', { name: /First Use/ }).waitFor();
+  await columns.evaluate(element => element.scrollIntoView({ block: 'center' }));
+  await grip.focus();
+  const startPoint = center(await grip.boundingBox());
+  const lastRow = await rows.nth(2).boundingBox();
+  const target = { x: startPoint.x, y: Math.floor(lastRow.y + lastRow.height - 3) };
+  const initialScroll = await page.evaluate(() => window.scrollY);
+  const initialHistory = await page.evaluate(() => history.length);
+  const queries = await trackExplorerQueries(page, 'queryExplorerPage');
+  for (const cancel of [true, false]) {
+    await page.mouse.move(startPoint.x, startPoint.y);
+    await page.mouse.down();
+    await page.mouse.move(target.x, target.y);
+    await copy.waitFor();
+    assert.equal(await copy.getAttribute('aria-hidden'), 'true');
+    assert.equal(await copy.locator('[id]').count(), 0);
+    assert.ok(await columns.locator('li').nth(1).evaluate(el => new DOMMatrix(getComputedStyle(el).transform).m42 < 0));
+    assert.equal(params().get('e.cols'), 'first_use,most_recent_use,count');
+    if (cancel) {
+      await page.keyboard.press('Escape');
+      await copy.waitFor({ state: 'detached' });
+    } else {
+      // A stationary pointer at the last slot must not scroll a fully visible list.
+      await page.waitForTimeout(500);
+      assert.equal(await page.evaluate(() => window.scrollY), initialScroll);
+    }
+    await page.mouse.up();
+    await copy.waitFor({ state: 'detached' });
+    await grip.and(page.locator(':focus')).waitFor();
+    assert.equal(await grip.getAttribute('aria-expanded'), 'false');
+    assert.equal(params().get('e.cols'), cancel ? 'first_use,most_recent_use,count' : 'most_recent_use,count,first_use');
+    assert.equal(await page.evaluate(() => history.length), initialHistory + Number(!cancel));
+  }
+  assert.match(await table.getByRole('columnheader').last().innerText(), /First Use/);
+  assert.equal(params().get('e.m'), 'most_recent_use');
+  assert.equal(params().get('e.sort'), 'metric_desc');
+  assert.equal(await queries(), 0, 'Reordering the same metrics does not rerun the aggregate query');
+
+  await page.setViewportSize({ width: 320, height: 844 });
+  await columns.evaluate(async element => {
+    element.scrollIntoView({ block: 'center', behavior: 'instant' });
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+  const touchStart = center(await grip.boundingBox());
+  const firstRow = await rows.first().boundingBox();
+  const client = await page.context().newCDPSession(page);
+  const touch = (type, point) => client.send('Input.dispatchTouchEvent', { type, touchPoints: point ? [point] : [] });
+  await touch('touchStart', touchStart);
+  await touch('touchMove', { x: touchStart.x, y: Math.ceil(firstRow.y + 3) });
+  await copy.waitFor();
+  assert.equal(await copy.locator('[data-reorder-grip] button').getAttribute('aria-label'), 'Reorder First Use');
+  assert.equal(params().get('e.cols'), 'most_recent_use,count,first_use');
+  await touch('touchEnd');
+  await copy.waitFor({ state: 'detached' });
+  assert.equal(params().get('e.cols'), 'first_use,most_recent_use,count');
+  assert.equal(params().get('e.m'), 'most_recent_use');
+  assert.equal(params().get('e.sort'), 'metric_desc');
+  assert.match(await table.getByRole('columnheader').nth(1).innerText(), /First Use/);
+
+  await page.setViewportSize({ width: 1280, height: 400 });
+  const pin = button(page, 'Pin filter summary');
+  if (await pin.getAttribute('aria-pressed') !== 'true') await pin.click();
+  const hideFilters = button(page, 'Hide filters');
+  if (await hideFilters.isVisible()) await hideFilters.click();
+  const docked = page.locator('.filter-surface[data-docked="true"]');
+  await docked.waitFor();
+  const list = columns.getByRole('list');
+  const edge = await docked.evaluate(el => el.getBoundingClientRect().bottom);
+  await list.evaluate((el, top) => window.scrollBy(0, el.getBoundingClientRect().top - top + 65), edge);
+  assert.ok(edge - (await list.boundingBox()).y >= 64);
+  const lastGrip = center(await button(columns, 'Reorder Photo Count').boundingBox());
+  await page.mouse.move(lastGrip.x, lastGrip.y);
+  await page.mouse.down();
+  await page.mouse.move(lastGrip.x, Math.ceil(edge + 4));
+  await copy.waitFor();
+  await page.waitForFunction(top =>
+    document.querySelector('.explorer-table-column-list').getBoundingClientRect().top >= top - 1, edge);
+  const revealedTop = await list.evaluate(async el => {
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return el.getBoundingClientRect().top;
+  });
+  assert.ok(Math.abs(revealedTop - edge) <= 1);
+  await page.mouse.up();
+  await copy.waitFor({ state: 'detached' });
+  assert.equal(params().get('e.cols'), 'count,first_use,most_recent_use');
 });
 
 test('Explorer builds and saves yearly exposure columns and rounding from scratch', async t => {

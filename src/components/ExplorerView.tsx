@@ -924,7 +924,8 @@ export function ExplorerView({
 
             {dataTable && (
               <>
-                <ExplorerTableColumns config={config} media={filters.media} defaultMetric={metricField} onChange={patch} />
+                <ExplorerTableColumns key={views?.labels[views.active]} config={config} media={filters.media}
+                  defaultMetric={metricField} onChange={patch} />
                 <div className="explorer-field-group" role="group" aria-label="Table order">
                   {sortOrderPicker}
                   {columns && (

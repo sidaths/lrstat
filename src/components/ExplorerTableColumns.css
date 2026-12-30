@@ -28,21 +28,56 @@
 
 .explorer-table-column-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) repeat(3, 32px);
+  grid-template-columns: 32px minmax(0, 1fr) 32px;
   align-items: center;
   gap: 4px;
+  border-radius: var(--radius-sm);
 }
 
-.explorer-table-column-action,
+.explorer-table-column-remove,
 .explorer-table-column-row .ssd-trigger,
 .explorer-table-columns-actions > .btn,
 .explorer-table-columns-actions .ssd-trigger {
   min-block-size: 32px;
 }
 
-.explorer-table-column-action {
+.explorer-table-column-remove {
   inline-size: 32px;
   padding: 0;
+  color: var(--danger);
+}
+
+.explorer-table-column-remove:is(:hover, :focus-visible):enabled {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+
+.explorer-table-column-grip .sfd-box.ssd-box {
+  border: 0;
+  background: transparent;
+}
+
+.explorer-table-column-grip .sfd-trigger.ssd-trigger {
+  justify-content: center;
+  padding: 0;
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  cursor: grab;
+  touch-action: none;
+}
+
+.explorer-table-column-grip .ssd-trigger:disabled {
+  opacity: .5;
+  cursor: not-allowed;
+}
+
+.explorer-table-column-grip .ssd-trigger:hover:enabled {
+  background: var(--bg-subtle);
+}
+
+.explorer-table-column-row .sfd-trigger-label {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .explorer-table-columns-actions > .ssd-box {
