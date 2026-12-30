@@ -54,10 +54,10 @@ import { validateCleanupRules } from './cleanupValidation';
 import { deriveMediaCounts, type MediaFacetRow } from './mediaFacets';
 import { singleFeatureStyle } from './editStyles';
 import {
-  buildDevelopActivityQuery, buildEditTimeCutoffsQuery,
-  collectDevelopActivity, collectEditTimeCutoffs,
-  hasDevelopHistory, hasEditTimeCutoffs,
-  type DevelopActivity, type DevelopActivityRow,
+  buildDevelopActivityQuery, buildDevelopToolUseQuery, buildEditTimeCutoffsQuery,
+  collectDevelopActivity, collectDevelopToolUse, collectEditTimeCutoffs,
+  hasDevelopHistory, hasDevelopToolHistory, hasEditTimeCutoffs,
+  type DevelopActivity, type DevelopActivityRow, type DevelopToolUse, type DevelopToolUseRow,
   type EditTimeCutoffs, type EditTimeCutoffsRow,
 } from './developActivity';
 import {
@@ -2497,6 +2497,16 @@ export class DuckDbEngine {
     if (!this.hasData || !hasDevelopHistory(this.rawColumns)) return null;
     return collectDevelopActivity(await this.runRows<DevelopActivityRow>(
       buildDevelopActivityQuery(filters), 'developHistory:activity',
+    ));
+  }
+
+  async queryDevelopToolUse(
+    filters: GlobalFilters, dimension: DimensionKey, hideUnknown: boolean,
+  ): Promise<DevelopToolUse | null> {
+    while (this.cleanupSettled) await this.cleanupSettled;
+    if (!this.hasData || !hasDevelopToolHistory(this.rawColumns)) return null;
+    return collectDevelopToolUse(await this.chartRows<DevelopToolUseRow>(
+      buildDevelopToolUseQuery(filters, dimension, hideUnknown), 'developHistory:toolUse',
     ));
   }
 
