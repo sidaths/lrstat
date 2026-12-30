@@ -55,6 +55,7 @@ import {
   minimumRateGroupSize,
   stackScales,
   supportsBreakdown,
+  supportsEditYear,
   supportsRateMinimum,
   supportsUnratedExclusion,
 } from '../lib/explorerRules';
@@ -390,11 +391,13 @@ export function ExplorerView({
     );
     return () => { current = false; };
   }, [readTools, revision, tools]);
+  const editYear = config.xDim === 'edit_year';
   const dimensions = toolTable ? DIMENSION_GROUPS.map(group => ({
     ...group,
     options: group.options.filter(option => option.value !== 'capture_year' && isDevelopToolUseDimension(option.value))
       .map(option => ({ ...option, label: toolUseDimensionLabel(option.value) })),
-  })).filter(group => group.options.length) : dimensionGroups(DIMENSION_GROUPS, config.metric, hasTools);
+  })).filter(group => group.options.length) : dimensionGroups(DIMENSION_GROUPS, config.metric, hasTools,
+    editYear || supportsEditYear(config));
   const defaultOrder = defaultSeriesOrder(config.breakdownDim);
   const develop = subject === 'develop';
   const exports = subject === 'exports';
@@ -896,7 +899,7 @@ export function ExplorerView({
                   <SearchableSelectDropdown
                     id="exp-y-dim"
                     ariaLabel="Y Axis Dimension"
-                    groups={dimensions}
+                    groups={dimensionGroups(DIMENSION_GROUPS, config.metric, hasTools)}
                     value={config.yDim}
                     placeholder="Choose a dimension"
                     searchPlaceholder="Search dimensions..."
@@ -906,7 +909,7 @@ export function ExplorerView({
                 </div>
                 <HeatmapAxisControls axis="Y" config={config} onChange={patch} />
               </div>
-            ) : supportsBreakdown(config.chartType) && (
+            ) : !editYear && supportsBreakdown(config.chartType) && (
               <div className="explorer-field-group explorer-breakdown" role="group" aria-label="Breakdown">
                 <div className="form-group">
                   <label htmlFor="exp-breakdown">Breakdown</label>
@@ -998,7 +1001,7 @@ export function ExplorerView({
               {(isHeatmap || worldMap) && colorScaling}
             </div>}
 
-            {!clusters && !calendar && (!toolTable || config.xDim !== 'capture_date') &&
+            {!clusters && !calendar && !editYear && (!toolTable || config.xDim !== 'capture_date') &&
             <div className="explorer-field-group explorer-missing" role="group" aria-label="Missing values">
               {supportsUnratedExclusion(config) && (
                 <ChartControlPlacement label={EXCLUDE_UNRATED_LABEL} shortLabel={EXCLUDE_UNRATED_SHORT_LABEL}

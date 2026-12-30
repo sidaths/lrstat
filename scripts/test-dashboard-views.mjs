@@ -582,6 +582,29 @@ test('the bundled sample shows capture settings and usable Develop controls on p
   }
 });
 
+test('Develop opens the annual edit time charts in Explorer with their capture-date filters', async t => {
+  const date = '2023-01-01..2024-12-31';
+  const page = await openSample(t, `develop?d=${date}`);
+  const time = card(page, 'Estimated Edit Time');
+  for (const [view, dimension, label] of [
+    ['Edit year', 'edit_year', 'Edit Year (UTC)'], ['Capture year', 'year', 'Capture Year'],
+  ]) {
+    await chooseChartView(time, view);
+    await clickChartAction(time, `Open edit time by ${view.toLowerCase()} in Chart Explorer`);
+    await page.waitForURL(url => url.hash.startsWith('#/explorer'));
+    assert.equal(hashParams(page).get('e.type'), 'bar');
+    assert.equal(hashParams(page).get('e.x') ?? 'year', dimension);
+    assert.equal(hashParams(page).get('e.m'), 'total_edit_seconds');
+    assert.equal(hashParams(page).get('e.by'), 'none');
+    assert.equal(hashParams(page).get('d'), date);
+    const title = `Total Edit Time by ${label}`;
+    await waitForChart(page, title);
+    await page.reload();
+    await waitForChart(page, title);
+    if (view === 'Edit year') await page.goBack();
+  }
+});
+
 test('Develop keeps both tables half width and opens the annual edit time table in Explorer', async t => {
   const date = '2014-01-01..';
   const page = await openSample(t, `develop?d=${date}`, { viewport: { width: 1440, height: 900 } });
@@ -589,11 +612,8 @@ test('Develop keeps both tables half width and opens the annual edit time table 
   const tools = card(page, 'Recorded Develop Tool Use by Capture Year');
   const action = 'Open edit time by capture year in Chart Explorer';
   const position = owner => owner.evaluate(el => ({ width: el.offsetWidth, top: el.offsetTop, left: el.offsetLeft }));
-  await selectedChartView(time, 'Edit year').waitFor();
-  assert.equal(await button(time, action).count(), 0);
   await chooseChartView(time, 'Capture year');
-  await selectedChartView(time, 'Capture year').waitFor();
-  assert.equal(await button(time, action).count(), 0);
+  await button(time, action).waitFor();
   const start = await Promise.all([position(tools), position(time)]);
   assert.equal(start[0].top, start[1].top);
   assert.ok(start[0].left < start[1].left);
@@ -747,16 +767,23 @@ test('Overview keeps the edit time cutoff comparison in Data completeness across
   assert.equal(await table.count(), 0);
 });
 
-test('Develop guides mixed-media selections to Photos only for annual edit time exploration', async t => {
+test('Develop supports Edit Year in mixed media and guides Capture Year to Photos only', async t => {
   const page = await openSample(t, 'develop?media=p,v');
   const time = card(page, 'Estimated Edit Time');
-  await chooseChartView(time, 'Table');
-  await time.getByRole('table', { name: 'Edit time by capture year' }).waitFor();
+  await selectedChartView(time, 'Edit year').waitFor();
+  await clickChartAction(time, 'Open edit time by edit year in Chart Explorer');
+  await page.waitForURL(url => url.hash.startsWith('#/explorer'));
+  await waitForChart(page, 'Total Edit Time by Edit Year (UTC)');
+  assert.equal(hashParams(page).get('media'), 'p,v');
+  await page.goBack();
   const action = button(time, 'Open edit time by capture year in Chart Explorer');
   const hint = 'Choose Photos only in Media to explore edit time by capture year.';
-  assert.ok(await action.isDisabled());
-  assert.equal(await action.getAttribute('title'), hint);
-  await time.locator('.card-subtitle').filter({ hasText: hint }).waitFor();
+  for (const view of ['Capture year', 'Table']) {
+    await chooseChartView(time, view);
+    assert.ok(await action.isDisabled());
+    assert.equal(await action.getAttribute('title'), hint);
+    await time.locator('.card-subtitle').filter({ hasText: hint }).waitFor();
+  }
   assert.equal(hashParams(page).get('media'), 'p,v');
 });
 

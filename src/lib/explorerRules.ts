@@ -20,6 +20,7 @@ export function isMapChart(chart: ChartKind) {
 export function validCalendarBreakdown(activity: ActivityType, value: unknown): value is CalendarBreakdown {
   if (value === 'none') return true;
   if (value === 'develop_tool') return activity === 'develop';
+  if (value === 'edit_year') return false;
   return DIMENSIONS.some(dimension => dimension === value);
 }
 
@@ -75,6 +76,10 @@ const cumulativeAxes = new Set<DimensionKey>([
   'shutter_bucket', 'aperture_bucket', 'aperture_35mm_bucket',
 ]);
 
+export function supportsEditYear({ chartType, metric }: Pick<ExplorerChartConfig, 'chartType' | 'metric'>): boolean {
+  return metric === 'total_edit_seconds' && ['bar', 'hbar', 'line', 'area', 'table'].includes(chartType);
+}
+
 /** A stack or slice is meaningful only when its pieces can be added. */
 export function metricIssue(
   { chartType, xDim, breakdownDim }: Omit<StackContext, 'metric'>,
@@ -88,6 +93,12 @@ export function metricIssue(
     return 'Keeper Rate combined flags and stars. Choose Pick Rate or Rated 3★ or Higher in Explorer.';
   }
   if (!Object.hasOwn(METRIC_DEFINITIONS, metric)) return 'Choose a supported metric in Explorer.';
+  if (xDim === 'edit_year') {
+    if (!supportsEditYear({ chartType, metric })) {
+      return 'Choose Total Edit Time in a bar, line, area or data table to group by Edit Year.';
+    }
+    if (breakdownDim && breakdownDim !== 'none') return 'Edit Year uses one total per year.';
+  }
   if (isTableOnlyMetric(metric) && chartType !== 'table') {
     return metric === 'edit_estimate_count' ? 'Choose Data Table to show edit time coverage.'
       : 'Choose Data Table to show 35mm source counts.';
@@ -141,6 +152,7 @@ export function chartIssue(config: ExplorerChartConfig): string | null {
     return 'Choose a supported dimension for Recorded Develop Tool Use.';
   }
   const second = chartType === 'heatmap' ? config.yDim : breakdownDim;
+  if (second === 'edit_year') return 'Edit Year is available only as the primary dimension.';
   if (xDim === RETIRED_PROJECTION || second === RETIRED_PROJECTION) {
     return 'Lens Projection is no longer available. Choose a replacement dimension in Explorer.';
   }
@@ -179,6 +191,7 @@ export function chartIssue(config: ExplorerChartConfig): string | null {
 
 const FIXED_CATEGORY_DIMS = new Set<DimensionKey>([
   'capture_year',
+  'edit_year',
   'year_month',
   'last_export_month',
   'last_export_date',
@@ -452,6 +465,13 @@ export function editExplorer(
     updated.calendarMetric ??= eventType(config.metric);
   } else if (config.chartType === 'calendar' && updated.chartType !== 'calendar' && !patch.metric) {
     updated.metric = ACTIVITIES[config.calendarMetric ?? 'captures'].metric;
+  }
+  if (updated.xDim === 'edit_year') {
+    if (!supportsEditYear(updated) || (patch.breakdownDim && patch.breakdownDim !== 'none')) {
+      updated.xDim = 'year';
+    } else {
+      updated.breakdownDim = 'none';
+    }
   }
   if (config.metric === 'iso_percentile_range' && updated.metric === config.metric &&
       (updated.chartType !== config.chartType || updated.breakdownDim !== config.breakdownDim) &&

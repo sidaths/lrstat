@@ -63,6 +63,13 @@ it('intersects exact dates and preserves the full precision of either bound', ()
     .toMatchObject({ yearFrom: 2024, yearTo: 2024, years: [] });
 });
 
+it('offers capture date filtering only on the capture-year edit time bars', () => {
+  const rows = [row('2024', 80)];
+  expect(points(rows, {}, { xDim: 'edit_year', metric: 'total_edit_seconds' })).toBeUndefined();
+  expect(points(rows, {}, { xDim: 'year', metric: 'total_edit_seconds' })?.get('2024'))
+    .toMatchObject({ yearFrom: 2024, yearTo: 2024 });
+});
+
 it('narrows a capture date only when it belongs to the current date selection', () => {
   const chart = { xDim: 'capture_date' } as const;
   const dates = [row('2024-02-29'), row('2024-02-28'), row('2024-03-07'), row('2023-02-29')];

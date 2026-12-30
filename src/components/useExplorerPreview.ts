@@ -71,6 +71,7 @@ function measurementNote(config: ExplorerChartConfig, filters: GlobalFilters): s
 }
 
 function measurementMessage(config: ExplorerChartConfig, empty: boolean, noValues: boolean) {
+  if (empty && config.xDim === 'edit_year') return 'No recorded gaps between eligible tool actions.';
   if (empty && usesDimension(config, 'saved_develop_tool')) {
     return 'No saved Develop tools for this selection. Reimport an older snapshot’s Lightroom catalog to add them.';
   }

@@ -1015,6 +1015,7 @@ export function applyResponsiveHorizontalGrid(option: EChartsOption, containerWi
 
 const DIMENSION_COUNT_NOUNS: Record<DimensionKey, [string, string]> = {
   year: ['year', 'years'],
+  edit_year: ['edit year', 'edit years'],
   capture_year: ['capture year', 'capture years'],
   capture_date: ['shooting day', 'shooting days'],
   year_month: ['month', 'months'],
@@ -2528,7 +2529,9 @@ export function naturalSeriesRank(dimension: SeriesConfig['breakdownDim']): ((na
     const rank = order.indexOf(name);
     return rank < 0 ? UNRANKED_SERIES : rank;
   };
-  if (dimension === 'year' || dimension === 'capture_year') return name => Number(YEAR_CATEGORY_RE.exec(name)?.[1] ?? UNRANKED_SERIES);
+  if (dimension === 'year' || dimension === 'capture_year' || dimension === 'edit_year') {
+    return name => Number(YEAR_CATEGORY_RE.exec(name)?.[1] ?? UNRANKED_SERIES);
+  }
   if (dimension === 'hour') return name => Number(HOUR_CATEGORY_RE.exec(name)?.[1] ?? UNRANKED_SERIES);
   if (dimension === 'exposure_compensation_thirds' || dimension === 'nonzero_compensation_thirds') {
     return name => Number.isFinite(Number(name)) ? Number(name) : UNRANKED_SERIES;

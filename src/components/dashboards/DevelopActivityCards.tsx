@@ -26,10 +26,12 @@ const TIME_VIEWS = ['Edit year', 'Capture year', 'Table'] as const;
 type TimeView = typeof TIME_VIEWS[number];
 const TOOL_TITLE = DEVELOP_TOOL_TABLE_TITLE;
 const TIME_TITLE = 'Estimated Edit Time';
-const YEARLY_TIME_ACTION = 'Open edit time by capture year in Chart Explorer';
-const PHOTOS_FOR_YEARLY_TIME = 'Choose Photos only in Media to explore edit time by capture year.';
-const YEARLY_TIME_EXPLORER: ExplorerChartConfig = {
-  ...DEFAULT_EXPLORER_CONFIG, chartType: 'table', xDim: 'year', breakdownDim: 'none', metric: 'median_edit_seconds_120',
+const PHOTOS_FOR_CAPTURE_TIME = 'Choose Photos only in Media to explore edit time by capture year.';
+const YEARLY_TIME_CHART: ExplorerChartConfig = {
+  ...DEFAULT_EXPLORER_CONFIG, chartType: 'bar', xDim: 'year', breakdownDim: 'none', metric: 'total_edit_seconds',
+};
+const YEARLY_TIME_TABLE: ExplorerChartConfig = {
+  ...YEARLY_TIME_CHART, chartType: 'table', metric: 'median_edit_seconds_120',
   tableColumns: ['median_edit_seconds_120', 'total_edit_seconds', 'edit_estimate_count'],
 };
 type CaptureYear = DevelopActivity['years'][number];
@@ -216,18 +218,21 @@ function EditTimeCard({ activity, theme, view, setView, photosOnly, onOpenInExpl
 }) {
   const fullscreen = usePanelFullscreen();
   const editYear = view === 'Edit year';
+  const table = view === 'Table';
   const years = editYear ? activity.editYears : activity.years;
   const option = useMemo(() => yearlyTimeOption(years ?? [], editYear, theme), [years, editYear, theme]);
-  const canExploreYearly = view === 'Table' && activity.years.length > 0;
+  const hasEstimates = years?.some(year => year.measured > 0) ?? false;
+  const canExplore = table ? activity.years.length > 0 : hasEstimates;
+  const explorerDisabled = !editYear && !photosOnly;
   const { median, measured } = activity.timing;
   const overallMedian = median === null ? 'Median unavailable.' : `${formatEditTimeValue(median)} median per measured photo.`;
-  const heading = editYear ? 'Total by edit year (UTC).' : view === 'Table' ? overallMedian : 'Total by capture year.';
+  const heading = editYear ? 'Total by edit year (UTC).' : table ? overallMedian : 'Total by capture year.';
   const scope = editYear ? 'Date filters apply to capture dates.' : `${measuredShare(measured, activity.matching)}.`;
   const subtitle = (
     <>
       <strong>{heading}</strong>
       {` ${scope} Gaps up to ${STANDARD_EDIT_GAP_SECONDS} s can include idle time.`}
-      {canExploreYearly && !photosOnly && ` ${PHOTOS_FOR_YEARLY_TIME}`}
+      {canExplore && explorerDisabled && ` ${PHOTOS_FOR_CAPTURE_TIME}`}
     </>
   );
   const card = {
@@ -236,17 +241,20 @@ function EditTimeCard({ activity, theme, view, setView, photosOnly, onOpenInExpl
       onSelect={index => setView(TIME_VIEWS[index])} />,
   };
   const emptyMessage = years === null ? 'Reimport the Lightroom catalog to add estimates by edit year.'
-    : years.some(year => year.measured) ? undefined
+    : hasEstimates ? undefined
       : editYear ? 'No recorded gaps between eligible tool actions.' : 'No edit time estimates for dated photos.';
-  const actions: ChartAction[] = canExploreYearly ? [{
-    id: 'explorer', icon: Compass, label: YEARLY_TIME_ACTION, disabled: !photosOnly,
-    tooltip: photosOnly ? YEARLY_TIME_ACTION : PHOTOS_FOR_YEARLY_TIME,
-    run: () => onOpenInExplorer(YEARLY_TIME_EXPLORER),
+  const actionLabel = `Open edit time by ${editYear ? 'edit' : 'capture'} year in Chart Explorer`;
+  const actions: ChartAction[] = canExplore ? [{
+    id: 'explorer', icon: Compass, label: actionLabel, disabled: explorerDisabled,
+    tooltip: explorerDisabled ? PHOTOS_FOR_CAPTURE_TIME : undefined,
+    run: () => onOpenInExplorer(table ? YEARLY_TIME_TABLE : {
+      ...YEARLY_TIME_CHART, xDim: editYear ? 'edit_year' : 'year',
+    }),
   }] : [];
 
   return (
     <PanelCard {...card} actions={actions}>
-      {view === 'Table' ? (
+      {table ? (
         <EditTimeByYearTable activity={activity} />
       ) : (
         <EChartCard bare title={TIME_TITLE} fullscreen={fullscreen} option={option} height={300} emptyMessage={emptyMessage} />

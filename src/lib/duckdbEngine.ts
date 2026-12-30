@@ -56,10 +56,11 @@ import { singleFeatureStyle } from './editStyles';
 import {
   buildDevelopActivityQuery, buildDevelopToolUseQuery, buildEditTimeCutoffsQuery,
   collectDevelopActivity, collectDevelopToolUse, collectEditTimeCutoffs,
-  hasDevelopHistory, hasDevelopToolHistory, hasEditTimeByYear, hasEditTimeCutoffs,
+  hasDevelopHistory, hasDevelopToolHistory, hasEditTimeCutoffs,
   type DevelopActivity, type DevelopActivityRow, type DevelopToolUse, type DevelopToolUseRow,
   type EditTimeCutoffs, type EditTimeCutoffsRow,
 } from './developActivity';
+import { EDIT_YEAR_UNAVAILABLE, hasEditTimeByYear } from './editYearQuery';
 import {
   StaleRenameFilterCheck, type FilterGain, type RenameFilterCheck,
   type RenameFilterCounts, type RenameFilterPlan,
@@ -1902,13 +1903,16 @@ export class DuckDbEngine {
     }
   }
 
+  private checkEditYearSource({ xDim }: ExplorerChartConfig) {
+    if (xDim === 'edit_year' && !hasEditTimeByYear(this.rawColumns)) throw new Error(EDIT_YEAR_UNAVAILABLE);
+  }
+
   async queryExplorerPage(config: ExplorerChartConfig, filters: GlobalFilters, pageIndex: number, query?: ChartTableQuery) {
-    if (this.hasData) this.checkActivitySource(config);
-    const rows = this.hasData
-      ? await this.chartRows<ExplorerSqlRow & { total_rows: number }>(
-          buildExplorerTablePageQuery(config, filters, pageIndex, query, this.rawColumns.has('activity_hours')), 'explorer:tablePage'
-        )
-      : [];
+    if (!this.hasData) return { rows: [], totalRows: 0 };
+    this.checkActivitySource(config);
+    const sql = buildExplorerTablePageQuery(config, filters, pageIndex, query, this.rawColumns.has('activity_hours'));
+    this.checkEditYearSource(config);
+    const rows = await this.chartRows<ExplorerSqlRow & { total_rows: number }>(sql, 'explorer:tablePage');
     return { rows: rows.map(row => explorerRow(row, config)), totalRows: Number(rows[0]?.total_rows ?? 0) };
   }
 
@@ -1919,6 +1923,7 @@ export class DuckDbEngine {
     if (!this.hasData) return [];
     this.checkActivitySource(config);
     const sql = buildExplorerQuery(config, filters, undefined, this.rawColumns.has('activity_hours'));
+    this.checkEditYearSource(config);
     const label = config.chartType === 'scatter' ? `explorer:scatter:${config.xDim}:${config.metric}×${config.yMetric ?? 'count'}`
       : `explorer:${config.xDim}${config.breakdownDim !== 'none' ? `×${config.breakdownDim}` : ''}:${config.metric}`;
     const medianSql = buildAreaExactMedianQuery(config, filters);

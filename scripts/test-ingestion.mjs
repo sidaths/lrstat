@@ -833,6 +833,27 @@ test('a read-only Lightroom catalog survives import, cache restore and snapshot 
   await measuredFilter.press('Enter');
   assert.deepEqual(await years.locator('tbody td').allTextContents(), ['1m 30s', '1m 30s', '1 / 2']);
   assert.equal(await years.locator('caption').count(), 0);
+  const editAction = 'Open edit time by edit year in Chart Explorer';
+  const captureAction = 'Open edit time by capture year in Chart Explorer';
+  for (const [view, action, dimension, year] of [
+    ['Edit year', editAction, 'Edit Year (UTC)', '2001'], ['Capture year', captureAction, 'Capture Year', '2024'],
+  ]) {
+    await chooseChartView(times, view);
+    await clickChartAction(times, action);
+    const explorer = chartCard(fresh, `Total Edit Time by ${dimension}`);
+    await clickChartAction(explorer, 'Show underlying data table');
+    const data = fresh.getByRole('table', { name: 'Underlying data', exact: true });
+    const measured = data.locator('tbody tr').filter({ has: fresh.getByText(year, { exact: true }) });
+    await measured.getByText('1m 30s', { exact: true }).waitFor({ timeout: 10000 });
+    await fresh.goBack();
+  }
+  await fresh.goto(new URL('#/develop?d=1948-01-01..1948-12-31', fresh.url()).href);
+  await chooseChartView(times, 'Edit year');
+  await times.getByText('No recorded gaps between eligible tool actions.', { exact: true }).waitFor();
+  assert.equal(await times.getByRole('button', { name: editAction, exact: true }).count(), 0);
+  await chooseChartView(times, 'Capture year');
+  await times.getByText('No edit time estimates for dated photos.', { exact: true }).waitFor();
+  assert.equal(await times.getByRole('button', { name: captureAction, exact: true }).count(), 0);
   await fresh.close();
   const modernRows = tableFromIPC(readParquet(bytes).intoIPCStream());
   const beforeEditYear = modernRows.select(modernRows.schema.fields.map(field => field.name).filter(name =>
@@ -844,9 +865,11 @@ test('a read-only Lightroom catalog survives import, cache restore and snapshot 
   const legacyTimes = chartCard(beforeEditYearPage, 'Estimated Edit Time');
   await selectedChartView(legacyTimes, 'Capture year').waitFor();
   await legacyTimes.locator('.chart-host canvas').first().waitFor();
+  assert.ok(await legacyTimes.getByRole('button', { name: captureAction, exact: true }).isEnabled());
   await chooseChartView(legacyTimes, 'Edit year');
   await legacyTimes.getByRole('status').getByText('Reimport the Lightroom catalog to add estimates by edit year.').waitFor();
   assert.equal(await legacyTimes.locator('.chart-host').count(), 0);
+  assert.equal(await legacyTimes.getByRole('button', { name: editAction, exact: true }).count(), 0);
   await chooseChartView(legacyTimes, 'Table');
   await legacyTimes.getByRole('table', { name: 'Edit time by capture year' }).getByRole('rowheader', { name: '2024' }).waitFor();
   await beforeEditYearPage.close();

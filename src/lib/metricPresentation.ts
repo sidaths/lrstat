@@ -46,6 +46,7 @@ export function activityUnit(type: ActivityType, media: MediaFilter, count?: num
 }
 
 export function countUnit(config: Context, media: MediaFilter) {
+  if (config.xDim === 'edit_year') return 'photos';
   if (isActivityMetric(config.metric)) return activityUnit(eventType(config.metric), media);
   if (config.metric === 'median_file_size_mb') return 'source files';
   if (config.metric === 'total_video_minutes') return membershipUnit(config) ?? 'videos';
@@ -193,13 +194,13 @@ export function captureMeasurementUnavailable(metric: MetricKey): string | undef
   if (METRIC_DEFINITIONS[metric]?.kind === 'per_day') return 'No matching entries have a valid capture date';
 }
 
-export function editTimeNote(config: Pick<ExplorerChartConfig, 'chartType' | 'metric' | 'yMetric'>) {
+export function editTimeNote(config: Pick<ExplorerChartConfig, 'chartType' | 'metric' | 'xDim' | 'yMetric'>) {
   const metrics = [config.metric, config.chartType === 'scatter' ? config.yMetric ?? 'count' : 'count'].filter(isEditTimeMetric);
   if (!metrics.length) return;
   const standard = !metrics.includes('median_edit_seconds_60') && !metrics.includes('median_edit_seconds_300');
   const estimate = standard ? `Estimated from gaps up to ${STANDARD_EDIT_GAP_SECONDS / 60} min`
     : 'Estimated from Develop history';
-  return `${estimate} · Capture dates`;
+  return config.xDim === 'edit_year' ? `${estimate} · Date filters apply to capture dates` : `${estimate} · Capture dates`;
 }
 
 export function populationValue(row: Counts) {
@@ -220,6 +221,10 @@ export function populationDetail(config: Context, row: Counts, media: MediaFilte
     const excluded = row.negative_delay_count ?? 0;
     const qualifier = excluded > 0 ? ` · ${excluded.toLocaleString()} excluded (export before capture)` : '';
     return `${populationValue(row)} ${activityUnit('captures', media, row.row_count)} with a valid delay${qualifier}`;
+  }
+  if (config.xDim === 'edit_year') {
+    const photos = activityUnit('captures', 'photos', row.row_count);
+    return `${row.row_count.toLocaleString()} ${photos} with an estimate`;
   }
   const measured = row.eligible_count !== undefined;
   // A perfect rate for a single shot is otherwise indistinguishable from

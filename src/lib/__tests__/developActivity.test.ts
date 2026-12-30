@@ -5,12 +5,17 @@ import { createPhotoArrowAccumulator } from '../../workers/photoArrow';
 import type { DevelopHistoryFields, DevelopHistoryToolCount } from '../../workers/photoSchema';
 import { createDefaultCleanupRules } from '../defaultCleanupRules';
 import { developToolUseFromActivity, topDevelopToolUse } from '../developActivity';
+import { EDIT_YEAR_UNAVAILABLE } from '../editYearQuery';
 import { DEFAULT_EXPLORER_CONFIG } from '../explorerOptions';
 import { createDefaultFilters } from '../sqlQueryBuilder';
 import { openAnalyticsCatalog } from './analyticsHarness';
 import { createAnalyticsCatalog } from './fixtures/analyticsCatalog';
 
 const defaults = createDefaultFilters();
+const captureYearChart: ExplorerChartConfig = {
+  ...DEFAULT_EXPLORER_CONFIG, chartType: 'bar', xDim: 'year', breakdownDim: 'none', metric: 'total_edit_seconds',
+};
+const editYearChart: ExplorerChartConfig = { ...captureYearChart, xDim: 'edit_year' };
 
 function history(
   counts: DevelopHistoryToolCount[], seconds60: number | null = null,
@@ -140,6 +145,28 @@ describe('recorded Develop activity', () => {
     expect(await catalog.engine.queryEditTimeCutoffs({ ...defaults, media: 'videos' })).toBeNull();
   });
 
+  it('opens the same duration bars in Explorer and filters stills by their capture dates', async () => {
+    const { engine } = catalog;
+    const activity = (await engine.queryDevelopActivity(defaults))!;
+    const captureRows = await engine.queryExplorer(captureYearChart, defaults);
+    expect(captureRows.map(row => [row.x_val, row.metric_val, row.eligible_count, row.row_count])).toEqual(
+      activity.years.map(({ year, total, measured, matching }) => [String(year), total, measured, matching]),
+    );
+    const filtered = { ...defaults, media: 'all', dateFrom: '2022-01-01', dateTo: '2022-12-31' } as const;
+    const editRows = await engine.queryExplorer(editYearChart, filtered);
+    const matching = (await engine.queryDevelopActivity(filtered))!;
+    expect(editRows.map(row => [row.x_val, row.metric_val, row.eligible_count, row.row_count])).toEqual(
+      matching.editYears!.map(({ year, total, measured }) => [String(year), total, measured, measured]),
+    );
+    expect(editRows.map(row => row.x_val)).toEqual(['2024', '2025']);
+    expect(await engine.queryExplorer(editYearChart, { ...defaults, media: 'videos' })).toEqual([]);
+    expect(await engine.queryExplorer(editYearChart, { ...defaults, years: [2024] })).toEqual([]);
+    const editTable = { ...editYearChart, chartType: 'table', sortOrder: 'metric_desc' } as const;
+    const table = await engine.queryExplorerPage(editTable, filtered, 0, { filters: { metric: '> 8' } });
+    expect(table).toEqual({ rows: [editRows[1]], totalRows: 1 });
+    expect(await engine.queryExplorer({ ...editYearChart, sortOrder: 'dim_desc' }, filtered)).toEqual([...editRows].reverse());
+  });
+
   it('reproduces the annual median, total and coverage in a Photos only Explorer table', async () => {
     const { engine } = catalog;
     const config: ExplorerChartConfig = {
@@ -194,6 +221,8 @@ describe('recorded Develop activity', () => {
       expect(await engine.queryDevelopActivity(defaults)).toMatchObject({ matching: 1, covered: 1, editYears: null,
         years: [{ year: 2022, total: 10, median: 10 }], tools: [{ year: 2022, tool: 'crop', outsideBatches: 1 }],
       });
+      await expect(engine.queryExplorer(editYearChart, defaults)).rejects.toThrow(EDIT_YEAR_UNAVAILABLE);
+      expect(await engine.queryExplorer(captureYearChart, defaults)).toMatchObject([{ x_val: '2022', metric_val: 10 }]);
       expect(await engine.queryEditTimeCutoffs(defaults)).toMatchObject({ matching: 1, covered: 1 });
       await engine.loadFromArrowIPC(incomplete, createDefaultCleanupRules());
       expect(await engine.queryDevelopActivity(defaults)).toMatchObject({ matching: 1, covered: 1 });
@@ -208,6 +237,14 @@ describe('recorded Develop activity', () => {
       expect(await engine.queryDevelopActivity(defaults)).toMatchObject({
         years: [{ year: 2022, total: 20 }], editYears: null,
       });
+      await expect(engine.queryExplorer(editYearChart, defaults)).rejects.toThrow(EDIT_YEAR_UNAVAILABLE);
+      await expect(engine.queryExplorerPage({ ...editYearChart, chartType: 'table' }, defaults, 0, {
+        filters: { category: '2030' }, sort: { column: 'category', direction: 'descending' },
+      })).rejects.toThrow(EDIT_YEAR_UNAVAILABLE);
+      const entirelyUnallocated = createPhotoArrowAccumulator();
+      entirelyUnallocated.append({ ...original, ...fields, develop_history_edit_years: null });
+      await engine.loadFromArrowIPC(entirelyUnallocated.finish(), createDefaultCleanupRules());
+      await expect(engine.queryExplorer(editYearChart, defaults)).rejects.toThrow(EDIT_YEAR_UNAVAILABLE);
       await engine.loadFromArrowIPC(withHistory, createDefaultCleanupRules());
       expect(await engine.queryDevelopActivity(defaults)).toMatchObject({ matching: 1, covered: 1,
         editYears: [{ year: 2025, measured: 1, total: 10, median: 10 }],

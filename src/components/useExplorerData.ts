@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { DEFAULT_TABLE_QUERY, type ChartTableQuery } from '../lib/chartTable';
 import type { DevelopToolUse } from '../lib/developActivity';
 import { duckdbEngine, type ExplorerRow, type HeatmapGrid } from '../lib/duckdbEngine';
+import { EDIT_YEAR_UNAVAILABLE } from '../lib/editYearQuery';
 import { canLimitExplorerCategories, chartIssue, stackScales, usesSeparateExplorerCategoryLimit } from '../lib/explorerRules';
 import { displayMetricConfig, stackShareRows } from '../lib/metricPresentation';
 import { isCountMetric } from '../lib/metrics';
@@ -110,7 +111,9 @@ export function useExplorerData(view: ExplorerChartConfig, filters: GlobalFilter
           if (!cancelled) setResult({ config, filters, rows });
         }
       } catch (err) {
-        const error = failureMessage ?? (err instanceof Error && err.message ? err.message : 'Unable to load chart data');
+        const message = err instanceof Error ? err.message : '';
+        const error = config.xDim === 'edit_year' && message.includes(EDIT_YEAR_UNAVAILABLE)
+          ? EDIT_YEAR_UNAVAILABLE : failureMessage ?? (message || 'Unable to load chart data');
         if (!cancelled) setResult({ config, filters, error });
       }
     }

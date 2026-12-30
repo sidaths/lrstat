@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   CHART_TYPES,
   CROP_METRICS,
+  DEFAULT_EXPLORER_CONFIG,
   DEVELOP_METRIC_GROUPS,
   dimensionGroups,
   DIMENSION_GROUPS,
@@ -19,7 +20,7 @@ import {
   PRESETS_PER_PAGE,
   shufflePresets,
 } from '../explorerPresets';
-import { chartIssue, editExplorer, metricIssue } from '../explorerRules';
+import { chartIssue, editExplorer, metricIssue, supportsEditYear, validCalendarBreakdown } from '../explorerRules';
 import { editExplorerChartType, explorerChartTypeGroups, explorerSubject, selectExplorerSubject } from '../explorerSubjects';
 import { isEditTimeMetric } from '../metrics';
 import { selectChartView } from '../chartViews';
@@ -330,7 +331,7 @@ describe('explorerPresets', () => {
       expect(warning).toBe(false);
       expect(explorerPanelKey(state.explorer)).toBe(explorerPanelKey(chart));
       const dimensions = dimensionGroups(DIMENSION_GROUPS, metric, true).flatMap(group => group.options);
-      expect(dimensions.find(option => option.value === 'year')?.label).toBe('Year');
+      expect(dimensions.find(option => option.value === 'year')?.label).toBe('Capture Year');
       expect(dimensions.some(option => option.value === 'develop_tool')).toBe(false);
       const calendar = editExplorerChartType(chart, 'calendar');
       expect(calendar.calendarMetric).toBe('develop');
@@ -338,6 +339,34 @@ describe('explorerPresets', () => {
     }
     const toolAxis = editExplorer(source, { chartType: 'bar', xDim: 'develop_tool' });
     expect(editExplorer(toolAxis, { metric: 'total_edit_seconds' })).toMatchObject({ xDim: 'year', breakdownDim: 'none' });
+  });
+
+  it('builds and restores an edit-year chart with a compatible metric and primary axis', () => {
+    const capture = { ...DEFAULT_EXPLORER_CONFIG, chartType: 'bar', metric: 'total_edit_seconds' } as const;
+    const options = dimensionGroups(DIMENSION_GROUPS, capture.metric, true, supportsEditYear(capture))
+      .flatMap(group => group.options);
+    expect(options.find(option => option.value === 'edit_year')?.label).toBe('Edit Year (UTC)');
+    const chart = editExplorer(capture, { xDim: 'edit_year' });
+    expect(chart).toMatchObject({ xDim: 'edit_year', breakdownDim: 'none' });
+    expect(chartIssue(chart)).toBeNull();
+    expect(validCalendarBreakdown('develop', 'edit_year')).toBe(false);
+    expect(chartIssue({ ...chart, metric: 'develop_actions' })).toMatch('Choose Total Edit Time');
+    expect(chartIssue({ ...chart, breakdownDim: 'camera' })).toMatch('one total per year');
+    expect(chartIssue({ ...capture, breakdownDim: 'edit_year' })).toMatch('primary dimension');
+    expect(editExplorer(chart, { metric: 'avg_edit_seconds' })).toMatchObject({ xDim: 'year', metric: 'avg_edit_seconds' });
+    expect(editExplorerChartType(chart, 'line')).toMatchObject({ xDim: 'edit_year', chartType: 'line' });
+    expect(explorerChartTypeGroups(chart).flatMap(group => group.options).map(option => option.value))
+      .toEqual(expect.arrayContaining(['bar', 'line', 'area', 'table']));
+    expect(explorerChartTypeGroups(chart).flatMap(group => group.options).some(({ value }) => value === 'heatmap')).toBe(false);
+    const hash = formatHash({ ...createNavigation(), tab: 'explorer', explorer: chart });
+    const { state, warning } = parseUrlState(hash);
+    expect(warning).toBe(false);
+    expect(explorerPanelKey(state.explorer)).toBe(explorerPanelKey(chart));
+    const heatmap = parseUrlState('#/explorer?e.type=heatmap&e.y=edit_year&e.m=total_edit_seconds');
+    expect(chartIssue(heatmap.state.explorer)).toMatch('primary dimension');
+    const calendar = parseUrlState('#/explorer?e.type=calendar&e.activity=develop&e.by.develop=edit_year');
+    expect(calendar.warning).toBe(true);
+    expect(calendar.state.explorer.calendarBreakdowns?.develop).toBeUndefined();
   });
 
   it('opens the same flag preset on a matching named view in Captures and Develop', () => {

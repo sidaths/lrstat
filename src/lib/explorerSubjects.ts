@@ -35,7 +35,9 @@ export function explorerChartTypeGroups(config: ExplorerChartConfig) {
     ...group,
     options: group.options.filter(({ value }) =>
       value === 'develop-tool-table' ? subject === 'develop'
-        : value === config.chartType || !metricIssue({ chartType: value }, metric)),
+        : value === config.chartType || !metricIssue({
+          chartType: value, ...(config.xDim === 'edit_year' && { xDim: config.xDim }),
+        }, metric)),
   }));
 }
 

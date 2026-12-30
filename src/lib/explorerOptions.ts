@@ -119,6 +119,13 @@ export const DIMENSION_GROUPS: SelectOptionGroup<DimensionKey>[] = [
     ],
   },
   {
+    id: 'edit-dates', label: 'Edit Dates',
+    options: [{
+      value: 'edit_year', label: 'Edit Year (UTC)', keywords: ['annual', 'timeline'],
+      description: 'Group each estimated gap by the UTC year of its later action',
+    }],
+  },
+  {
     id: 'camera',
     label: 'Camera & Sensor',
     options: [
@@ -457,7 +464,7 @@ export function hasAlphabeticOrder(dimension: DimensionKey | 'none'): boolean {
 
 function dimensionLabels(dimension: DimensionKey | 'none') {
   if (hasAlphabeticOrder(dimension)) return ['Alphabetic A–Z', 'Alphabetic Z–A'];
-  if (dimension === 'year' || dimension === 'capture_year' || dimension === 'year_month' ||
+  if (dimension === 'year' || dimension === 'capture_year' || dimension === 'edit_year' || dimension === 'year_month' ||
       dimension === 'capture_date' || dimension === 'last_export_month' || dimension === 'last_export_date') {
     return ['Oldest first', 'Newest first'];
   }
@@ -517,15 +524,16 @@ export const DIMENSION_LABELS = new Map<DimensionKey, string>(
 
 export function dimensionLabel(dim: DimensionKey, metric: MetricKey): string {
   if (dim === 'shoot_name' && isEditTimeMetric(metric)) return 'Shoot';
+  if (dim === 'year' && isEditTimeMetric(metric)) return 'Capture Year';
   const label = DIMENSION_LABELS.get(dim) ?? dim;
   if (!isActivityMetric(metric) || !['year', 'year_month', 'month', 'day_of_week', 'hour'].includes(dim)) return label;
   return `${ACTIVITIES[eventType(metric)].axis} ${label} (UTC)`;
 }
 
 export function dimensionGroups<T extends DimensionKey | 'none'>(
-  groups: SelectOptionGroup<T>[], metric: MetricKey, hasTools: boolean,
+  groups: SelectOptionGroup<T>[], metric: MetricKey, hasTools: boolean, showEditYear = false,
 ): SelectOptionGroup<T>[] {
-  return groups.map(group => {
+  return groups.filter(group => group.id !== 'edit-dates' || showEditYear).map(group => {
     if (group.id === 'photo-dates') {
       return isActivityMetric(metric) ? group : { ...group, options: group.options.filter(o => o.value !== 'capture_year') };
     }

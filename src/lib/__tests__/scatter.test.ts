@@ -149,6 +149,10 @@ describe('Explorer scatter', () => {
           expect(chartIssue({ ...CROP_SCATTER_CONFIG, xDim })).toMatch(/Develop Actions/);
           continue;
         }
+        if (xDim === 'edit_year') {
+          expect(chartIssue({ ...CROP_SCATTER_CONFIG, xDim })).toMatch(/group by Edit Year/);
+          continue;
+        }
         const rows = await catalog.engine.queryExplorer({
           ...CROP_SCATTER_CONFIG, xDim, metric: 'count', yMetric: 'avg_iso',
           scatterRank: undefined, minGroupSize: 1, topN: 2, sortOrder: 'dim_asc', hideUnknown: false,

@@ -1249,7 +1249,12 @@ test('Explorer ranks shoots by total edit time from a preset or custom setup and
   await toolPicker(page).waitFor({ state: 'hidden' });
   assert.equal(params().get('y'), '2020');
   const dimension = button(page, 'Primary Dimension');
-  assert.equal((await dimension.innerText()).trim(), 'Year');
+  assert.equal((await dimension.innerText()).trim(), 'Capture Year');
+  await choose('Primary Dimension', 'Edit Year (UTC)');
+  assert.equal(params().get('e.x'), 'edit_year');
+  assert.equal(params().get('y'), '2020');
+  await choose('Primary Dimension', 'Capture Year');
+  await preview.getByRole('heading', { name: 'Total Edit Time by Capture Year', exact: true }).waitFor();
   await choose('Chart Type', 'Bar (Horizontal)');
   await choose('Primary Dimension', 'Shoot / Trip Folder');
   await button(page.getByRole('group', { name: 'Category limit mode' }), 'Top N').click();

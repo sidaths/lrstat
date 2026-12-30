@@ -23,6 +23,7 @@ export function supportsExposureAverageRounding(
 
 export function tableColumnMetricIssue(config: Grouping, metric: MetricKey): string | null {
   if (config.chartType !== 'table') return 'Choose Data Table to customize columns.';
+  if (config.xDim === 'edit_year') return 'Edit Year uses one total per year.';
   if (!Object.hasOwn(METRIC_DEFINITIONS, metric)) return 'Choose a supported metric.';
   if (isActivityMetric(metric) || config.xDim === 'develop_tool' || config.breakdownDim === 'develop_tool') {
     return 'Recorded events use a separate single-metric table.';

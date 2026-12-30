@@ -29,6 +29,21 @@ it('preserves a saved v5 Custom Board, including an empty board', () => {
   expect(parseWorkspaceImport(JSON.stringify(stored), createDefaultWorkspace())).toEqual(stored);
 });
 
+it('restores and imports an edit-year chart while keeping incompatible axes repairable', () => {
+  const stored = workspaceWithLegacyDashboard();
+  const [year, heatmap] = stored.dashboards[0].charts;
+  year.config = {
+    ...year.config, chartType: 'bar', xDim: 'edit_year', metric: 'total_edit_seconds', breakdownDim: 'none',
+  };
+  heatmap.config = { ...year.config, chartType: 'heatmap', xDim: 'year', yDim: 'edit_year' };
+  for (const workspace of [restoreWorkspace(stored), parseWorkspaceImport(JSON.stringify(stored), createDefaultWorkspace())]) {
+    const [restoredYear, restoredHeatmap] = workspace.dashboards[0].charts;
+    expect(restoredYear.config).toEqual(year.config);
+    expect(chartIssue(restoredYear.config)).toBeNull();
+    expect(chartIssue(restoredHeatmap.config)).toMatch('primary dimension');
+  }
+});
+
 it('round-trips saved selections with private labels, date sets and an antimeridian area', () => {
   const query = 'y=2019,2022-2024&cam.exclude=Camera%2C+Inc.&shoot=Home%2Bpark&bbox=-5,12,178,-176&none=lens';
   const filters = readSelectionFilters(query)!;

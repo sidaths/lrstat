@@ -1,6 +1,7 @@
 import type { DimensionKey, GlobalFilters } from '../types/photo';
 import { isDevelopToolUseDimension } from './developToolUseDimensions';
 import { developToolLabel } from './developToolLabels';
+import { completeEditYearAllocation, editYearAllocations, EDIT_YEARS_COLUMN } from './editYearQuery';
 import { hasAlphabeticOrder } from './explorerOptions';
 import { STANDARD_EDIT_GAP_SECONDS } from './metrics';
 import { buildFromWithUnnest, buildWhereClause, filteredPhotoSource, getDimensionSpec } from './sqlQueryBuilder';
@@ -8,7 +9,6 @@ import { buildFromWithUnnest, buildWhereClause, filteredPhotoSource, getDimensio
 const CUTOFFS = [60, STANDARD_EDIT_GAP_SECONDS, 300] as const;
 const DURATION_COLUMNS = CUTOFFS.map(cutoff => `develop_history_seconds_${cutoff}`);
 const STANDARD_DURATION_COLUMN = `develop_history_seconds_${STANDARD_EDIT_GAP_SECONDS}`;
-const EDIT_YEARS_COLUMN = 'develop_history_edit_years';
 const TOOL_LIMIT = 6;
 const PHOTO_TOOL_COUNTS_SQL = `
   COUNT(DISTINCT id) FILTER (WHERE entry.individual_count > 0) AS outsideBatches,
@@ -24,10 +24,6 @@ export function hasEditTimeCutoffs(columns: ReadonlySet<string>): boolean {
 
 export function hasDevelopHistory(columns: ReadonlySet<string>): boolean {
   return columns.has(STANDARD_DURATION_COLUMN) && hasDevelopToolHistory(columns);
-}
-
-export function hasEditTimeByYear(columns: ReadonlySet<string>): boolean {
-  return columns.has(EDIT_YEARS_COLUMN);
 }
 
 interface PhotoCoverage {
@@ -160,16 +156,9 @@ export function buildDevelopActivityQuery(filters: GlobalFilters, includeEditYea
     GROUP BY year, entry.tool
     ${includeEditYears ? `
     UNION ALL BY NAME
-    SELECT 'edit_year' AS kind, year, ${editTimeAggregates('seconds')}
-    FROM (
-      SELECT id, entry.edit_year AS year, SUM(entry.seconds) AS seconds
-      FROM (
-        SELECT id, UNNEST(${EDIT_YEARS_COLUMN}) AS entry FROM matching WHERE edit_seconds > 0
-      )
-      WHERE entry.edit_year BETWEEN 2001 AND 9999 AND isfinite(entry.seconds) AND entry.seconds > 0
-      GROUP BY id, entry.edit_year
-    )
-    GROUP BY year` : ''}
+    SELECT 'edit_year' AS kind, edit_year AS year, ${editTimeAggregates('seconds')}
+    FROM (${editYearAllocations('matching')})
+    GROUP BY edit_year` : ''}
   `;
 }
 
@@ -191,10 +180,7 @@ export function collectDevelopActivity(rows: readonly DevelopActivityRow[], incl
   }] : []).sort((a, b) => a.year - b.year);
   const expectedTotal = summary?.total ?? 0;
   const allocatedTotal = editYears.reduce((sum, year) => sum + year.total, 0);
-  // The year allocations cover the same gaps as the standard total. A
-  // discrepancy indicates incomplete data, allowing for summation order.
-  const completeEditYears = includeEditYears && Number.isFinite(expectedTotal) &&
-    Math.abs(allocatedTotal - expectedTotal) <= Math.max(1e-6, expectedTotal * 1e-12);
+  const completeEditYears = includeEditYears && completeEditYearAllocation(expectedTotal, allocatedTotal);
   return {
     matching: summary?.matching ?? 0,
     covered: summary?.covered ?? 0,

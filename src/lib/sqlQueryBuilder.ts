@@ -1,6 +1,7 @@
 import { parseChartNumber, type ChartTableQuery } from './chartTable';
 import {
   canLimitExplorerCategories,
+  chartIssue,
   explorerLimitTarget,
   isCullingRateStack,
   MAX_GROUP_SIZE,
@@ -34,6 +35,7 @@ import { AI_MASK_BITS, SAVED_MASK_TYPES } from './savedMaskTypes';
 import { SAVED_DEVELOP_COLUMNS, SAVED_DEVELOP_TOOLS } from './savedDevelopTools';
 import { parseIsoDate, resolveDatePreset } from './dateFilters';
 import { DEVELOP_KPIS } from './developKpis';
+import { editYearSource } from './editYearQuery';
 import { hasAlphabeticOrder } from './explorerOptions';
 import { medianAxis } from './medianRules';
 import { validTableColumns } from './tableColumns';
@@ -844,6 +846,8 @@ export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val', activity 
   switch (dim) {
     case 'capture_year':
       return getDimensionSpec('year', alias);
+    case 'edit_year':
+      return { selectExpr: 'edit_year::VARCHAR', orderExpr: `TRY_CAST(${alias} AS INTEGER)` };
     case 'capture_date':
       return {
         selectExpr: 'capture_date::VARCHAR',
@@ -1631,6 +1635,10 @@ export function buildExplorerQuery(
   pageIndex?: number,
   hasActivityHours = true,
 ): string {
+  if (config.xDim === 'edit_year' || config.breakdownDim === 'edit_year') {
+    const problem = chartIssue(config);
+    if (problem) throw new Error(problem);
+  }
   // Paging applies to the final groups, after ranking, percentages and
   // running totals. Omitting the page gives CSV exactly the same ordering.
   const paged = pageIndex !== undefined;
@@ -1662,7 +1670,8 @@ export function buildExplorerQuery(
   const exportDelay = config.metric === 'median_first_export_days';
   // With video and photo metrics side by side, keep every matching capture
   // group. The video aggregate itself only reads measured video durations.
-  const source = supplementalDelay ? buildFirstExportDelaySource(filteredPhotoSource(filters), hasActivityHours)
+  const source = config.xDim === 'edit_year' ? editYearSource(filteredPhotoSource(filters))
+    : supplementalDelay ? buildFirstExportDelaySource(filteredPhotoSource(filters), hasActivityHours)
     : additionalMetrics.length > 0 && config.metric === 'total_video_minutes' ? filteredPhotoSource(filters)
       : explorerSource(filters, config.metric, breakdown ? [config.xDim, breakdown] : [config.xDim],
       tools, config.activityRange, breakdown === 'develop_tool', hasActivityHours);
@@ -2236,6 +2245,9 @@ function heatmapSource(
   developTool?: string | readonly string[],
   range?: ActivityDateRange,
 ) {
+  if (xDim === 'edit_year' || yDim === 'edit_year') {
+    throw new Error('Choose a bar, line, area or data table to group by Edit Year.');
+  }
   const tools = typeof developTool === 'string' ? [developTool] : developTool ?? [];
   const source = explorerSource(filters, metric, [xDim, yDim], tools, range);
   const activity = isActivityMetric(metric);
