@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import type { ChartColumn } from '../../lib/chartTable';
 import type { DevelopTiming } from '../../lib/developActivity';
 import { duckdbEngine } from '../../lib/duckdbEngine';
@@ -11,6 +12,7 @@ import './DevelopActivityCards.css';
 const loadCutoffs = (filters: DashboardProps['filters']) => duckdbEngine.queryEditTimeCutoffs(filters);
 
 export function EditTimeCutoffTable({ filters }: Pick<DashboardProps, 'filters'>) {
+  const noteId = useId();
   const photos = filters.media !== 'videos';
   const { data, loading, failed } = useDashboardQuery(filters, loadCutoffs, photos);
   const message = !photos ? 'Edit time estimates cover still photos.'
@@ -44,19 +46,23 @@ export function EditTimeCutoffTable({ filters }: Pick<DashboardProps, 'filters'>
   ];
 
   return (
-    <ChartTable className="chart-table-sticky-group" label="Estimated Edit Time"
-      caption={`Each photo’s estimate sums gaps between eligible Develop actions up to the maximum shown. ` +
-        `LRStat uses ${STANDARD_EDIT_GAP_SECONDS} s by default. Gaps can include idle time.`}
-      rows={timing} columns={columns}
-      renderRow={({ cutoff, total, median, measured }) => (
-        <tr key={cutoff}>
-          <th scope="row">{cutoff} s</th>
-          <td className="num">{formatEditDuration(total)}</td>
-          <td className="num">{formatEditDuration(median)}</td>
-          <td className="num">{measured.toLocaleString()}</td>
-          <td className="num">{(matching - measured).toLocaleString()}</td>
-        </tr>
-      )}
-    />
+    <>
+      <p className="card-subtitle" id={noteId}>
+        Each photo’s estimate sums gaps between eligible Develop actions up to the maximum shown.
+        LRStat uses {STANDARD_EDIT_GAP_SECONDS} s by default. Gaps can include idle time.
+      </p>
+      <ChartTable className="chart-table-sticky-group" label="Estimated Edit Time" descriptionId={noteId}
+        rows={timing} columns={columns}
+        renderRow={({ cutoff, total, median, measured }) => (
+          <tr key={cutoff}>
+            <th scope="row">{cutoff} s</th>
+            <td className="num">{formatEditDuration(total)}</td>
+            <td className="num">{formatEditDuration(median)}</td>
+            <td className="num">{measured.toLocaleString()}</td>
+            <td className="num">{(matching - measured).toLocaleString()}</td>
+          </tr>
+        )}
+      />
+    </>
   );
 }

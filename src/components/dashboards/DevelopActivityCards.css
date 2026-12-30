@@ -2,13 +2,6 @@
   max-block-size: 300px;
 }
 
-:is(.develop-activity-card, .edit-time-cutoff-panel) caption {
-  padding: 8px 12px;
-  color: var(--text-secondary);
-  font-weight: 600;
-  text-align: start;
-}
-
 .develop-activity-card .card-subtitle strong {
   color: var(--text-primary);
 }

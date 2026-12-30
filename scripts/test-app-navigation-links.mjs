@@ -185,13 +185,13 @@ async function readTableHeadingLayout(table) {
       const buttons = [...head.querySelectorAll('.chart-table-header-actions button')]
         .map(button => button.getBoundingClientRect());
       const numeric = head.classList.contains('num');
+      const bounds = head.getBoundingClientRect();
       return {
         alignment: Math.abs(numeric ? label.right - cell.right : label.left - cell.left),
-        labelTop: label.top, controlsTop: buttons[0].top, controlsShareRow: buttons[0].top === buttons[1].top,
-        gap: numeric ? label.left - buttons[1].right : buttons[0].left - label.right,
-        overlappingControls: numeric
-          ? buttons[0].left < head.getBoundingClientRect().left
-          : buttons[1].right > head.getBoundingClientRect().right,
+        controlsAlignment: Math.abs(numeric ? label.right - buttons[1].right : label.left - buttons[0].left),
+        labelTop: label.top, labelBottom: label.bottom, controlsTop: buttons[0].top,
+        controlsShareRow: buttons[0].top === buttons[1].top,
+        overlappingControls: buttons[0].left < bounds.left || buttons[1].right > bounds.right,
       };
     });
   });
@@ -214,10 +214,9 @@ for (const [subject, dimension, count] of [['Lens', 'Lens', 19], ['Camera', 'Cam
       await chart.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       const layout = await readTableHeadingLayout(table);
       assert.ok(layout.every(column => column.alignment < 1), JSON.stringify({ width, layout }));
-      assert.ok(layout.every(column => column.controlsShareRow), JSON.stringify({ width, layout }));
-      if (width === 1440) assert.ok(layout.every(column => column.gap >= 0 && column.gap < 16), JSON.stringify(layout));
-      else assert.ok(layout.every(({ labelTop, controlsTop }) => labelTop === layout[0].labelTop &&
-        controlsTop === layout[0].controlsTop && controlsTop > labelTop), JSON.stringify(layout));
+      assert.ok(layout.every(column => column.controlsAlignment < 1 && column.controlsShareRow &&
+        column.labelTop === layout[0].labelTop && column.controlsTop === layout[0].controlsTop &&
+        column.controlsTop >= column.labelBottom && !column.overlappingControls), JSON.stringify({ width, layout }));
     };
 
     await selectedChartView(chart, 'Use Dates').waitFor();
@@ -2381,9 +2380,19 @@ test('ISO percentile tables show all three readings together on phones', async t
       const limit = scroller.getBoundingClientRect().left + scroller.clientLeft + scroller.clientWidth;
       const headers = [...table.querySelectorAll('thead th')].slice(1, 4);
       const cells = [...table.querySelectorAll('tbody tr:first-child td')].slice(1, 4);
-      return { right: Math.max(...[...headers, ...cells].map(cell => cell.getBoundingClientRect().right)), limit };
+      const buttons = [...table.querySelectorAll('thead button')].map(button => button.getBoundingClientRect());
+      const readings = [...headers, ...cells].map(cell => cell.getBoundingClientRect());
+      return {
+        right: Math.max(...[...readings, ...buttons].map(rect => rect.right)),
+        limit,
+        readingsPresent: headers.length === 3 && cells.length === 3 &&
+          readings.every(rect => rect.width > 0 && rect.height > 0),
+        controlsUsable: buttons.length === 8 && buttons.every(button => button.width >= 28 && button.height >= 36),
+      };
     });
+    assert.ok(layout.readingsPresent, `Missing percentile headings or values at ${width}px`);
     assert.ok(layout.right <= layout.limit + 1, `Percentiles clipped at ${width}px: ${JSON.stringify(layout)}`);
+    assert.ok(layout.controlsUsable, `Sort or filter target too small at ${width}px`);
   };
   const preview = previewChart(page);
   await preview.getByRole('heading', { name: 'Median ISO (P10–P90) by Camera Model — Underlying Data' }).waitFor();

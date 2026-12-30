@@ -601,12 +601,14 @@ test('Develop keeps both tables half width and opens the annual edit time table 
   await chooseChartView(time, 'Table', { keyboard: true });
   await selectedChartView(time, 'Table').waitFor();
   const yearly = time.getByRole('table', { name: 'Edit time by capture year', exact: true });
-  await yearly.getByText('Edit time by capture year', { exact: true }).waitFor();
+  await yearly.waitFor();
+  assert.equal(await yearly.locator('caption').count(), 0);
   await time.locator('.card-subtitle strong').filter({ hasText: /median per measured photo/ }).waitFor();
   await time.getByText(/Gaps up to 120 s can include idle time/).waitFor();
   assert.deepEqual(await Promise.all([position(tools), position(time)]), start);
   await chooseChartView(tools, 'Table', { keyboard: true });
-  await tools.getByRole('table', { name: 'Recorded Develop Tool Use by Capture Year' }).waitFor();
+  const toolTable = tools.getByRole('table', { name: 'Recorded Develop Tool Use by Capture Year' });
+  await toolTable.waitFor();
   assert.deepEqual(await Promise.all([position(tools), position(time)]), start);
   for (const owner of [tools, time]) await checkHeader(owner);
   assert.deepEqual(await yearly.getByRole('columnheader').evaluateAll(columns =>
@@ -618,10 +620,36 @@ test('Develop keeps both tables half width and opens the annual edit time table 
   const expected = (await readRows(yearly)).map(([year, median, total, coverage]) =>
     [year, median, total, coverage.replace(' / ', ' of ')]);
   assert.ok(expected.length > 0);
+  const headerBackground = async table => {
+    const columns = await table.getByRole('columnheader').evaluateAll(headers => headers.map(header => {
+      const style = getComputedStyle(header);
+      return { background: style.backgroundColor, border: style.borderInlineEndWidth };
+    }));
+    assert.ok(columns.every(column => column.background === columns[0].background));
+    assert.deepEqual(columns.map(column => column.border), columns.map((_, index) => index < columns.length - 1 ? '1px' : '0px'));
+    return columns[0].background;
+  };
+  for (const table of [yearly, toolTable]) {
+    await page.emulateMedia({ colorScheme: 'light' });
+    const light = await headerBackground(table);
+    await page.emulateMedia({ colorScheme: 'dark' });
+    assert.notEqual(await headerBackground(table), light);
+  }
   await resizeCharts(page, 320, 830);
   await checkHeader(time, { placement: 'below' });
   await yearly.getByText('Total edit time', { exact: true }).waitFor();
   assert.ok(await time.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+  assert.ok(await yearly.evaluate(table => {
+    const wrap = table.closest('.chart-table');
+    const header = table.tHead.rows[0].cells[0];
+    const rowHeader = table.tBodies[0].rows[0].cells[0];
+    const initialLeft = header.getBoundingClientRect().left;
+    wrap.scrollLeft = wrap.scrollWidth;
+    const sticky = wrap.scrollLeft > 0 && header.getBoundingClientRect().left === initialLeft &&
+      rowHeader.getBoundingClientRect().left === initialLeft;
+    wrap.scrollLeft = 0;
+    return sticky;
+  }), 'the capture year column stays in view when the table scrolls');
   const fullscreenButton = button(time, 'View Estimated Edit Time full screen');
   await fullscreenButton.press('Enter');
   const fullscreen = page.getByRole('dialog', { name: 'Estimated Edit Time' });
@@ -666,6 +694,16 @@ test('Overview keeps the edit time cutoff comparison in Data completeness across
   await chooseChartView(panel, 'Edit Time', { keyboard: true });
   await viewButton(panel, 'Edit Time').and(page.locator(':focus')).waitFor();
   await table.waitFor();
+  const note = panel.getByText('Each photo’s estimate sums gaps between eligible Develop actions up to the maximum shown. ' +
+    'LRStat uses 120 s by default. Gaps can include idle time.', { exact: true });
+  await note.waitFor();
+  assert.equal(await table.getAttribute('aria-describedby'), await note.getAttribute('id'));
+  assert.ok(await note.evaluate(el => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const { left, right } = el.closest('.card').getBoundingClientRect();
+    return !el.closest('.table-wrap') && [...range.getClientRects()].every(rect => rect.left >= left && rect.right <= right);
+  }), 'the full cutoff explanation is visible outside the scrolling table');
   assert.equal(hashParams(page).get('v.completeness'), 'edit-time');
   assert.equal(hashParams(page).get('d'), '2014-01-01..');
   const relevantQueries = (await queryNames()).filter(name => name === 'editTimeCutoffs' || name.startsWith('developHistory:'));

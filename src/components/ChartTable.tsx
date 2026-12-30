@@ -20,7 +20,7 @@ interface ChartTableProps<T> {
   rows: readonly T[];
   label: string;
   className?: string;
-  caption?: ReactNode;
+  descriptionId?: string;
   loading?: boolean;
   empty?: string;
   style?: CSSProperties;
@@ -30,7 +30,7 @@ interface ChartTableProps<T> {
 }
 
 export function ChartTable<T>({
-  columns, rows, label, className, caption, loading, empty = 'No matching data', style, paginate, page, renderRow,
+  columns, rows, label, className, descriptionId, loading, empty = 'No matching data', style, paginate, page, renderRow,
 }: ChartTableProps<T>) {
   const [localQuery, setLocalQuery] = useState(DEFAULT_TABLE_QUERY);
   const [localPage, setLocalPage] = useState({ rows, index: 0 });
@@ -140,8 +140,7 @@ export function ChartTable<T>({
       )}
       <div ref={wrap} className={`table-wrap explorer-table chart-table${className ? ` ${className}` : ''}`} role="region" aria-label={label}
         aria-busy={!!pending} tabIndex={0} style={style}>
-        <table className="data-table" aria-label={label}>
-          {caption && <caption>{caption}</caption>}
+        <table className="data-table" aria-label={label} aria-describedby={descriptionId}>
           <thead><tr>
             {columns.map(column => {
               const { id, label, numeric, shortLabel = label.replace(/^Average /, 'Avg ') } = column;

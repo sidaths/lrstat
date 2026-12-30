@@ -832,7 +832,7 @@ test('a read-only Lightroom catalog survives import, cache restore and snapshot 
   await measuredFilter.fill('1');
   await measuredFilter.press('Enter');
   assert.deepEqual(await years.locator('tbody td').allTextContents(), ['1m 30s', '1m 30s', '1 / 2']);
-  assert.equal(await years.locator('caption').textContent(), 'Edit time by capture year');
+  assert.equal(await years.locator('caption').count(), 0);
   await fresh.close();
   const modernRows = tableFromIPC(readParquet(bytes).intoIPCStream());
   const beforeEditYear = modernRows.select(modernRows.schema.fields.map(field => field.name).filter(name =>

@@ -49,7 +49,6 @@ const CAPTURE_TIME_COLUMNS: ChartColumn<CaptureYear>[] = [
 function EditTimeByYearTable({ activity }: { activity: DevelopActivity }) {
   return (
     <ChartTable className="chart-table-sticky-group" label="Edit time by capture year"
-      caption="Edit time by capture year"
       rows={activity.years} columns={CAPTURE_TIME_COLUMNS} empty="No photos with a capture year."
       renderRow={({ year, median, total, measured, matching }) => (
         <tr key={year}>
