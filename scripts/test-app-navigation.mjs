@@ -91,7 +91,9 @@ for (const [id, marker, tab, title] of [
     const preview = await readSeries(page.locator(`[data-slide="${id}"][data-active=true] .chart-host`));
     await page.getByRole('link', { name: /^Explore this example/ }).click();
     await active(page, tab);
-    const card = page.locator('section.card').filter({ has: page.getByRole('heading', { name: title }) });
+    const heading = page.getByRole('heading', { name: title });
+    await heading.and(page.locator(':focus')).waitFor();
+    const card = page.locator('section.card').filter({ has: heading });
     assert.deepEqual(await readSeries(card.locator('.chart-host')), preview);
   });
 }
@@ -102,6 +104,7 @@ test('the welcome clusters open Travel on all 3,008 geotagged photos', async t =
   await page.getByRole('button', { name: /Go to slide .*Where do my photos cluster/ }).click();
   await page.getByRole('link', { name: /Explore this example.*Where do my photos cluster/ }).click();
   await active(page, 'Travel & Map');
+  await page.getByRole('heading', { name: 'World Photo Coverage' }).and(page.locator(':focus')).waitFor();
   const params = new URLSearchParams(hash(page).split('?')[1]);
   assert.equal(params.has('country'), false);
   assert.equal(params.get('v.map'), 'gps');

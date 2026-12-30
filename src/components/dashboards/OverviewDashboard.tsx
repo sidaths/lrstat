@@ -317,7 +317,7 @@ export function OverviewDashboard({
 
       <div className="dashboard-grid">
         <EChartCard
-          className="col-12"
+          className="col-12 overview-yearly-chart"
           title={`${shotsLabel} per Year by ${yearBreakdown}`}
           subtitle={`${yearSubtitle} · click a bar to filter by year`}
           option={yearChart.option}

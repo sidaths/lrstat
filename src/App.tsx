@@ -70,6 +70,12 @@ const PerfDebugPanel = lazy(() =>
 );
 
 const LAST_DASHBOARD_KEY = 'lrstat:last-dashboard';
+const EXAMPLE_HEADINGS: Partial<Record<ActiveTab, string>> = {
+  overview: '.overview-yearly-chart .card-title',
+  travel: '.world-map-card .card-title',
+  develop: '.develop-feature-adoption-chart .card-title',
+  explorer: '.explorer-preview .card-title',
+};
 const ignoreDashboardError = () => { /* Dashboard controls show the failure next to the action. */ };
 
 export function App() {
@@ -191,15 +197,15 @@ export function App() {
 
   useEffect(() => {
     const activity = main.current;
-    if (!exampleLink || exampleFocused.current || !isSampleCatalog || !activity) return;
-    const selector = activeTab === 'explorer' ? '.explorer-preview .card-title' : '.dashboard-grid .card-title';
-    const observer = new MutationObserver(showChart);
-    function showChart() {
-      if (!activity || !focusChartHeading(activity.querySelector<HTMLElement>(selector))) return;
+    const selector = EXAMPLE_HEADINGS[activeTab];
+    if (!exampleLink || exampleFocused.current || !isSampleCatalog || !activity || !selector) return;
+    const showChart = () => {
+      if (!focusChartHeading(activity.querySelector<HTMLElement>(selector))) return;
       exampleFocused.current = true;
       observer.disconnect();
       try { sessionStorage.removeItem(EXAMPLE_LINK_KEY); } catch { /* Storage is optional for linked examples. */ }
-    }
+    };
+    const observer = new MutationObserver(showChart);
     observer.observe(activity, { childList: true, subtree: true });
     showChart();
     return () => observer.disconnect();

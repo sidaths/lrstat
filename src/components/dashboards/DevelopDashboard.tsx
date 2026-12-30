@@ -448,7 +448,7 @@ export function DevelopDashboard({
         />
 
         <EChartCard
-          className="col-12"
+          className="col-12 develop-feature-adoption-chart"
           title="Develop & AI Feature Adoption by Year"
           subtitle={`Annual count of ${mediaPlural} using each develop or AI feature, grouped by capture year. Click a year to filter.`}
           option={timelineOption}
