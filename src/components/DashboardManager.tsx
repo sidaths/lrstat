@@ -17,7 +17,7 @@ import { DashboardActionDialog } from './DashboardDestination';
 import { DASHBOARD_ICONS, DashboardIcon } from './DashboardIcon';
 import { DashboardSelect } from './DashboardSelect';
 import { FilterSelectionModal } from './FilterSelectionModal';
-import { useDashboardReorder } from './useDashboardReorder';
+import { useListReorder } from './useListReorder';
 import './DashboardManager.css';
 
 interface Props {
@@ -256,14 +256,17 @@ export function DashboardManager({ pages, dashboards, navigation, onUpdate, onOp
     if (page) void save(move, `Moved ${page.title}.`);
   }
 
-  const startReorder = useDashboardReorder({
+  const startReorder = useListReorder({
     list,
     dialog,
+    rowSurface: '.dashboard-manager-page',
     isBusy: () => pending.current,
-    onMove: async (move, position, total) => {
-      const page = pages.find(item => item.id === move.boardId);
-      if (!page) return false;
-      const saved = await save(move, `Moved ${page.title} to position ${position} of ${total}.`, true).catch(() => false);
+    onMove: async (from, to) => {
+      const page = pages[from];
+      const move: Move = {
+        type: 'move', boardId: page.id, relativeTo: pages[to].id, position: to > from ? 'after' : 'before',
+      };
+      const saved = await save(move, `Moved ${page.title} to position ${to + 1} of ${pages.length}.`, true).catch(() => false);
       if (!saved) setStatus(current => current ?? { message: 'Couldn’t reorder dashboards. Try again.', error: true });
       return saved;
     },
@@ -278,7 +281,7 @@ export function DashboardManager({ pages, dashboards, navigation, onUpdate, onOp
   const visibleActionLabel = firstChart ? 'Create & save' : actionLabel;
   const shortActionLabel = !firstChart && editor?.type === 'create' ? 'Create' : 'Save';
   const fields = (
-    <form className="dashboard-manager-form" onSubmit={event => { event.preventDefault(); void saveEditor(); }}>
+    <form className="dashboard-manager-form" data-reorder-detail onSubmit={event => { event.preventDefault(); void saveEditor(); }}>
       {editor?.type === 'create' && !firstChart && (
         <div className="form-group dashboard-template-field">
           <label htmlFor={formId + '-template'}>Start from</label>
@@ -348,7 +351,7 @@ export function DashboardManager({ pages, dashboards, navigation, onUpdate, onOp
         </button>
       </div>
       {editor?.type === 'create' && fields}
-      <ol className="dashboard-manager-list" ref={list} onPointerDown={startReorder}>
+      <ol className="dashboard-manager-list list-reorder" ref={list} onPointerDown={startReorder}>
         {pages.map((page, index) => {
           const { id, title, board } = page;
           const hidden = navigation.hidden.includes(id);
@@ -357,7 +360,7 @@ export function DashboardManager({ pages, dashboards, navigation, onUpdate, onOp
           return (
             <li key={id} className="dashboard-manager-row" data-dashboard-page={id}>
               <button type="button" className="btn btn-ghost dashboard-manager-grip"
-                aria-label={`Drag ${title} to reorder`} title={gripTitle} tabIndex={-1} disabled={gripDisabled}>
+                aria-label={`Drag ${title} to reorder`} title={gripTitle} tabIndex={-1} disabled={gripDisabled} data-reorder-grip>
                 <GripVertical size={16} aria-hidden="true" />
               </button>
               <button type="button" className="dashboard-manager-page" disabled={busy} onClick={() => onOpenDashboard(id)} title={`Open ${title}`}>
@@ -410,7 +413,7 @@ export function DashboardManager({ pages, dashboards, navigation, onUpdate, onOp
               </div>
               {editor?.type === 'edit' && editor.board.id === id && fields}
               {deleting?.id === id && (
-                <div className="dashboard-manager-confirm">
+                <div className="dashboard-manager-confirm" data-reorder-detail>
                   <p>Delete “{deleting.name}” and its {deleting.charts.length === 1 ? 'chart' : 'charts'}?</p>
                   <div className="dashboard-manager-form-actions">
                     <button type="button" className="btn btn-sm" disabled={busy} onClick={() => setDeleting(null)}>Cancel</button>

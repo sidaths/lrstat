@@ -646,7 +646,7 @@ test('dark touch layout wraps the form actions and keeps the picker and utilitie
   assert.equal(await cleanup.getAttribute('aria-current'), 'page');
 });
 
-const dragCopy = dialog => dialog.locator('.dashboard-manager-drag-copy');
+const dragCopy = dialog => dialog.locator('.list-reorder-copy');
 const orderedRows = list => list.locator('[data-dashboard-page]').evaluateAll(rows => rows.map(el => el.dataset.dashboardPage));
 const center = box => ({ x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) });
 
