@@ -32,6 +32,7 @@ export const lanes = [
     'test-selection-comparison.mjs',
     'test-storage.mjs',
     'test-chart-toolbar.mjs',
+    'test-welcome-examples.mjs',
   ],
 ];
 

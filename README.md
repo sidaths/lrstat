@@ -86,14 +86,9 @@ sample and shows 532 photos without replacing your cached catalog. Dashboards,
 saved filters and cleanup rules created while you use the sample are saved
 in this browser, unless you are working in a temporary recovery session.
 
-On the welcome screen, **Explore this example** opens the current chart
-with its sample filters applied and focuses the result. Use Back to return
-to the same preview and pause setting. Use the arrow keys within the slide
-markers to select a preview. Both world maps open Travel & Map in the
-matching mode. In Clusters, zooming regroups the photos. The full camera
-history opens **Overview** and the editing timeline opens **Develop & AI**.
-The other eight charts open in Chart Explorer, including the two-camera
-comparison. **Try Sample Catalog** opens your Home dashboard from the welcome page.
+On the welcome screen, use **Choose a chart question** below the preview to select one of 15 sample questions. The carousel scrolls past each question along the shorter route to your selection. Use the buttons on either side of the picker, the arrow keys on the preview track, or swipe to move one question at a time. Choosing a question or inspecting the preview pauses rotation until three minutes have passed without interaction. Rotation waits while the question picker is open or the preview is offscreen. **Pause auto-advance** keeps rotation paused until you choose **Resume auto-advance**. With reduced motion, choosing a question changes it immediately and auto-advance is disabled.
+
+**Explore this example** opens that preview with its sample filters and selected measure, then focuses the result. Use Back to return to the same preview, measures and pause setting. Both maps open Travel & Map in the matching mode. In Clusters, zooming regroups the photos. The full camera history opens **Overview**, and the editing timeline opens **Develop & AI**. **Try Sample Catalog** opens your Home dashboard.
 
 A regular link carries settings and uses the catalog open in the recipient's tab.
 If the browser has no catalog, import one to continue from the bookmark.

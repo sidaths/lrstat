@@ -70,10 +70,14 @@ async function localPage(t, { hasTouch = false, deviceScaleFactor = 1 } = {}) {
   return { page, count, button, paths, blocked, unavailable };
 }
 
-const showcaseOrder = ['hour', 'isoByHour', 'yearCamera', 'countries', 'clusters', 'picks',
-  'ratings', 'develop', 'denoise', 'locations', 'cameras', 'focal'];
 const showcaseSlide = (page, id) => page.locator(`.carousel-slide[data-slide="${id}"]`);
-const showcaseMarker = (page, id) => page.locator('.carousel-marker').nth(showcaseOrder.indexOf(id));
+const showcasePicker = page => page.getByRole('combobox', { name: 'Choose a chart question' });
+async function showcaseOrder(page) {
+  const picker = showcasePicker(page);
+  await picker.waitFor();
+  return picker.locator('option').evaluateAll(options => options.map(option => option.value));
+}
+const chooseShowcase = (page, id) => showcasePicker(page).selectOption(id);
 const sampleRequests = paths => [...paths].filter(path =>
   [controlsPath, analyticsPath, sqlPath, wrapperPath].includes(path) || /duckdb|\/sample\.lrstat$/.test(path));
 
@@ -275,7 +279,7 @@ test('a failed Parquet request releases the worker and allows retry without relo
   assert.deepEqual(blocked, []);
 });
 
-test('the welcome carousel renders the current chart and both cyclic neighbours', async t => {
+test('the question picker shows every preview and only mounts the active chart and its neighbours', async t => {
   const { page, button, paths, blocked } = await localPage(t, { hasTouch: true });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.clock.install();
@@ -283,85 +287,111 @@ test('the welcome carousel renders the current chart and both cyclic neighbours'
   await page.goto(origin);
   const track = page.getByRole('group', { name: 'Chart slides' });
   const slots = track.locator('.carousel-slide');
-  async function checkControls(wrapped) {
-    const [prev, next, pause, example] = await Promise.all([
-      button('Previous chart'), button('Next chart'), button('Pause auto-advance'),
+  const picker = showcasePicker(page);
+  const order = await showcaseOrder(page);
+  assert.deepEqual(await picker.locator('option').evaluateAll(options =>
+    options.map(option => [option.value, option.label])), [
+    ['hour', 'Shooting hours'],
+    ['picks', 'Picks at 50 mm'],
+    ['denoise', 'AI Denoise'],
+    ['exports', 'Exports by camera'],
+    ['countries', 'Country map'],
+    ['clusters', 'GPS clusters'],
+    ['keywords', 'Keywords on picks'],
+    ['yearCamera', 'Camera use by year'],
+    ['lenses', 'Lens use vs pick rate'],
+    ['focal', 'Focal lengths'],
+    ['isoByHour', 'ISO by hour'],
+    ['develop', 'Develop & AI by year'],
+    ['edits', 'Photos, edits & exports'],
+    ['first', 'Time to first export'],
+    ['batch', 'Batch adjustments'],
+  ]);
+  assert.deepEqual(await slots.evaluateAll(slides => slides.map(slide => slide.dataset.slide)), order);
+  assert.equal(await page.getByRole('button', { name: /auto-advance/ }).count(), 0);
+
+  async function checkControls(width) {
+    const [chooser, chart, prev, next, example] = await Promise.all([
+      picker, track, button('Previous chart'), button('Next chart'),
       page.getByRole('link', { name: /^Explore this example/ }),
     ].map(control => control.boundingBox()));
-    assert.equal(prev.y, next.y);
-    assert.equal(pause.y, next.y);
-    const rows = await page.locator('.carousel-marker').evaluateAll(markers =>
-      new Set(markers.map(el => el.offsetTop)).size);
-    assert.equal(rows, 1, 'all slide markers should stay on one row');
-    if (wrapped) {
-      assert.ok(example.y >= pause.y + pause.height);
-    } else {
-      assert.equal(example.y, pause.y);
-      assert.equal(pause.x - next.x - next.width, example.x - pause.x - pause.width);
-    }
+    assert.ok(Math.abs(prev.y + prev.height / 2 - next.y - next.height / 2) < 1);
+    assert.ok(chooser.y >= chart.y + chart.height);
+    assert.ok(prev.x + prev.width < chooser.x && chooser.x + chooser.width < next.x);
+    assert.ok([chooser, prev, next, example].every(box => box.x >= 0 && box.x + box.width <= width));
+    const pickerLayout = await picker.evaluate(el => {
+      const css = getComputedStyle(el);
+      const canvas = document.createElement('canvas');
+      const context = canvas.getContext('2d');
+      context.font = `${css.fontWeight} ${css.fontSize} ${css.fontFamily}`;
+      const longest = Math.max(...[...el.options].map(option => context.measureText(option.label).width));
+      const available = el.clientWidth - parseFloat(css.paddingInlineStart) - parseFloat(css.paddingInlineEnd);
+      const caret = el.parentElement.querySelector('.carousel-question-caret');
+      return {
+        longest, available, appearance: css.appearance,
+        caretClicks: getComputedStyle(caret).pointerEvents,
+      };
+    });
+    assert.equal(pickerLayout.appearance, 'none');
+    assert.equal(pickerLayout.caretClicks, 'none');
+    assert.ok(pickerLayout.longest <= pickerLayout.available, JSON.stringify({ width, ...pickerLayout }));
   }
   async function checkSlide(id) {
     const current = showcaseSlide(page, id);
-    await current.locator('canvas').first().waitFor();
+    await current.locator('canvas, .carousel-chart-wrap table').first().waitFor();
     assert.equal(await current.getAttribute('data-active'), 'true');
-    const index = showcaseOrder.indexOf(id);
-    const count = showcaseOrder.length;
-    assert.equal(await current.getAttribute('aria-label'), `${index + 1} of ${count}`);
-    assert.equal(await showcaseMarker(page, id).getAttribute('aria-current'), 'true');
+    const index = order.indexOf(id);
+    const count = order.length;
+    const title = await current.locator('h4').innerText();
+    assert.equal(await current.getAttribute('aria-label'), `${index + 1} of ${count}: ${title}`);
+    assert.equal(await picker.inputValue(), id);
     const mounted = await slots.evaluateAll(slides =>
-      slides.filter(slide => slide.querySelector('.chart-host, .gps-map-loading'))
-        .map(slide => slide.getAttribute('data-slide')));
-    assert.deepEqual(mounted.sort(), [showcaseOrder[(index + count - 1) % count], id,
-      showcaseOrder[(index + 1) % count]].sort());
+      slides.filter(slide => slide.querySelector('.chart-host, .gps-map-loading, .carousel-chart-wrap table'))
+        .map(slide => slide.dataset.slide));
+    assert.deepEqual(mounted.sort(), [order[(index + count - 1) % count], id, order[(index + 1) % count]].sort());
     const offset = await current.evaluate(el => {
       const track = el.parentElement.getBoundingClientRect();
       const slide = el.getBoundingClientRect();
       return Math.abs(slide.left + slide.right - track.left - track.right);
     });
     assert.ok(offset < 4, 'active slide should stay centred');
-    const title = await current.locator('h4').innerText();
     const example = page.getByRole('link', { name: 'Explore this example: ' + title, exact: true });
     const href = await example.getAttribute('href');
     const tabs = { yearCamera: 'overview', develop: 'develop', countries: 'travel', clusters: 'travel' };
     assert.ok(href.startsWith(`#/${tabs[id] ?? 'explorer'}?sample=1`));
-    await page.waitForFunction(name => window.__lrstatPerf.getReport().spans
-      .some(span => span.name === 'chart:setOption:' + name), title);
+    if (await current.locator('canvas').count()) {
+      await page.waitForFunction(name => window.__lrstatPerf.getReport().spans
+        .some(span => span.name === 'chart:setOption:' + name), title);
+    }
   }
+
   await checkSlide('hour');
-  await checkControls(false);
-  assert.deepEqual(await slots.evaluateAll(slides => slides.map(el => el.getAttribute('data-slide'))),
-    showcaseOrder);
-  assert.equal(await page.locator('.carousel-marker').count(), showcaseOrder.length);
   assert.equal(await track.evaluate(el => el.getAnimations().length), 0);
   await page.clock.fastForward(5000);
   await checkSlide('hour');
-  // With an even number of slots, the opposite card wraps to the left.
-  await showcaseMarker(page, 'ratings').click();
-  await checkSlide('ratings');
-  await showcaseMarker(page, 'hour').click();
-  await checkSlide('hour');
   await track.press('ArrowLeft');
-  await checkSlide('focal');
+  await checkSlide(order.at(-1));
   await button('Next chart').click();
   await checkSlide('hour');
-  for (const id of showcaseOrder.slice(1, -1)) {
-    await showcaseMarker(page, id).click();
+  // Jump across unmounted slides, then exercise every named question.
+  for (const id of [order[Math.floor(order.length / 2)], ...order.slice(1)]) {
+    await chooseShowcase(page, id);
     await checkSlide(id);
   }
   await button('Previous chart').click();
-  await checkSlide('locations');
+  await checkSlide(order.at(-2));
   await track.press('ArrowRight');
-  await checkSlide('cameras');
-  await page.setViewportSize({ width: 390, height: 800 });
-  await page.waitForFunction(activeSlideIsCentred, 2.5);
-  await checkSlide('cameras');
-  await checkControls(true);
-  await showcaseMarker(page, 'ratings').tap();
-  await checkSlide('ratings');
-  for (const width of [320, 375, 400, 430, 476]) {
+  await checkSlide(order.at(-1));
+  for (const width of [320, 375, 400, 430, 476, 1200]) {
     await page.setViewportSize({ width, height: 800 });
-    await checkControls(true);
+    await page.waitForFunction(activeSlideIsCentred, 3);
+    await checkControls(width);
   }
+  await checkSlide(order.at(-1));
+  assert.equal(await page.locator('.carousel-position').count(), 0);
+  await page.emulateMedia({ forcedColors: 'active' });
+  assert.notEqual(await picker.evaluate(el => getComputedStyle(el).appearance), 'none');
+  assert.equal(await page.locator('.carousel-question-caret').isVisible(), false);
   assert.deepEqual(sampleRequests(paths), []);
   assert.deepEqual(blocked, []);
 });
@@ -623,7 +653,7 @@ test('keyboard users can inspect the Canon and Sony focal medians without loadin
   const { page, paths } = await localPage(t);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto(origin);
-  await showcaseMarker(page, 'focal').click();
+  await chooseShowcase(page, 'focal');
   const slide = showcaseSlide(page, 'focal');
   const chart = slide.locator('.chart-host');
   await chart.locator('canvas').first().waitFor();
@@ -688,7 +718,8 @@ async function autoplayPage(t) {
 
 test('welcome autoplay freezes the drift on the live chart and resumes from that position', async t => {
   const { page, active, track, pointAt, advanceTo } = await autoplayPage(t);
-  const label = active.getByText('Paused', { exact: true });
+  const label = page.getByRole('img', { name: 'Preview paused' });
+  const [, second, third] = await showcaseOrder(page);
   const drift = await page.waitForFunction(() => {
     const [animation] = document.querySelector('.carousel-track').getAnimations();
     return animation?.playState === 'running' && !animation.pending && animation;
@@ -706,8 +737,15 @@ test('welcome autoplay freezes the drift on the live chart and resumes from that
   // Keep the same speed bounds even when Chrome skips a few frames.
   const distance = (start.left - moving.left) * 650 / (moving.frame - start.frame);
   assert.ok(distance > 1 && distance < 15, 'the active slide should drift slowly left');
+  const chartBox = await active.locator('.carousel-chart-wrap').boundingBox();
   await pointAt(active.locator('.carousel-chart-wrap'));
   await label.waitFor({ timeout: 1500 });
+  const badgeBox = await label.boundingBox();
+  assert.ok(badgeBox.y + badgeBox.height < chartBox.y);
+  assert.equal(await label.evaluate(el => Boolean(el.closest('.carousel-slide[data-active=true]'))), true);
+  const pausedChart = await active.locator('.carousel-chart-wrap').boundingBox();
+  assert.equal(pausedChart.y, chartBox.y);
+  assert.equal(pausedChart.height, chartBox.height);
   await page.waitForFunction(drift => drift.playState === 'paused' && !drift.pending, drift);
   const stopped = await sample();
   // The page timeline advances while this animation stays frozen.
@@ -720,26 +758,420 @@ test('welcome autoplay freezes the drift on the live chart and resumes from that
   await label.waitFor({ state: 'hidden' });
   await waitForMovement(stopped.time);
   assert.ok((await sample()).left < stopped.left - 1, 'leaving the chart must continue the same drift');
-  await advanceTo('isoByHour');
+  await advanceTo(second);
 
   const chart = await active.locator('.carousel-chart-wrap').boundingBox();
   await page.mouse.move(chart.x - 100, chart.y + chart.height / 2);
   assert.equal(await page.locator('.carousel-slide[data-active=false]:hover').count(), 1);
-  await advanceTo('yearCamera');
+  await advanceTo(third);
 });
 
-test('welcome autoplay continues with focus on the track or controls unless manually paused', async t => {
+test('welcome autoplay waits offscreen and pauses during focus or after a manual choice', async t => {
   const { page, button, active, track, advanceTo } = await autoplayPage(t);
+  const order = await showcaseOrder(page);
+  const playState = expected => page.waitForFunction(state => {
+    const [animation] = document.querySelector('.carousel-track').getAnimations();
+    return animation?.playState === state && !animation.pending;
+  }, expected);
+  const originalViewport = page.viewportSize();
+  await page.setViewportSize({ width: originalViewport.width, height: 260 });
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await playState('paused');
+  assert.equal(await active.getAttribute('data-slide'), 'hour');
+  await page.setViewportSize(originalViewport);
+  await track.evaluate(el => el.scrollIntoView({ block: 'center' }));
+  await playState('running');
+
+  const explore = page.getByRole('link', { name: /^Explore this example/ });
+  await explore.focus();
+  await playState('paused');
   await track.focus();
-  await advanceTo('isoByHour');
-  await button('Next chart').click();
-  await advanceTo('countries');
+  await playState('running');
+  await advanceTo(order[1]);
+
+  const picker = showcasePicker(page);
+  await picker.focus();
+  await playState('paused');
+  await chooseShowcase(page, order[2]);
+  await track.focus();
+  await playState('paused');
+  assert.equal(await active.getAttribute('data-slide'), order[2]);
+  assert.equal(await button('Pause auto-advance').getAttribute('aria-pressed'), 'false');
   await button('Pause auto-advance').click();
-  await page.mouse.move(1, 1);
-  await active.getByText('Paused', { exact: true }).waitFor({ timeout: 1500 });
-  assert.equal(await track.evaluate(el => el.getAnimations()[0].playState), 'paused');
   await button('Resume auto-advance').click();
-  await advanceTo('clusters');
+  await advanceTo(order[3]);
+
+  await button('Next chart').click();
+  await playState('paused');
+  assert.equal(await active.getAttribute('data-slide'), order[4]);
+  await button('Pause auto-advance').click();
+  await button('Resume auto-advance').click();
+  await advanceTo(order[5]);
+  await button('Pause auto-advance').click();
+  await playState('paused');
+});
+
+async function idleCarousel(t) {
+  const { page, button } = await localPage(t);
+  const time = new Date('2026-01-01T12:00Z');
+  await page.clock.install({ time });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto(origin);
+  const track = page.getByRole('group', { name: 'Chart slides' });
+  await showcaseSlide(page, 'hour').locator('canvas').waitFor();
+  await track.evaluate(el => el.scrollIntoView({ block: 'center' }));
+  const playState = expected => page.waitForFunction(state => {
+    const [animation] = document.querySelector('.carousel-track').getAnimations();
+    return animation?.playState === state && !animation.pending;
+  }, expected);
+  await playState('running');
+  await page.clock.pauseAt(new Date(time.getTime() + 60_000));
+  const settle = (duration = 500) => page.clock.runFor(duration);
+  return { page, button, track, playState, settle };
+}
+
+test('welcome resumes after three idle minutes following a choice and resets on real input', async t => {
+  const { page, button, track, playState, settle } = await idleCarousel(t);
+  await chooseShowcase(page, 'batch');
+  await settle();
+  await playState('paused');
+  await page.clock.fastForward(179_000);
+  await playState('paused');
+  await track.press('Shift');
+  await page.clock.fastForward(179_000);
+  await playState('paused');
+  await page.clock.fastForward(1_050);
+  await playState('running');
+  assert.equal(await button('Pause auto-advance').getAttribute('aria-pressed'), 'false');
+  assert.equal(await showcasePicker(page).inputValue(), 'batch');
+});
+
+test('welcome preserves keyboard focus when autoplay resumes after idle time', async t => {
+  const { page, track, playState, settle } = await idleCarousel(t);
+  const order = await showcaseOrder(page);
+  const picker = showcasePicker(page);
+  const focused = locator => locator.evaluate(el => el === document.activeElement);
+
+  async function advanceTo(id) {
+    await track.evaluate(el => new Promise(resolve => {
+      const [drift] = el.getAnimations();
+      drift.addEventListener('finish', () => resolve(), { once: true });
+      drift.finish();
+    }));
+    await settle();
+    assertCarouselSettled(await readCarouselFrame(track), id, order);
+    await playState('running');
+  }
+
+  await chooseShowcase(page, 'batch');
+  await settle();
+  const measure = showcaseSlide(page, 'batch').getByRole('checkbox', { name: 'Include likely batches' });
+  await measure.evaluate(el => el.focus({ preventScroll: true }));
+  await page.clock.fastForward(179_000);
+  await playState('paused');
+  assert.equal(await focused(measure), true);
+  await page.clock.fastForward(1_050);
+  await playState('running');
+  await advanceTo('hour');
+  assert.equal(await focused(track), true, 'Focus should leave the outgoing chart for the carousel track');
+
+  await picker.focus();
+  await playState('paused');
+  await page.clock.fastForward(180_050);
+  await playState('running');
+  await advanceTo('picks');
+  assert.equal(await focused(picker), true);
+
+  const sample = page.getByRole('button', { name: 'Try Sample Catalog', exact: true });
+  await sample.evaluate(el => el.focus({ preventScroll: true }));
+  await advanceTo('denoise');
+  assert.equal(await focused(sample), true);
+});
+
+test('welcome resumes under a stationary pointer and pauses again on movement', async t => {
+  const { page, playState } = await idleCarousel(t);
+  const label = page.getByRole('img', { name: 'Preview paused' });
+  const { x, y, width, height } = await showcaseSlide(page, 'hour').locator('.carousel-chart-wrap').boundingBox();
+  const inside = [x + width / 2, y + height / 2];
+  await page.mouse.move(...inside);
+  await playState('paused');
+  await label.waitFor();
+  await page.clock.fastForward(179_000);
+  await page.mouse.move(inside[0] + 4, inside[1]);
+  await page.clock.fastForward(179_000);
+  await playState('paused');
+  await page.clock.fastForward(1_050);
+  await playState('running');
+  await label.waitFor({ state: 'hidden' });
+  await page.mouse.move(inside[0] + 8, inside[1]);
+  await playState('paused');
+});
+
+test('welcome drops an idle hold offscreen and still respects reduced motion', async t => {
+  const { page, button, track, playState, settle } = await idleCarousel(t);
+  await chooseShowcase(page, 'batch');
+  await settle();
+  await playState('paused');
+  const original = page.viewportSize();
+  await page.setViewportSize({ width: original.width, height: 260 });
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.clock.fastForward(181_000);
+  await playState('paused');
+  assert.equal(await showcasePicker(page).inputValue(), 'batch');
+
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await button('Pause auto-advance').waitFor({ state: 'hidden' });
+  await page.setViewportSize(original);
+  await track.evaluate(el => el.scrollIntoView({ block: 'center' }));
+  await page.clock.fastForward(5_000);
+  assert.equal(await track.evaluate(el => el.getAnimations().length), 0);
+  assert.equal(await showcasePicker(page).inputValue(), 'batch');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await playState('running');
+});
+
+test('the welcome pause button latches during a temporary hold and resumes explicitly', async t => {
+  const { page, button, track, playState } = await idleCarousel(t);
+  // Native scrollend can schedule further frames after a virtual clock step.
+  // Let the clock run during navigation and fast-forward only the idle hold.
+  await page.clock.resume();
+  async function settleOn(id) {
+    await page.waitForFunction(expected => {
+      const track = document.querySelector('.carousel-track');
+      const slide = track.querySelector('[data-active=true]');
+      if (slide?.dataset.slide !== expected || track.style.scrollSnapType || track.style.overflowX) return false;
+      const viewport = track.getBoundingClientRect();
+      const card = slide.getBoundingClientRect();
+      return Math.abs((card.left + card.right - viewport.left - viewport.right) / 2) < 3;
+    }, id, { timeout: 3000 });
+  }
+
+  // Activate the in-card control without scrolling the carousel.
+  async function activate(control) {
+    await control.evaluate(el => el.focus({ preventScroll: true }));
+    await control.and(page.locator(':focus')).waitFor();
+    await page.keyboard.press('Enter');
+  }
+
+  await chooseShowcase(page, 'exports');
+  await settleOn('exports');
+  await playState('paused');
+  await activate(button('Pause auto-advance'));
+  assert.equal(await button('Resume auto-advance').getAttribute('aria-pressed'), 'true');
+  const measure = showcaseSlide(page, 'exports').getByRole('group', { name: 'Camera export measure' });
+  const rate = measure.getByRole('button', { name: 'Export rate' });
+  await activate(rate);
+  assert.equal(await rate.getAttribute('aria-pressed'), 'true');
+
+  await chooseShowcase(page, 'batch');
+  await settleOn('batch');
+  await track.evaluate(el => el.focus({ preventScroll: true }));
+  await page.clock.fastForward(181_000);
+  await playState('paused');
+  assert.equal(await button('Resume auto-advance').getAttribute('aria-pressed'), 'true');
+  await activate(button('Resume auto-advance'));
+  await playState('running');
+  assert.equal(await button('Pause auto-advance').getAttribute('aria-pressed'), 'false');
+});
+
+test('welcome waits to resume while its native question picker is open', async t => {
+  const { page, playState } = await idleCarousel(t);
+  const picker = showcasePicker(page);
+  await picker.focus();
+  await playState('paused');
+
+  // Native picker open/close is browser chrome and is not stable under the
+  // test clock. Simulate only that signal while testing the app's idle deadline.
+  const close = await picker.evaluateHandle(el => {
+    const matches = el.matches.bind(el);
+    el.matches = selector => selector === ':open' || matches(selector);
+    return () => { delete el.matches; };
+  });
+  try {
+    await page.clock.fastForward(181_000);
+    await playState('paused');
+    await close.evaluate(restore => restore());
+    await page.clock.fastForward(600);
+    await playState('running');
+    assert.equal(await picker.evaluate(el => el === document.activeElement), true);
+  } finally {
+    await close.evaluate(restore => restore());
+    await close.dispose();
+  }
+});
+
+test('swiping a preview on a phone selects the next question and pauses rotation', async t => {
+  const { page, button } = await localPage(t, { hasTouch: true });
+  await page.setViewportSize({ width: 390, height: 720 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto(origin);
+  const track = page.getByRole('group', { name: 'Chart slides' });
+  const [, next] = await showcaseOrder(page);
+  await track.evaluate(el => el.scrollIntoView({ block: 'center' }));
+  const header = track.locator('[data-active=true] .carousel-slide-header');
+  const { y } = await header.boundingBox();
+  const session = await page.context().newCDPSession(page);
+  try {
+    await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 340, y: y + 10 }] });
+    for (let x = 300; x >= 60; x -= 40) {
+      await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y + 10 }] });
+    }
+    await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  } finally {
+    await session.detach();
+  }
+  await showcaseSlide(page, next).and(track.locator('[data-active=true]')).waitFor();
+  await page.getByRole('img', { name: 'Preview paused' }).waitFor();
+  assert.equal(await button('Pause auto-advance').getAttribute('aria-pressed'), 'false');
+  assert.equal(await showcasePicker(page).inputValue(), next);
+});
+
+async function readCarouselFrame(track) {
+  return track.evaluate(el => {
+    const bounds = el.getBoundingClientRect();
+    const cards = [...el.querySelectorAll('.carousel-slide')].map(slide => {
+      const rect = slide.getBoundingClientRect();
+      const plot = slide.querySelector('canvas, .carousel-chart-wrap table');
+      return {
+        id: slide.dataset.slide,
+        position: (rect.left + rect.right - bounds.left - bounds.right) / 2,
+        shown: rect.left < bounds.right - 12 && rect.right > bounds.left + 12,
+        mounted: Boolean(plot),
+        preserved: plot?.dataset.testOriginalChart === 'true',
+      };
+    });
+    const visible = cards.filter(card => card.shown).sort((a, b) => a.position - b.position);
+    return {
+      moving: el.style.scrollSnapType === 'none',
+      active: el.querySelector('[data-active=true]').dataset.slide,
+      nearest: visible.reduce((a, b) => Math.abs(a.position) < Math.abs(b.position) ? a : b).id,
+      mounted: cards.filter(card => card.mounted).map(card => card.id).sort(),
+      visible,
+    };
+  });
+}
+
+async function rollingTour(t, width) {
+  const { page, button, paths } = await localPage(t);
+  const start = new Date('2026-01-01T12:00Z');
+  await page.clock.install({ time: start });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.setViewportSize({ width, height: 820 });
+  await page.goto(origin);
+  const track = page.getByRole('group', { name: 'Chart slides' });
+  await showcaseSlide(page, 'hour').locator('canvas').waitFor();
+  await button('Pause auto-advance').click();
+  await page.clock.pauseAt(new Date(start.getTime() + 60_000));
+  return { page, track, paths, order: await showcaseOrder(page) };
+}
+
+function assertRealNeighbours(frame, order) {
+  assert.ok(frame.visible.every(card => card.mounted), JSON.stringify(frame.visible));
+  for (let i = 1; i < frame.visible.length; i++) {
+    const prev = order.indexOf(frame.visible[i - 1].id);
+    assert.equal(frame.visible[i].id, order[(prev + 1) % order.length]);
+  }
+}
+
+function assertCarouselSettled(frame, id, order) {
+  assert.equal(frame.active, id);
+  assert.equal(frame.moving, false);
+  assert.ok(Math.abs(frame.visible.find(card => card.id === id).position) < 3);
+  assertRealNeighbours(frame, order);
+  const index = order.indexOf(id);
+  assert.deepEqual(frame.mounted, [order[(index - 1 + order.length) % order.length], id,
+    order[(index + 1) % order.length]].sort());
+}
+
+for (const width of [320, 1280]) {
+  test(`the longest picker route rolls through the real intervening charts at ${width}px`, async t => {
+    const { page, track, paths, order } = await rollingTour(t, width);
+    await track.evaluate(el => {
+      el.querySelectorAll('canvas, .carousel-chart-wrap table').forEach(plot => { plot.dataset.testOriginalChart = 'true'; });
+    });
+    const before = await readCarouselFrame(track);
+    await chooseShowcase(page, 'yearCamera');
+    await Promise.all(['countries', 'clusters'].map(id => showcaseSlide(page, id).locator('canvas').first().waitFor()));
+
+    const start = await readCarouselFrame(track);
+    assert.ok(start.moving);
+    assert.deepEqual(start.mounted, ['batch', ...order.slice(0, 9)].sort());
+    assert.deepEqual(start.visible.map(card => card.id), before.visible.map(card => card.id));
+    for (const card of before.visible) {
+      const current = start.visible.find(item => item.id === card.id);
+      assert.ok(current.preserved && Math.abs(current.position - card.position) < 3, JSON.stringify({ card, current }));
+    }
+
+    const centered = [start.nearest];
+    let previous = start;
+    for (let frame = 0; frame < 20; frame++) {
+      await page.clock.runFor(64);
+      const current = await readCarouselFrame(track);
+      assertRealNeighbours(current, order);
+      if (previous.nearest !== current.nearest) centered.push(current.nearest);
+      // Fixtures sample adjacent frames in the move, including the reanchor
+      // at the destination. The common panels should keep moving left.
+      for (const card of current.visible) {
+        const prior = previous.visible.find(item => item.id === card.id);
+        if (prior) assert.ok(card.position <= prior.position + 3, JSON.stringify({ card, prior }));
+      }
+      previous = current;
+    }
+    assert.deepEqual(centered, order.slice(0, 8));
+    assertCarouselSettled(previous, 'yearCamera', order);
+    assert.equal([...paths].filter(path => path.includes('countries-110m')).length, 1);
+    assert.deepEqual(sampleRequests(paths), []);
+  });
+}
+
+test('retargeting a roll across the seam leaves the visible charts in place', async t => {
+  const { page, track, paths, order } = await rollingTour(t, 1280);
+  await chooseShowcase(page, 'focal');
+  const start = await readCarouselFrame(track);
+  assert.ok(start.moving);
+  assert.deepEqual(start.mounted, ['picks', 'hour', ...order.slice(8)].sort());
+  assertRealNeighbours(start, order);
+  await page.clock.runFor(420);
+  const before = await readCarouselFrame(track);
+  assert.ok(before.moving && before.nearest !== 'hour' && before.nearest !== 'focal');
+  assertRealNeighbours(before, order);
+  await track.evaluate(el => {
+    el.querySelectorAll('canvas, .carousel-chart-wrap table').forEach(plot => { plot.dataset.testOriginalChart = 'true'; });
+  });
+
+  await chooseShowcase(page, 'picks');
+  const reversed = await readCarouselFrame(track);
+  assert.ok(reversed.moving);
+  assert.equal(reversed.nearest, before.nearest);
+  assert.deepEqual(reversed.visible.map(card => card.id), before.visible.map(card => card.id));
+  for (const card of before.visible) {
+    const current = reversed.visible.find(item => item.id === card.id);
+    assert.ok(current.preserved && Math.abs(current.position - card.position) < 3);
+  }
+  const centered = [reversed.nearest];
+  for (let frame = 0; frame < 16; frame++) {
+    await page.clock.runFor(64);
+    const current = await readCarouselFrame(track);
+    assertRealNeighbours(current, order);
+    if (centered.at(-1) !== current.nearest) centered.push(current.nearest);
+  }
+  const from = order.indexOf(reversed.nearest);
+  assert.deepEqual(centered, [...order.slice(from), 'hour', 'picks']);
+  assertCarouselSettled(await readCarouselFrame(track), 'picks', order);
+
+  await track.press('ArrowRight');
+  await page.clock.runFor(500);
+  assertCarouselSettled(await readCarouselFrame(track), 'denoise', order);
+
+  await chooseShowcase(page, 'edits');
+  await page.clock.runFor(100);
+  assert.equal((await readCarouselFrame(track)).moving, true);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.getByRole('button', { name: 'Resume auto-advance' }).waitFor({ state: 'hidden' });
+  await page.clock.runFor(64);
+  assertCarouselSettled(await readCarouselFrame(track), 'edits', order);
+  assert.deepEqual([...paths].filter(path => path.includes('countries-')), []);
+  assert.deepEqual(sampleRequests(paths), []);
 });
 
 test('rapid arrow presses keep the visible charts mounted during a transition', async t => {
@@ -748,6 +1180,7 @@ test('rapid arrow presses keep the visible charts mounted during a transition', 
   await page.goto(origin);
   const track = page.locator('.carousel-track');
   await track.locator('canvas').first().waitFor();
+  const order = await showcaseOrder(page);
   await button('Pause auto-advance').click();
   await track.focus();
   await page.clock.pauseAt(new Date('2026-01-01T12:01Z'));
@@ -757,13 +1190,14 @@ test('rapid arrow presses keep the visible charts mounted during a transition', 
     const empty = await track.locator('.carousel-slide').evaluateAll(slides =>
       slides.filter(el => {
         const rect = el.getBoundingClientRect();
-        return rect.right > 50 && rect.left < innerWidth - 50 && !el.querySelector('canvas');
+        return rect.right > 50 && rect.left < innerWidth - 50 &&
+          !el.querySelector('canvas, .carousel-chart-wrap table');
       }).map(el => el.getAttribute('data-slide')));
     assert.deepEqual(empty, []);
   }
   await page.clock.runFor(500);
-  assert.equal(await showcaseSlide(page, 'cameras').getAttribute('data-active'), 'true');
-  assert.equal(await track.locator('.carousel-slide:has(canvas)').count(), 3);
+  assert.equal(await showcaseSlide(page, order.at(-2)).getAttribute('data-active'), 'true');
+  assert.equal(await track.locator('.carousel-slide:has(:is(canvas, .carousel-chart-wrap table))').count(), 3);
 });
 
 test('a cold link to Explorer loads the calendar renderer and exports its chart', async t => {
@@ -808,17 +1242,19 @@ test('both welcome maps share a small atlas and leave detailed geometry for Trav
   const countries = showcaseSlide(page, 'countries');
   const clusters = showcaseSlide(page, 'clusters');
   // Approach from the clusters side, so the atlas is fetched with the country map unmounted.
-  await showcaseMarker(page, 'picks').click();
+  const order = await showcaseOrder(page);
+  const afterClusters = order[(order.indexOf('clusters') + 1) % order.length];
+  await chooseShowcase(page, afterClusters);
   await drawn(await clusters.locator('h4').innerText());
   assert.equal(await countries.locator('canvas').count(), 0);
   assert.equal(previews.length, 1);
-  await showcaseMarker(page, 'clusters').click();
+  await chooseShowcase(page, 'clusters');
   await clusters.locator('canvas').first().waitFor();
-  await showcaseMarker(page, 'countries').click();
+  await chooseShowcase(page, 'countries');
   await drawn(await countries.locator('h4').innerText());
-  await showcaseMarker(page, 'hour').click();
+  await chooseShowcase(page, 'hour');
   await countries.locator('canvas').first().waitFor({ state: 'detached' });
-  await showcaseMarker(page, 'countries').click();
+  await chooseShowcase(page, 'countries');
   await countries.locator('canvas').first().waitFor();
   assert.equal(previews.length, 1);
   assert.deepEqual([...paths].filter(path => /countries-10m|worldMapWorker|maplibre/i.test(path)), []);
@@ -848,11 +1284,11 @@ test('both maps recover from a failed preview atlas without opening a catalogue'
   await page.route('**/countries-110m-*.json', route => route.abort(), { times: 1 });
   await page.goto(origin);
   const maps = ['countries', 'clusters'].map(id => showcaseSlide(page, id));
-  await showcaseMarker(page, 'countries').click();
+  await chooseShowcase(page, 'countries');
   await Promise.all(maps.map(map => map.getByText('Map preview unavailable').waitFor()));
   assert.equal(previews.length, 1);
   // Both previews stay mounted while switching between them, and retry together.
-  await showcaseMarker(page, 'clusters').click();
+  await chooseShowcase(page, 'clusters');
   await Promise.all(maps.map(map => map.locator('canvas').first().waitFor()));
   assert.equal(previews.length, 2);
   assert.deepEqual(sampleRequests(paths), []);
@@ -864,7 +1300,10 @@ test('resizing mid-transition keeps the selected slide in view', async t => {
   await page.goto(origin);
   const track = page.locator('.carousel-track');
   await button('Pause auto-advance').click();
-  await showcaseMarker(page, 'locations').click();
+  const order = await showcaseOrder(page);
+  await chooseShowcase(page, order.at(-3));
+  await page.clock.runFor(1000);
+  assertCarouselSettled(await readCarouselFrame(track), order.at(-3), order);
   await track.focus();
   await page.clock.pauseAt(new Date('2026-01-01T12:01Z'));
   await page.keyboard.press('ArrowRight');
@@ -876,7 +1315,7 @@ test('resizing mid-transition keeps the selected slide in view', async t => {
     observer.observe(document.querySelector('.carousel-track'));
   }));
   await page.clock.runFor(500);
-  const current = showcaseSlide(page, 'cameras');
+  const current = showcaseSlide(page, order.at(-2));
   assert.equal(await current.getAttribute('data-active'), 'true');
   assert.ok(await page.evaluate(activeSlideIsCentred, 3));
 });

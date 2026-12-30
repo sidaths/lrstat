@@ -1,17 +1,38 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, ChevronLeft, ChevronRight, Pause, Play } from 'lucide-react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
+import { ArrowRight, ChevronDown, ChevronLeft, ChevronRight, Pause, Play } from 'lucide-react';
 import previewAtlasUrl from 'world-atlas/countries-110m.json?url';
 import { registerMercatorMap } from '../lib/chartOptions';
 import { buildWorldGeoJson } from '../lib/geoLookup';
 import { SHOWCASE_MAP, SHOWCASE_SLIDES as slides, showcaseHref, type ShowcaseSlide } from '../lib/showcaseSlides';
 import type { ResolvedTheme } from '../types/photo';
-import { EChartCard } from './EChart';
+import { ShowcaseSlideContent, ShowcaseViewSelector } from './ShowcaseSlideContent';
 import { EXAMPLE_LINK_KEY } from './chartNavigation';
 
 const AUTO_ADVANCE_MS = 4000;
+const AUTO_RESUME_IDLE_MS = 3 * 60_000;
 const CHART_HEIGHT = 340;
 const SCROLL_TWEEN_MS = 340;
+const EXTRA_SLIDE_SCROLL_MS = 125;
+const PREVIEW_MAP_HEAD_START_MS = 500;
 const SCROLL_SETTLE_DEBOUNCE_MS = 120;
+
+const QUESTION_TOPICS = {
+  hour: 'Shooting hours',
+  picks: 'Picks at 50 mm',
+  denoise: 'AI Denoise',
+  exports: 'Exports by camera',
+  countries: 'Country map',
+  clusters: 'GPS clusters',
+  keywords: 'Keywords on picks',
+  yearCamera: 'Camera use by year',
+  lenses: 'Lens use vs pick rate',
+  focal: 'Focal lengths',
+  isoByHour: 'ISO by hour',
+  develop: 'Develop & AI by year',
+  edits: 'Photos, edits & exports',
+  first: 'Time to first export',
+  batch: 'Batch adjustments',
+} satisfies Record<ShowcaseSlide['id'], string>;
 
 // Keep preview geometry out of the detailed 'world' registration and
 // out of the atlas caches used for Travel and country inference.
@@ -30,20 +51,22 @@ function ensurePreviewMap() {
 }
 
 type PreviewStatus = 'loading' | 'ready' | 'failed';
+type ViewSelections = Partial<Record<ShowcaseSlide['id'], string>>;
 
 function needsAtlas(slide: ShowcaseSlide) {
   return slide.id === 'countries' || slide.id === 'clusters';
 }
 
-function usePreviewMap(activeIdx: number) {
+function usePreviewMap(activeIdx: number, transitionSlides: number[] | null) {
   const [status, setStatus] = useState<PreviewStatus>('loading');
   const ready = status === 'ready';
 
   useEffect(() => {
-    // If preloading fails, retry when the map becomes the active card.
-    if (ready || !slides.some((s, i) =>
-      needsAtlas(s) && Math.abs(computeCyclicSlideOffset(i, activeIdx, slides.length)) <= 1
-    )) return;
+    // Include maps the visitor will pass on the way to a selected question.
+    // A failed atlas can retry on the next approach.
+    if (ready || !slides.some((s, i) => needsAtlas(s) && (
+      transitionSlides?.includes(i) ?? Math.abs(computeCyclicSlideOffset(i, activeIdx, slides.length)) <= 1
+    ))) return;
     let cancelled = false;
     setStatus('loading');
     void ensurePreviewMap().then(
@@ -51,16 +74,16 @@ function usePreviewMap(activeIdx: number) {
       () => { if (!cancelled) setStatus('failed'); }
     );
     return () => { cancelled = true; };
-  }, [activeIdx, ready]);
+  }, [activeIdx, ready, transitionSlides]);
   return status;
 }
 
-function SlideChart({ slide, status, theme }: {
+function SlidePreview({ slide, status, theme, viewId }: {
   slide: ShowcaseSlide;
   status: PreviewStatus;
   theme: ResolvedTheme;
+  viewId?: string;
 }) {
-  const option = useMemo(() => slide.build(theme), [slide, theme]);
   if (needsAtlas(slide) && status !== 'ready') {
     return (
       <div className="gps-map-loading" style={{ blockSize: CHART_HEIGHT }}>
@@ -68,7 +91,7 @@ function SlideChart({ slide, status, theme }: {
       </div>
     );
   }
-  return <EChartCard bare height={CHART_HEIGHT} option={option} title={slide.title} />;
+  return <ShowcaseSlideContent slide={slide} height={CHART_HEIGHT} theme={theme} viewId={viewId} />;
 }
 
 /**
@@ -102,27 +125,88 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
     slides.findIndex(slide => slide.id === history.state?.welcomeExample?.slide));
   const initialSlide = Math.max(0, restoredSlide);
   const [activeIdx, setActiveIdx] = useState(initialSlide);
-  const previewStatus = usePreviewMap(activeIdx);
-  const [outgoingNeighbour, setOutgoingNeighbour] = useState<number | null>(null);
-  const [paused, setPaused] = useState(() => typeof history !== 'undefined' && history.state?.welcomeExample?.paused === true);
-  const [markersFocused, setMarkersFocused] = useState(false);
+  const [transitionSlides, setTransitionSlides] = useState<number[] | null>(null);
+  const previewStatus = usePreviewMap(activeIdx, transitionSlides);
+  const previewStatusRef = useRef(previewStatus);
+  previewStatusRef.current = previewStatus;
+  const [explicitlyPaused, setExplicitlyPaused] = useState(() =>
+    typeof history !== 'undefined' && history.state?.welcomeExample?.paused === true
+  );
+  const [heldByAction, setHeldByAction] = useState(false);
+  const [passiveHoldExpired, setPassiveHoldExpired] = useState(false);
+  const [views, setViews] = useState<ViewSelections>(() =>
+    typeof history === 'undefined' ? {} : history.state?.welcomeExample?.views ?? {}
+  );
+  const [previewFocused, setPreviewFocused] = useState(false);
+  const [stageVisible, setStageVisible] = useState(false);
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(getInitialReducedMotion);
   const [announcement, setAnnouncement] = useState('');
   const [interactionTick, setInteractionTick] = useState(0);
 
+  const pickerRef = useRef<HTMLSelectElement>(null);
+  const pickerMayBeOpen = useRef(false);
+  const idleTimerRef = useRef<number | null>(null);
+  const lastActivityRef = useRef(0);
+  const lastPointerRef = useRef<{ x: number; y: number; type: string } | null>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
   const exploreLink = useRef<HTMLAnchorElement>(null);
   const trackRef = useRef<HTMLDivElement | null>(null);
   const slideRefs = useRef<(HTMLDivElement | null)[]>([]);
   const activeIdxRef = useRef(activeIdx);
   activeIdxRef.current = activeIdx;
-  const anchorIdxRef = useRef(initialSlide);
   const driftRef = useRef<Animation | null>(null);
   const tweenRafRef = useRef<number | null>(null);
   const overflowRestoreRafRef = useRef<number | null>(null);
   const scriptedScrollRef = useRef(false);
   const pendingNavSourceRef = useRef<'user' | 'auto' | null>(null);
   const lastProgrammaticLeftRef = useRef<number | null>(null);
+
+  const cancelIdleTimer = useCallback(() => {
+    if (idleTimerRef.current === null) return;
+    window.clearTimeout(idleTimerRef.current);
+    idleTimerRef.current = null;
+  }, []);
+
+  const recordActivity = useCallback(() => {
+    lastActivityRef.current = performance.now();
+    setPassiveHoldExpired(false);
+    if (idleTimerRef.current !== null) return;
+
+    const releaseWhenIdle = () => {
+      const remaining = AUTO_RESUME_IDLE_MS - (performance.now() - lastActivityRef.current);
+      const picker = pickerRef.current;
+      // Older browsers cannot report an open native picker. Keep the hold
+      // while a picker opened by mouse or keyboard retains focus there.
+      const pickerOpen = picker && (CSS.supports('selector(:open)')
+        ? picker.matches(':open')
+        : pickerMayBeOpen.current && document.activeElement === picker);
+      if (remaining > 0 || pickerOpen) {
+        idleTimerRef.current = window.setTimeout(releaseWhenIdle, remaining > 0 ? remaining : 500);
+        return;
+      }
+      idleTimerRef.current = null;
+      setHeldByAction(false);
+      setPassiveHoldExpired(true);
+    };
+    idleTimerRef.current = window.setTimeout(releaseWhenIdle, AUTO_RESUME_IDLE_MS);
+  }, []);
+
+  const holdForAction = useCallback(() => {
+    setHeldByAction(true);
+    recordActivity();
+  }, [recordActivity]);
+
+  const recordPointer = (event: PointerEvent, renew = true) => {
+    const { clientX: x, clientY: y, pointerType: type } = event;
+    const last = lastPointerRef.current;
+    if (last?.x === x && last.y === y && last.type === type) return;
+    lastPointerRef.current = { x, y, type };
+    if (renew) recordActivity();
+  };
+
+  useEffect(() => cancelIdleTimer, [cancelIdleTimer]);
+
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
@@ -131,6 +215,17 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
     const onChange = (e: MediaQueryListEvent) => setPrefersReducedMotion(e.matches);
     mq.addEventListener('change', onChange);
     return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    const threshold = 0.1;
+    const observer = new IntersectionObserver(([entry]) => {
+      setStageVisible(entry.intersectionRatio >= threshold);
+    }, { threshold });
+    observer.observe(stage);
+    return () => observer.disconnect();
   }, []);
 
   const getTargetScrollLeft = useCallback((idx: number): number | null => {
@@ -142,11 +237,11 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
     return Math.max(0, Math.min(maxScroll, centered));
   }, []);
 
-  const getClosestSlideIndex = useCallback((): number => {
+  const getClosestSlideIndex = useCallback((scrollLeft?: number): number => {
     const track = trackRef.current;
     if (!track) return activeIdxRef.current;
 
-    const viewportCenter = track.scrollLeft + track.clientWidth / 2;
+    const viewportCenter = (scrollLeft ?? track.scrollLeft) + track.clientWidth / 2;
     let bestIdx = 0;
     let bestDist = Infinity;
 
@@ -166,7 +261,7 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
   const announceSlide = useCallback((idx: number) => {
     const slide = slides[idx];
     if (slide) {
-      setAnnouncement(`Slide ${idx + 1} of ${slides.length}: ${slide.title}`);
+      setAnnouncement(`Question ${idx + 1} of ${slides.length}: ${slide.title}`);
     }
   }, []);
 
@@ -187,14 +282,10 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
       tweenRafRef.current = null;
     }
     cancelPendingOverflowRestore();
-    const track = trackRef.current;
-    if (track && track.style.scrollSnapType) {
-      track.style.scrollSnapType = '';
-    }
   }, [cancelPendingOverflowRestore]);
 
   const recenterTrackAround = useCallback(
-    (anchorIdx: number, options?: { lockOverflow?: boolean }) => {
+    (anchorIdx: number, options?: { lockOverflow?: boolean; orderCenter?: number }) => {
       const track = trackRef.current;
       const anchorSlide = slideRefs.current[anchorIdx];
       const count = slides.length;
@@ -210,18 +301,16 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
         track.style.overflowX = 'hidden';
       }
 
-      for (let i = 0; i < count; i++) {
-        const slide = slideRefs.current[i];
-        if (!slide) continue;
-        slide.style.order = String(computeCyclicSlideOffset(i, anchorIdx, count));
-      }
+      const orderCenter = options?.orderCenter ?? anchorIdx;
+      slideRefs.current.forEach((slide, idx) => {
+        if (slide) slide.style.order = String(computeCyclicSlideOffset(idx, orderCenter, count));
+      });
 
       const afterLeft = anchorSlide.offsetLeft;
       const compensated = prevScrollLeft + (afterLeft - beforeLeft);
       lastProgrammaticLeftRef.current = compensated;
       track.scrollLeft = compensated;
       track.style.scrollSnapType = prevSnap;
-      anchorIdxRef.current = anchorIdx;
 
       if (options?.lockOverflow) {
         overflowRestoreRafRef.current = window.requestAnimationFrame(() => {
@@ -253,14 +342,13 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
       lastProgrammaticLeftRef.current = initialLeft;
       track.scrollLeft = initialLeft;
     }
-    anchorIdxRef.current = initialSlide;
   }, [getTargetScrollLeft, initialSlide]);
 
   useLayoutEffect(() => {
     if (restoredSlide < 0) return;
     const frame = requestAnimationFrame(() => {
       exploreLink.current?.focus({ preventScroll: true });
-      exploreLink.current?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+      exploreLink.current?.scrollIntoView({ block: 'center', behavior: 'instant' });
     });
     return () => cancelAnimationFrame(frame);
   }, [restoredSlide]);
@@ -301,10 +389,14 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
         if (!isEcho) {
           if (pendingNavSourceRef.current === null) {
             pendingNavSourceRef.current = 'user';
+            holdForAction();
+          } else {
+            recordActivity();
           }
           if (rafId === null) {
             rafId = window.requestAnimationFrame(() => {
               rafId = null;
+              if (scriptedScrollRef.current) return;
               const closest = getClosestSlideIndex();
               setActiveIdx((prev) => (prev === closest ? prev : closest));
             });
@@ -336,19 +428,23 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
       const interrupted = tweenRafRef.current !== null;
       if (interrupted) {
         cancelActiveTween();
-        setOutgoingNeighbour(null);
+        setTransitionSlides(null);
       }
       const targetLeft = getTargetScrollLeft(activeIdxRef.current);
       if (targetLeft !== null && Math.abs(track.scrollLeft - targetLeft) > 2) {
         lastProgrammaticLeftRef.current = targetLeft;
         track.scrollTo({ left: targetLeft, behavior: 'auto' });
       }
-      if (interrupted) handleSettled();
+      if (interrupted) {
+        handleSettled();
+        track.style.scrollSnapType = '';
+      }
     });
     ro.observe(track);
 
     return () => {
       cancelActiveTween();
+      track.style.scrollSnapType = '';
       ro.disconnect();
       track.removeEventListener('scroll', handleScroll);
       if (supportsScrollEnd) {
@@ -366,7 +462,9 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
     cancelActiveTween,
     getClosestSlideIndex,
     getTargetScrollLeft,
+    holdForAction,
     recenterTrackAround,
+    recordActivity,
   ]);
 
   const goToSlide = useCallback(
@@ -374,71 +472,97 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
       const count = slides.length;
       if (count === 0) return;
 
-      const normalizedIdx = ((targetIdx % count) + count) % count;
+      const wrap = (index: number) => ((index % count) + count) % count;
+      const normalizedIdx = wrap(targetIdx);
       const track = trackRef.current;
 
       if (source === 'user') {
+        holdForAction();
         setInteractionTick((t) => t + 1);
       }
 
-      cancelActiveTween();
-      setOutgoingNeighbour(null);
-
-      // Re-anchor around the currently centered slide before jumping if target sits at the cyclic seam
-      if (Math.abs(computeCyclicSlideOffset(normalizedIdx, anchorIdxRef.current, count)) >= Math.floor((count - 1) / 2)) {
-        recenterTrackAround(getClosestSlideIndex(), { lockOverflow: false });
-      }
-
       setActiveIdx(normalizedIdx);
-      const targetLeft = getTargetScrollLeft(normalizedIdx);
+      if (!track) return;
 
-      if (!track || targetLeft === null) {
-        if (source === 'user') {
-          announceSlide(normalizedIdx);
-        }
-        return;
-      }
-
-      // Count the drift in the visible position even if the user clicks
-      // the current marker to bring the slide back to centre.
+      // Keep snap suspended when replacing an unfinished scroll. Re-enabling
+      // it even briefly would move to the nearest snap point before the retarget.
+      track.style.scrollSnapType = 'none';
+      cancelActiveTween();
       const driftX = driftRef.current ? new DOMMatrixReadOnly(getComputedStyle(track).transform).m41 : 0;
-      const startLeft = track.scrollLeft - driftX;
-      const delta = targetLeft - startLeft;
-
-      // A marker or rapid key presses can jump over unmounted charts.
-      // Use the actual position as an earlier tween may be incomplete.
-      const from = getClosestSlideIndex();
+      const from = getClosestSlideIndex(track.scrollLeft - driftX);
       const offset = computeCyclicSlideOffset(normalizedIdx, from, count);
-      if (Math.abs(delta) < 1 || prefersReducedMotion || Math.abs(offset) > 1) {
-        scriptedScrollRef.current = false;
-        pendingNavSourceRef.current = null;
-        if (Math.abs(delta) >= 1) {
+
+      const settle = () => {
+        const targetLeft = getTargetScrollLeft(normalizedIdx);
+        if (targetLeft !== null) {
           lastProgrammaticLeftRef.current = targetLeft;
-          track.scrollTo({ left: targetLeft, behavior: 'auto' });
+          track.scrollLeft = targetLeft;
         }
         recenterTrackAround(normalizedIdx, { lockOverflow: true });
-        if (source === 'user') {
-          announceSlide(normalizedIdx);
-        }
+        track.style.scrollSnapType = '';
+        setTransitionSlides(null);
+        if (source === 'user') announceSlide(normalizedIdx);
+      };
+
+      if (prefersReducedMotion) {
+        scriptedScrollRef.current = false;
+        pendingNavSourceRef.current = null;
+        settle();
         return;
       }
 
-      // The far edge of the outgoing window is visible until we scroll.
-      setOutgoingNeighbour((from - offset + count) % count);
+      const first = Math.min(0, offset) - 1;
+      const last = Math.max(0, offset) + 1;
+      const route = Array.from({ length: last - first + 1 }, (_, idx) => wrap(from + first + idx));
+      const firstCard = slideRefs.current[route[0]];
+      const lastCard = slideRefs.current[route[route.length - 1]];
+      if (firstCard && lastCard && Number(lastCard.style.order) - Number(firstCard.style.order) !== last - first) {
+        // Move only the wrap boundary, well outside both the visible cards
+        // and the route. Compensate around the physical source, not the picker.
+        recenterTrackAround(from, { orderCenter: wrap(from + Math.trunc(offset / 2)) });
+      }
+
+      const startLeft = track.scrollLeft - driftX;
+      // An interrupted move can start partway between two centers. Keep any
+      // additional cards already in the viewport until the replacement settles.
+      const mounted = new Set(route);
+      slideRefs.current.forEach((card, idx) => {
+        if (card && card.offsetLeft < startLeft + track.clientWidth && card.offsetLeft + card.offsetWidth > startLeft) {
+          mounted.add(idx);
+        }
+      });
+      setTransitionSlides([...mounted]);
+
+      const targetLeft = getTargetScrollLeft(normalizedIdx);
+      if (targetLeft === null || Math.abs(targetLeft - startLeft) < 1) {
+        scriptedScrollRef.current = false;
+        pendingNavSourceRef.current = null;
+        settle();
+        return;
+      }
+      const delta = targetLeft - startLeft;
+
       scriptedScrollRef.current = true;
       pendingNavSourceRef.current = source;
-      // Suspend scroll-snap during the rAF tween so the browser doesn't fight intermediate frames
-      track.style.scrollSnapType = 'none';
       // Transfer the offset in the same frame. Waiting for React to remove
       // the old transform would count it twice at the start of the tween.
       driftRef.current?.cancel();
       track.scrollLeft = startLeft;
-      const startTime = performance.now();
+      const requestedAt = performance.now();
+      const mapOnRoute = route.some(idx => needsAtlas(slides[idx]));
+      const distance = Math.abs(offset);
+      const duration = SCROLL_TWEEN_MS + Math.max(0, distance - 1) * EXTRA_SLIDE_SCROLL_MS;
+      let startTime: number | undefined;
 
       const step = (now: number) => {
-        const elapsed = now - startTime;
-        const progress = Math.min(1, elapsed / SCROLL_TWEEN_MS);
-        const eased = source === 'auto'
+        if (startTime === undefined && mapOnRoute && previewStatusRef.current === 'loading' &&
+          now - requestedAt < PREVIEW_MAP_HEAD_START_MS) {
+          tweenRafRef.current = window.requestAnimationFrame(step);
+          return;
+        }
+        startTime ??= now;
+        const progress = Math.min(1, (now - startTime) / duration);
+        const eased = source === 'auto' || distance > 1
           ? (1 - Math.cos(Math.PI * progress)) / 2
           : easeOutCubic(progress);
         const nextLeft = startLeft + delta * eased;
@@ -449,16 +573,9 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
           tweenRafRef.current = window.requestAnimationFrame(step);
         } else {
           tweenRafRef.current = null;
-          setOutgoingNeighbour(null);
-          track.scrollLeft = targetLeft;
-          lastProgrammaticLeftRef.current = targetLeft;
-          track.style.scrollSnapType = '';
+          settle();
           scriptedScrollRef.current = false;
           pendingNavSourceRef.current = null;
-          recenterTrackAround(normalizedIdx, { lockOverflow: true });
-          if (source === 'user') {
-            announceSlide(normalizedIdx);
-          }
         }
       };
 
@@ -469,15 +586,25 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
       cancelActiveTween,
       getClosestSlideIndex,
       getTargetScrollLeft,
+      holdForAction,
       prefersReducedMotion,
       recenterTrackAround,
     ]
   );
 
-  // Hold the active slide during chart inspection or keyboard selection.
+  const activeSlide = slides[activeIdx];
+  const activeHref = showcaseHref(activeSlide.id, views[activeSlide.id]);
   const chartHovered = hoveredIdx === activeIdx &&
-    (!needsAtlas(slides[activeIdx]) || previewStatus === 'ready');
-  const autoplayPaused = paused || chartHovered || markersFocused;
+    (!needsAtlas(activeSlide) || previewStatus === 'ready');
+  const heldByInspection = !passiveHoldExpired && (chartHovered || previewFocused);
+  const showPause = !prefersReducedMotion && (explicitlyPaused || heldByAction || heldByInspection);
+  const autoplayPaused = showPause || transitionSlides !== null || !stageVisible;
+
+  useLayoutEffect(() => {
+    if (prefersReducedMotion && tweenRafRef.current !== null) {
+      goToSlide(activeIdxRef.current, pendingNavSourceRef.current ?? 'auto');
+    }
+  }, [goToSlide, prefersReducedMotion]);
 
   // One browser animation supplies both the slow movement and the clock.
   // Translating the track leaves snap positions and chart canvases alone.
@@ -489,7 +616,13 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
       { duration: AUTO_ADVANCE_MS, fill: 'both' }
     );
     driftRef.current = drift;
-    drift.onfinish = () => goToSlide(activeIdx + 1, 'auto');
+    drift.onfinish = () => {
+      // Keep focus in the carousel before the outgoing slide becomes inert.
+      if (slideRefs.current[activeIdx]?.contains(document.activeElement)) {
+        track.focus({ preventScroll: true });
+      }
+      goToSlide(activeIdx + 1, 'auto');
+    };
     return () => {
       drift.onfinish = null;
       drift.cancel();
@@ -509,8 +642,26 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
       className="showcase-carousel"
       aria-roledescription="carousel"
       aria-label="Example LRStat charts"
+      onFocus={event => {
+        const inspecting = Boolean(event.target.closest(
+          '.carousel-question, .carousel-explore, .carousel-chart-wrap, .carousel-slide-views'
+        ));
+        setPreviewFocused(inspecting);
+        if (inspecting) recordActivity();
+      }}
+      onPointerDownCapture={recordActivity}
+      onKeyDownCapture={recordActivity}
+      onWheelCapture={recordActivity}
+      onPointerLeave={() => { lastPointerRef.current = null; }}
+      onPointerMove={event => recordPointer(event, heldByAction || previewFocused || (
+        event.target instanceof Element &&
+        Boolean(event.target.closest('.carousel-slide[data-active=true] .carousel-chart-wrap'))
+      ))}
+      onBlur={event => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setPreviewFocused(false);
+      }}
     >
-      <div className="carousel-stage">
+      <div ref={stageRef} className="carousel-stage">
         <div
           ref={trackRef}
           tabIndex={0}
@@ -530,8 +681,10 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
         >
           {slides.map((slide, idx) => {
             const isActive = idx === activeIdx;
-            const nearby = Math.abs(computeCyclicSlideOffset(idx, activeIdx, slides.length)) <= 1;
-            const showPause = isActive && autoplayPaused && !prefersReducedMotion;
+            const interactive = isActive && transitionSlides === null;
+            const viewId = views[slide.id] ?? slide.defaultViewId;
+            const mounted = transitionSlides?.includes(idx) ??
+              (Math.abs(computeCyclicSlideOffset(idx, activeIdx, slides.length)) <= 1);
             return (
               <div
                 key={slide.id}
@@ -540,7 +693,7 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
                 }}
                 role="group"
                 aria-roledescription="slide"
-                aria-label={`${idx + 1} of ${slides.length}`}
+                aria-label={`${idx + 1} of ${slides.length}: ${slide.title}`}
                 data-slide={slide.id}
                 data-active={isActive ? 'true' : 'false'}
                 className="carousel-slide"
@@ -552,28 +705,43 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
                   <div className="carousel-slide-header">
                     <div className="carousel-slide-titles">
                       <h4>{slide.title}</h4>
+                      {!prefersReducedMotion && (
+                        <span className="badge carousel-paused" role="img" aria-label="Preview paused"
+                          data-visible={isActive && showPause}>
+                          <Pause size={12} fill="currentColor" aria-hidden="true" /> Paused
+                        </span>
+                      )}
                       <p>{slide.caption}</p>
                     </div>
-                    <div className="carousel-slide-badges">
-                      <span className="badge carousel-paused" style={{ visibility: showPause ? 'visible' : 'hidden' }}>
-                        <Pause size={12} fill="currentColor" aria-hidden="true" /> Paused
-                      </span>
-                      <span className="badge">Sample Data</span>
-                    </div>
                   </div>
+                  {slide.views && (
+                    <div className="carousel-slide-views" inert={!interactive}>
+                      <ShowcaseViewSelector
+                        slide={slide}
+                        viewId={viewId}
+                        onChange={viewId => {
+                          holdForAction();
+                          setViews(current => ({ ...current, [slide.id]: viewId }));
+                        }}
+                      />
+                    </div>
+                  )}
                   <div
                     className="carousel-chart-wrap"
                     style={{ blockSize: CHART_HEIGHT }}
-                    inert={!isActive}
+                    inert={!interactive}
                     onPointerEnter={e => {
-                      if (isActive && e.pointerType !== 'touch') setHoveredIdx(idx);
+                      if (interactive && e.pointerType !== 'touch') {
+                        setHoveredIdx(idx);
+                        recordPointer(e);
+                      }
                     }}
                     onPointerLeave={e => {
                       if (e.pointerType !== 'touch') setHoveredIdx(current => current === idx ? null : current);
                     }}
                   >
-                    {(nearby || idx === outgoingNeighbour) && (
-                      <SlideChart slide={slide} status={previewStatus} theme={theme} />
+                    {mounted && (
+                      <SlidePreview slide={slide} status={previewStatus} theme={theme} viewId={viewId} />
                     )}
                   </div>
                 </div>
@@ -599,37 +767,33 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
             <ChevronLeft size={16} aria-hidden="true" />
           </button>
 
-          <nav className="carousel-markers" aria-label="Choose a chart slide"
-            onFocus={event => {
-              if (event.target.matches(':focus-visible')) setMarkersFocused(true);
-            }}
-            onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setMarkersFocused(false); }}
-            onKeyDown={event => {
-              let next: number;
-              switch (event.key) {
-                case 'ArrowLeft': next = (activeIdx - 1 + slides.length) % slides.length; break;
-                case 'ArrowRight': next = (activeIdx + 1) % slides.length; break;
-                case 'Home': next = 0; break;
-                case 'End': next = slides.length - 1; break;
-                default: return;
-              }
-              event.preventDefault();
-              setMarkersFocused(true);
-              event.currentTarget.querySelectorAll('button')[next].focus();
-              goToSlide(next, 'user');
-            }}>
-            {slides.map((slide, idx) => (
-              <button
-                key={slide.id}
-                type="button"
-                className="carousel-marker"
-                tabIndex={activeIdx === idx ? 0 : -1}
-                aria-label={`Go to slide ${idx + 1}: ${slide.title}`}
-                aria-current={activeIdx === idx ? 'true' : undefined}
-                onClick={() => goToSlide(idx, 'user')}
-              />
-            ))}
-          </nav>
+          <div className="carousel-question-picker">
+            <select
+              ref={pickerRef}
+              className="carousel-question"
+              aria-label="Choose a chart question"
+              value={activeSlide.id}
+              onPointerDown={() => {
+                pickerMayBeOpen.current = true;
+                holdForAction();
+              }}
+              onKeyDown={event => {
+                if (event.key === 'Escape') pickerMayBeOpen.current = false;
+                if ([' ', 'Enter', 'F4'].includes(event.key) || (event.altKey && event.key === 'ArrowDown')) {
+                  pickerMayBeOpen.current = true;
+                  holdForAction();
+                }
+              }}
+              onBlur={() => { pickerMayBeOpen.current = false; }}
+              onChange={event => {
+                pickerMayBeOpen.current = false;
+                goToSlide(event.currentTarget.selectedIndex, 'user');
+              }}
+            >
+              {slides.map(slide => <option key={slide.id} value={slide.id}>{QUESTION_TOPICS[slide.id]}</option>)}
+            </select>
+            <ChevronDown className="carousel-question-caret" size={14} aria-hidden="true" />
+          </div>
 
           <button
             type="button"
@@ -641,28 +805,36 @@ export function ShowcaseCarousel({ theme }: { theme: ResolvedTheme }) {
             <ChevronRight size={16} aria-hidden="true" />
           </button>
 
-          <button
-            type="button"
-            className="carousel-nav-btn carousel-pause-btn"
-            aria-label={paused ? 'Resume auto-advance' : 'Pause auto-advance'}
-            title={paused ? 'Resume auto-advance' : 'Pause auto-advance'}
-            aria-pressed={paused}
-            onClick={() => setPaused((p) => !p)}
-          >
-            {paused ? <Play size={14} aria-hidden="true" /> : <Pause size={14} aria-hidden="true" />}
-          </button>
+          {!prefersReducedMotion && (
+            <button
+              type="button"
+              className="carousel-nav-btn carousel-pause-btn"
+              aria-label={explicitlyPaused ? 'Resume auto-advance' : 'Pause auto-advance'}
+              title={explicitlyPaused ? 'Resume auto-advance' : 'Pause auto-advance'}
+              aria-pressed={explicitlyPaused}
+              onClick={() => {
+                setExplicitlyPaused(!explicitlyPaused);
+                if (explicitlyPaused) {
+                  cancelIdleTimer();
+                  setHeldByAction(false);
+                  setPassiveHoldExpired(true);
+                }
+              }}
+            >
+              {explicitlyPaused ? <Play size={14} aria-hidden="true" /> : <Pause size={14} aria-hidden="true" />}
+            </button>
+          )}
         </div>
 
         <a
           ref={exploreLink}
           className="carousel-nav-btn carousel-explore"
-          href={showcaseHref(slides[activeIdx].id)}
-          aria-label={`Explore this example: ${slides[activeIdx].title}`}
+          href={activeHref}
+          aria-label={`Explore this example: ${activeSlide.title}`}
           onClick={event => {
             if (event.button || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-            const slide = slides[activeIdx];
-            history.replaceState({ ...history.state, welcomeExample: { slide: slide.id, paused } }, '', location.href);
-            try { sessionStorage.setItem(EXAMPLE_LINK_KEY, showcaseHref(slide.id)); } catch { /* The link still works. */ }
+            history.replaceState({ ...history.state, welcomeExample: { slide: activeSlide.id, paused: explicitlyPaused, views } }, '', location.href);
+            try { sessionStorage.setItem(EXAMPLE_LINK_KEY, activeHref); } catch { /* The link still works. */ }
           }}
         >
           Explore this example <ArrowRight size={14} aria-hidden="true" />

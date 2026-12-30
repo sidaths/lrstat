@@ -3542,6 +3542,57 @@ html:has(.filter-pin[aria-pressed='true']) {
   min-inline-size: 0;
 }
 
+.carousel-question-picker {
+  position: relative;
+  flex: 1 1 228px;
+  min-inline-size: 0;
+}
+
+.carousel-question {
+  display: block;
+  inline-size: 100%;
+  min-block-size: 36px;
+  padding-inline: 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.carousel-question:hover {
+  border-color: var(--accent);
+}
+
+.carousel-question:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.carousel-question-caret {
+  display: none;
+}
+
+@media (forced-colors: none) {
+  .carousel-question {
+    appearance: none;
+    padding-inline-end: 27px;
+  }
+
+  .carousel-question-caret {
+    display: block;
+    position: absolute;
+    inset-block-start: 50%;
+    inset-inline-end: 9px;
+    transform: translateY(-50%);
+    color: var(--text-muted);
+    pointer-events: none;
+  }
+}
+
 .carousel-stage {
   position: relative;
   container-type: inline-size;
@@ -3558,10 +3609,11 @@ html:has(.filter-pin[aria-pressed='true']) {
 }
 
 .carousel-nav-group {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  justify-content: center;
   gap: 6px;
+  inline-size: min(342px, 100%);
+  min-inline-size: 0;
 }
 
 .carousel-nav-btn {
@@ -3671,6 +3723,8 @@ html:has(.filter-pin[aria-pressed='true']) {
 
 .carousel-slide {
   flex: 0 0 var(--slide-width);
+  display: flex;
+  flex-direction: column;
   scroll-snap-align: center;
   min-inline-size: 0;
   opacity: 0.45;
@@ -3728,6 +3782,7 @@ html:has(.filter-pin[aria-pressed='true']) {
 }
 
 .carousel-slide-panel {
+  flex: 1;
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
@@ -3744,6 +3799,7 @@ html:has(.filter-pin[aria-pressed='true']) {
 }
 
 .carousel-chart-wrap {
+  margin-block-start: auto;
   display: flex;
   flex-direction: column;
   min-inline-size: 0;
@@ -3765,25 +3821,33 @@ html:has(.filter-pin[aria-pressed='true']) {
   gap: 8px 14px;
 }
 
-/* Reserve the label's space so a hover never shifts the chart below it. */
-.carousel-slide-badges {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-inline-start: auto;
+.carousel-slide-views .showcase-view-options {
+  flex-wrap: nowrap;
 }
 
-.carousel-slide-badges .carousel-paused {
-  gap: 4px;
-  color: var(--accent);
-  background: var(--accent-soft);
+.carousel-slide-views .showcase-view-options button {
+  padding-inline: 6px;
+  white-space: nowrap;
 }
 
 .carousel-slide-titles {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 3px 8px;
+  inline-size: 100%;
   min-inline-size: 0;
+}
+
+.badge.carousel-paused {
+  gap: 4px;
+  color: var(--accent);
+  background: var(--accent-soft);
+  white-space: nowrap;
+}
+
+.carousel-paused[data-visible='false'] {
+  visibility: hidden;
 }
 
 .carousel-slide-titles h4 {
@@ -3793,6 +3857,7 @@ html:has(.filter-pin[aria-pressed='true']) {
 }
 
 .carousel-slide-titles p {
+  grid-column: 1 / -1;
   font-size: 12.5px;
   color: var(--text-muted);
 }
@@ -3806,66 +3871,12 @@ html:has(.filter-pin[aria-pressed='true']) {
   padding-inline: 16px;
 }
 
-.carousel-markers {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 2px;
-}
-
-.carousel-marker {
-  inline-size: 24px;
-  block-size: 24px;
-  padding: 8px;
-  border: 0;
-  border-radius: 999px;
-  background: var(--border-strong);
-  background-clip: content-box;
-  touch-action: manipulation;
-  transition:
-    inline-size 0.2s ease,
-    padding 0.2s ease,
-    background-color 0.2s ease;
-}
-
-.carousel-marker:hover {
-  background: var(--text-secondary);
-  background-clip: content-box;
-}
-
-.carousel-marker[aria-current='true'] {
-  inline-size: 36px;
-  padding-inline: 6px;
-  background: var(--accent);
-  background-clip: content-box;
-}
-
-.carousel-marker:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 0;
-}
-
 .carousel-pause-btn {
-  margin-inline-start: 8px;
   color: var(--text-secondary);
 }
 
-/* Keep the three transport controls together without shrinking tap targets. */
-@container (width < 476px) {
+@container (width < 360px) {
   .carousel-footer-bar { padding-inline: 8px; }
-  .carousel-markers { gap: 0; }
-  .carousel-pause-btn { margin-inline-start: 0; }
-}
-
-@container (width < 430px) {
-  .carousel-nav-group { flex-wrap: wrap; }
-  .carousel-markers { order: -1; flex-basis: 100%; }
-}
-
-@container (width < 316px) {
-  .carousel-footer-bar { padding-inline: 0; }
-  .carousel-marker[aria-current='true'] { inline-size: 24px; }
 }
 
 .carousel-explore {

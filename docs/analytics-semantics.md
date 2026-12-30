@@ -869,57 +869,35 @@ extension downloads disabled.
 
 ## Welcome charts
 
-The twelve questions cover all nine graphical families, counting both bar
-orientations together, plus Travel's GPS clusters. Follow the evening peak
-with ISO at that hour, country counts with GPS clusters and the
-change of camera with focal length. The location donut appears later to
-avoid three consecutive questions about geography.
+The fifteen previews follow a photographer from capture and culling through editing and delivery. They include both Travel maps, the full camera mix and a focused comparison of two cameras. The previews use the synthetic snapshot with the default photo and copy filters.
 
-| Preview | What to check in the synthetic sample |
+| Preview | What to check in the sample |
 | --- | --- |
-| Hourly area | 18:00 is busiest. The line at 16:06 is the median capture time. |
-| ISO heatmap | In each of eight years the hourly median goes from 400 at 18:00 to at least 1600 at 19:00. |
-| Overview camera history | Stack the counts of all seven cameras. Canon leads with 162 of 296 photos in 2019 (55%). Sony leads with 123 of 589 in 2024 (21%). |
-| Country map | 3,008 photos have a country. The other 407 stay off the map. |
-| GPS clusters | The 37 groups cover all 3,008 geotagged photos. The UK accounts for 368 photos around London and 128 around Edinburgh. |
+| Hourly area | 396 photos at 18:00 and a smaller peak at 07:00. The line at 16:06 is the median capture time. |
 | Lens pick rates | The Canon 5D Mark IV filter and 50–69 mm range yield only 50 mm shots. Count picks separately for each lens, 59/178 and 4/55. |
-| Rating treemap | Of 1,938 edited photos, 1,006 are unrated. A pick flag says nothing about the star rating. |
+| Denoise share | Each ISO column includes edited photos with no enhancement. The caption measures AI Denoise on edited photos at ISO 1600 or higher in 2023–26. |
+| Camera exports | Canon leads in recorded export events including repeats, 377 to Sony's 302. Sony has the higher share of photos with a last export timestamp, 237 of 603 (39.30%). Canon has 244 of 683 (35.72%). The filters stay the same when the measure switches. |
+| Country map | 3,008 photos have a country and the other 407 stay off the map. The UK leads with 496, followed by Japan with 418. Offline lookup adds 499 country labels and four countries. |
+| GPS clusters | The 37 groups cover all 3,008 geotagged photos. The UK accounts for 368 photos around London and 128 around Edinburgh. |
+| Keyword picks | Golden hour leads with 88. Architecture and mountains follow with 83 each. A photo can have multiple keywords. Explorer offers the Total view on the same chart. |
+| Overview camera history | Stack the counts of all seven cameras. Canon leads with 162 of 296 photos in 2019 (55%). Sony leads with 123 of 589 in 2024 (21%). |
+| Lens use and pick rates | Each lens has at least 50 matching photos. Fujinon 23 mm had 512 shooting days and a 24.74% pick rate. Sigma 85 mm had 82 days and a 42.17% rate. |
+| Focal length | For the same two cameras as the export comparison, compare the Sony's 35 mm equivalent median with Canon's 50 mm. |
+| ISO heatmap | In each of eight years the hourly median goes from 400 at 18:00 to at least 1600 at 19:00. |
 | Develop timeline | The first photos with AI Masks, AI Denoise and Generative Remove have capture years 2022, 2023 and 2024 respectively. One photo can contribute to several lines. |
-| Denoise share | Include edits with no enhancement in each ISO column. The 2023–26 share at ISO 1600 or higher is 173/352 across photos. Averaging the bar percentages would weight sparse ranges too heavily. |
-| Location donut | The denominator is all 3,415 photos. Offline lookup adds 499 country labels and four countries. |
-| Two cameras by year | Compare only the Canon 5D Mark IV and Sony α7R III. Sony takes the lead in 2023. |
-| Focal length | Keep those same cameras. Sony has the shorter median, yet a larger fraction at 70 mm or longer (223/603 vs 180/683). |
+| Annual activity | Camera-local captures peak in 2024 with 589 photos. Recorded Develop actions peak in 2025 with 3,209 actions in UTC. Switch to Exports (UTC) to see the recorded events peak at 288 in 2024. |
+| First export | The median time from camera-local capture date to first retained UTC export date was three calendar days for 2023 captures and two for 2024. By Shoot ranks by matching photos and shows export coverage. The median was 0 days for London Event Delivery (13 eligible photos), 19 days for Tokyo Street Series (15), and 2,336.5 days for Vík Coastal Prints (16). |
+| Recorded batch tool use | The table excerpt counts distinct photos with Sharpening by capture year. The total is 766 excluding likely batches and 1,329 including them. Each percentage uses the photos with readable history summaries in that year. The full Explorer table ranks tools within the selected batch setting. |
 
-Start both maps at world scale. The first compares country totals and
-the second shows concentrations within countries. A regional crop would
-magnify the simplified coastline and hide the rest of the sample.
-Use the same logarithmic marker sizes and tooltips as Travel's ECharts
-fallback. Show a place name only if the whole cell shares it. A permanent label
-would make the cell count look like a city total.
+Under the default filters, 1,097 of the 3,415 synthetic photos have a last export timestamp and contribute to the recorded export rate numerator. For time to first recorded export, 1,063 photos have a usable first event in the retained history. The two measures read different fields and can have different coverage.
 
-The preview uses Travel's coarsest 1.5° grid. Hover or tap for details and
-pan or zoom to inspect the fixed groups. Travel recalculates the grid as
-you zoom, so the number of dots and the count per dot can change.
+Start both maps at world scale. The first compares country totals and the second shows concentrations within countries. A regional crop would magnify the simplified coastline and hide the rest of the sample. Use the same logarithmic marker sizes and tooltips as Travel's ECharts fallback. Show a place name only if the whole cell shares it. A permanent label would make the cell count look like a city total.
 
-[Query definitions](../src/lib/showcaseQueries.ts) supply the chart settings
-and filters to the generator. It runs the app's DuckDB queries offline so
-cleanup, buckets, eligibility and medians follow Explorer. The stationary
-**Explore this example** link uses the same settings and filters in a sample
-URL. Both maps open Travel at world scale without a country or area filter.
-Only previews shorten lens and location labels to fit phone screens.
+The preview uses Travel's coarsest 1.5° grid. Hover or tap for details and pan or zoom to inspect the fixed groups. Travel recalculates the grid as you zoom, so the number of dots and the count per dot can change.
 
-Keep the full camera history separate from the two-camera comparison.
-Overview shows how the mix changes across the entire sample. The final
-two examples hold the pair of cameras constant to compare focal lengths.
-The Develop preview uses the live dashboard's feature definitions and
-opens its line chart. Group edits by the date the photo was taken.
-The catalog does not tell us when each feature was applied.
+The [query definitions](../src/lib/showcaseQueries.ts) supply chart settings and filters to the generator. It runs the app's DuckDB queries offline so cleanup, buckets, eligibility and medians follow Explorer. **Explore this example** uses the same filters and carries the selected export measure, activity view or likely-batches setting into the sample URL. Both maps open Travel at world scale without a country or area filter. Narrow previews shorten some gear labels and plot the same keyword counts as horizontal bars.
 
-Regenerate with
-`npm run generate:sample -- --showcase-only` to leave the snapshot untouched.
-The sample tests compare every generated row to a live query and check raw
-readings where a claim is narrower than a bucket. Revisit the headlines and
-captions in [showcaseSlides](../src/lib/showcaseSlides.ts) if the data changes.
+Regenerate with `npm run generate:sample -- --showcase-only` to leave the snapshot untouched. The sample tests compare the generated rows to live queries and check raw readings where a claim is narrower than a bucket. Revisit the questions and captions in [showcaseSlides](../src/lib/showcaseSlides.ts) if the data changes.
 
 ## Local performance baseline
 

@@ -1,16 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import previewAtlas from 'world-atlas/countries-110m.json?raw';
 import { computeCyclicSlideOffset } from '../../components/ShowcaseCarousel';
+import { selectChartView } from '../chartViews';
+import { EXPLORER_PRESETS } from '../explorerPresets';
 import { buildCountryMapData, buildCountryMapOption } from '../chartOptions';
 import { buildWorldGeoJson } from '../geoLookup';
 import { DEFAULT_ECHARTS_WORLD_ZOOM, ECHARTS_MERCATOR_WORLD_CENTER, projectMercatorY } from '../gpsMapUtils';
 import { SAMPLE_COUNTRY_ROWS } from '../sampleShowcaseData';
-import { SHOWCASE_CLUSTERS, SHOWCASE_DEVELOP, SHOWCASE_QUERIES } from '../showcaseQueries';
+import { SHOWCASE_CLUSTERS, SHOWCASE_DEVELOP, SHOWCASE_QUERIES, showcaseExplorerConfig } from '../showcaseQueries';
 import { SHOWCASE_MAP, SHOWCASE_SLIDES, showcaseHref, type ShowcaseSlide } from '../showcaseSlides';
 import { parseUrlState } from '../urlState';
 
-function slide(id: ShowcaseSlide['id']) {
-  return SHOWCASE_SLIDES.find(item => item.id === id)!;
+function slide(id: Exclude<ShowcaseSlide['id'], 'batch'>) {
+  const item = SHOWCASE_SLIDES.find(item => item.id === id);
+  if (!item || item.id === 'batch') throw new Error(`Missing chart: ${id}`);
+  return item;
 }
 
 describe('welcome previews', () => {
@@ -43,17 +47,50 @@ describe('welcome previews', () => {
     }
   });
 
-  it('follows the country map with clusters and covers every graphical family', () => {
-    expect(SHOWCASE_SLIDES.map(({ id }) =>
-      id === 'clusters' ? id : id === 'develop' ? 'line' : SHOWCASE_QUERIES[id].config.chartType
-    )).toEqual([
-      'area', 'heatmap', 'stacked_bar', 'world_map', 'clusters', 'hbar', 'treemap',
-      'line', 'stacked_bar_100', 'pie', 'stacked_bar', 'line',
+  it('opens the selected export comparison, activity measure and likely batches setting', () => {
+    const rate = parseUrlState(showcaseHref('exports', 'rate'));
+    expect(rate.warning).toBe(false);
+    expect(rate.state.explorer).toEqual(showcaseExplorerConfig('exports', 'rate'));
+    expect(rate.state.explorer).toMatchObject({
+      metric: 'recorded_export_rate', viewSwitch: { active: 1, labels: ['Exports', 'Export rate'] },
+    });
+    expect(rate.state.filters.cameras).toEqual(['Canon EOS 5D Mark IV', 'Sony α7R III']);
+
+    for (const [view, active, metric] of [['photos', 0, 'count'], ['edits', 1, 'develop_actions'], ['exports', 2, 'export_events']] as const) {
+      const activity = parseUrlState(showcaseHref('edits', view));
+      expect(activity.warning).toBe(false);
+      expect(activity.state.explorer).toEqual(showcaseExplorerConfig('edits', view));
+      expect(activity.state.explorer).toMatchObject({ metric, viewSwitch: { active } });
+    }
+
+    const batches = parseUrlState(showcaseHref('batch', 'include'));
+    const individual = parseUrlState(showcaseHref('batch', 'exclude'));
+    for (const result of [batches, individual]) {
+      expect(result.warning).toBe(false);
+      expect(result.state).toMatchObject({ sample: true, tab: 'explorer' });
+      expect(result.state.explorer).toMatchObject({ chartType: 'develop-tool-table', xDim: 'year' });
+    }
+    expect(batches.state.explorer.includeLikelyBatches).toBe(true);
+    expect(individual.state.explorer.includeLikelyBatches).toBeUndefined();
+  });
+
+  it('keeps the curated Explorer views aligned with the gallery presets', () => {
+    const preset = (label: string, index = 0) => selectChartView(EXPLORER_PRESETS.find(p => p.label === label)!.config, index);
+    expect(SHOWCASE_QUERIES.keywords.config).toEqual(preset('Top Keywords', 1));
+    expect(SHOWCASE_QUERIES.lenses.config).toEqual(preset('Lens Use vs Pick Rate'));
+    expect(SHOWCASE_QUERIES.first.config).toEqual(preset('Time to First Recorded Export'));
+    expect(SHOWCASE_QUERIES.edits.config).toMatchObject(preset('Develop Actions by Edit Year'));
+  });
+
+  it('uses the agreed fifteen stories in tour order', () => {
+    expect(SHOWCASE_SLIDES.map(({ id }) => id)).toEqual([
+      'hour', 'picks', 'denoise', 'exports', 'countries', 'clusters', 'keywords', 'yearCamera',
+      'lenses', 'focal', 'isoByHour', 'develop', 'edits', 'first', 'batch',
     ]);
   });
 
   it.each(['dark', 'light'] as const)('builds the previews in the %s theme', theme => {
-    const chart = (id: ShowcaseSlide['id']) => slide(id).build(theme);
+    const chart = (id: Exclude<ShowcaseSlide['id'], 'batch'>) => slide(id).build(theme);
     expect(chart('hour').series).toMatchObject([
       { type: 'line', areaStyle: expect.any(Object) },
       { markLine: { data: [{ label: { formatter: 'Median: 16:06' } }] } },
@@ -80,26 +117,29 @@ describe('welcome previews', () => {
         ]),
       }],
     });
-    expect(chart('locations').series).toMatchObject([{
-      type: 'pie', label: { position: 'inside' },
-      data: [
-        { name: 'Lightroom', value: 2509 },
-        { name: 'Offline GPS', value: 499 },
-        { name: 'Unknown', value: 407 },
-      ],
+    expect(chart('picks').yAxis).toMatchObject({ data: ['24–70 zoom', '50 mm prime'] });
+    expect(chart('keywords').series).toMatchObject([{
+      type: 'treemap', data: expect.arrayContaining([
+        { name: 'golden hour', value: 88 }, { name: 'architecture', value: 83 }, { name: 'mountains', value: 83 },
+      ].map(value => expect.objectContaining(value))),
     }]);
-    expect(chart('picks').yAxis).toMatchObject({ data: ['24–70 mm zoom', '50 mm prime'] });
-    expect(chart('ratings').series).toMatchObject([{
-      type: 'treemap', data: ['Unrated', '4★', '5★', '3★', '2★', '1★'].map(name => ({ name })),
+    const compactKeywords = slide('keywords').build(theme, undefined, true);
+    expect(compactKeywords.series).toMatchObject([{ type: 'bar' }]);
+    expect(compactKeywords.yAxis).toMatchObject({
+      data: expect.arrayContaining(['golden hour', 'architecture', 'mountains']),
+    });
+    expect(chart('lenses').series).toMatchObject([{
+      type: 'scatter',
+      data: expect.arrayContaining([
+        expect.objectContaining({ value: [512, 24.74], label: expect.objectContaining({ formatter: 'Fujinon 23 mm' }) }),
+        expect.objectContaining({ value: [82, 42.17], label: expect.objectContaining({ formatter: 'Sigma 85 mm' }) }),
+      ]),
     }]);
     const denoise = chart('denoise');
     expect(denoise.yAxis).toMatchObject({ max: 100 });
-    expect(denoise.series).toMatchObject([
-      { name: 'No Denoise', stack: 'total' },
-      { name: 'AI Denoise', stack: 'total' },
-      { name: 'Raw Details', stack: 'total' },
-      { name: 'Super Resolution', stack: 'total' },
-    ]);
+    expect(denoise.series).toEqual(expect.arrayContaining(
+      ['None', 'AI Denoise', 'Raw Details', 'Super Resolution'].map(name => expect.objectContaining({ name, stack: 'total' })),
+    ));
     const cameras = ['Canon EOS 5D Mark IV', 'Sony α7R III'];
     const years = Array.from({ length: 8 }, (_, i) => String(2019 + i));
     expect(chart('yearCamera')).toMatchObject({
@@ -110,7 +150,18 @@ describe('welcome previews', () => {
       xAxis: { data: years },
       series: Array.from({ length: 7 }, () => ({ type: 'line', stack: undefined })),
     });
-    expect(chart('cameras').series).toMatchObject(cameras.map(name => ({ name, stack: 'total' })));
+    for (const id of ['edits', 'first'] as const) {
+      expect(chart(id)).toMatchObject({
+        xAxis: { data: years },
+        series: [{ type: 'bar' }],
+        media: [{ option: { xAxis: { axisLabel: { interval: 0 } } } }, expect.anything()],
+      });
+    }
+    expect(chart('exports').yAxis).toMatchObject({ data: ['Sony α7R III', 'Canon 5D IV'] });
+    const exportRate = slide('exports').build(theme, 'rate');
+    expect(exportRate.yAxis).toMatchObject({ data: ['Canon 5D IV', 'Sony α7R III'] });
+    expect(exportRate.series).toMatchObject([{ label: { formatter: '{c}%' } }]);
+
     const focal = chart('focal');
     expect(Array.isArray(focal.series) && focal.series.slice(0, 2))
       .toMatchObject(cameras.map(name => ({ name, type: 'line' })));

@@ -7,6 +7,17 @@ import { openDashboard, saveFirstChart } from './browser/dashboard-navigation.mj
 import { registerNavigationFixture, active, button, chooseTools, countedCheckbox, hash, link, readExplorerYearSeries, toolPicker, total } from './browser/navigation-fixture.mjs';
 
 const { app, start } = registerNavigationFixture(import.meta.url);
+async function chooseShowcase(page, id) {
+  await page.getByRole('combobox', { name: 'Choose a chart question' }).selectOption(id);
+  await page.waitForFunction(expected => {
+    const track = document.querySelector('.carousel-track');
+    const slide = track?.querySelector('[data-active=true]');
+    if (slide?.dataset.slide !== expected || track.style.scrollSnapType || track.style.overflowX) return false;
+    const viewport = track.getBoundingClientRect();
+    const card = slide.getBoundingClientRect();
+    return Math.abs((card.left + card.right - viewport.left - viewport.right) / 2) < 3;
+  }, id);
+}
 
 for (const path of ['privacy.html', 'terms.html']) {
   test(`${path} keeps its visible theme icon, label and workspace in sync`, async t => {
@@ -40,7 +51,7 @@ for (const path of ['privacy.html', 'terms.html']) {
 test('a welcome example opens its filtered chart and Exit Sample returns to the welcome page', async t => {
   const page = await start(t, '');
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.getByRole('button', { name: /Go to slide .*At 50 mm/ }).click();
+  await chooseShowcase(page, 'picks');
   const example = page.getByRole('link', { name: /Explore this example.*At 50 mm/ });
   await example.click();
   await active(page, 'Chart Explorer');
@@ -68,9 +79,9 @@ test('a welcome example opens its filtered chart and Exit Sample returns to the 
   assert.equal(hash(page), '');
 });
 
-for (const [id, marker, tab, title] of [
-  ['yearCamera', /Go to slide .*one camera/, 'Overview', 'Shots per Year by Camera Model'],
-  ['develop', /Go to slide .*Which edits/, 'Develop & AI', 'Develop & AI Feature Adoption by Year'],
+for (const [id, tab, title] of [
+  ['yearCamera', 'Overview', 'Shots per Year by Camera Model'],
+  ['develop', 'Develop & AI', 'Develop & AI Feature Adoption by Year'],
 ]) {
   test(`the welcome ${id} example opens the same seven series in ${tab}`, async t => {
     const page = await start(t, '');
@@ -87,7 +98,7 @@ for (const [id, marker, tab, title] of [
       }, { el: await host.elementHandle(), core });
       return result.jsonValue();
     };
-    await page.getByRole('button', { name: marker }).click();
+    await chooseShowcase(page, id);
     const preview = await readSeries(page.locator(`[data-slide="${id}"][data-active=true] .chart-host`));
     await page.getByRole('link', { name: /^Explore this example/ }).click();
     await active(page, tab);
@@ -101,8 +112,8 @@ for (const [id, marker, tab, title] of [
 test('the welcome clusters open Travel on all 3,008 geotagged photos', async t => {
   const page = await start(t, '');
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.getByRole('button', { name: /Go to slide .*Where do my photos cluster/ }).click();
-  await page.getByRole('link', { name: /Explore this example.*Where do my photos cluster/ }).click();
+  await chooseShowcase(page, 'clusters');
+  await page.getByRole('link', { name: /Explore this example.*photos cluster/ }).click();
   await active(page, 'Travel & Map');
   await page.getByRole('heading', { name: 'World Photo Coverage' }).and(page.locator(':focus')).waitFor();
   const params = new URLSearchParams(hash(page).split('?')[1]);
@@ -114,12 +125,83 @@ test('the welcome clusters open Travel on all 3,008 geotagged photos', async t =
   await page.locator('.world-map-card').getByText(/clusters .*3,008 items in view/).first().waitFor();
 });
 
+test('the welcome preview switches share the chosen views with Explorer and Back', async t => {
+  const page = await start(t, '', { hasTouch: true });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.setViewportSize({ width: 320, height: 568 });
+  const preview = id => page.locator(`[data-slide="${id}"][data-active=true]`);
+  const example = page.getByRole('link', { name: /^Explore this example/ });
+  const parameters = async () => new URLSearchParams((await example.getAttribute('href')).split('?')[1]);
+  const cameraMeasure = preview('exports').getByRole('group', { name: 'Camera export measure' });
+  const activityMeasure = preview('edits').getByRole('group', { name: 'Annual activity measure' });
+  const batches = preview('batch').getByRole('checkbox', { name: 'Include likely batches' });
+
+  async function checkWidth(id) {
+    const { panel, chooser, controlRows, stageBottom } = await preview(id).evaluate(el => {
+      const selector = el.querySelector('.carousel-slide-views');
+      return {
+        panel: el.querySelector('.carousel-slide-panel').getBoundingClientRect().toJSON(),
+        chooser: selector.getBoundingClientRect().toJSON(),
+        controlRows: new Set([...selector.querySelectorAll('button')].map(button => button.offsetTop)).size,
+        stageBottom: el.closest('.carousel-stage').getBoundingClientRect().bottom,
+      };
+    });
+    assert.ok(panel.left >= 0 && panel.right <= 320);
+    assert.ok(chooser.left >= panel.left && chooser.right <= panel.right);
+    assert.ok(controlRows <= 1);
+    assert.ok(stageBottom - panel.bottom <= 15);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    await page.getByRole('img', { name: 'Preview paused' }).waitFor();
+  }
+
+  await chooseShowcase(page, 'exports');
+  assert.equal((await parameters()).get('e.m'), 'export_events');
+  await button(cameraMeasure, 'Export rate').click();
+  await cameraMeasure.getByRole('button', { name: 'Export rate', pressed: true }).waitFor();
+  assert.equal((await parameters()).get('e.m'), 'recorded_export_rate');
+  await checkWidth('exports');
+
+  await chooseShowcase(page, 'edits');
+  for (const [label, metric] of [['Photos', null], ['Edits (UTC)', 'develop_actions'], ['Exports (UTC)', 'export_events']]) {
+    await button(activityMeasure, label).click();
+    await activityMeasure.getByRole('button', { name: label, pressed: true }).waitFor();
+    assert.equal((await parameters()).get('e.m'), metric);
+  }
+  await checkWidth('edits');
+
+  await chooseShowcase(page, 'batch');
+  await batches.setChecked(false);
+  assert.equal((await parameters()).get('e.batch'), null);
+  await batches.setChecked(true);
+  assert.equal((await parameters()).get('e.batch'), '1');
+  await preview('batch').getByRole('table').waitFor();
+  await checkWidth('batch');
+  const manualPause = page.getByRole('button', { name: 'Resume auto-advance', pressed: true });
+  await button(page, 'Pause auto-advance').click();
+  await manualPause.waitFor();
+  const destination = await example.getAttribute('href');
+  await example.click();
+  await active(page, 'Chart Explorer');
+  assert.equal(hash(page), destination);
+  await page.locator('.explorer-preview .card-title:focus').waitFor();
+
+  await page.goBack();
+  await example.and(page.locator(':focus')).waitFor();
+  await manualPause.waitFor();
+  assert.equal(await batches.isChecked(), true);
+  assert.equal(await example.getAttribute('href'), destination);
+  await chooseShowcase(page, 'exports');
+  await cameraMeasure.getByRole('button', { name: 'Export rate', pressed: true }).waitFor();
+  await chooseShowcase(page, 'edits');
+  await activityMeasure.getByRole('button', { name: 'Exports (UTC)', pressed: true }).waitFor();
+});
+
 for (const touch of [false, true]) {
   test(`welcome clusters reveal details on ${touch ? 'tap on a narrow phone' : 'hover, zoom and drag'}`, async t => {
     const page = await start(t, '', { hasTouch: touch });
     await page.emulateMedia({ reducedMotion: 'reduce' });
     if (touch) await page.setViewportSize({ width: 320, height: 900 });
-    await page.getByRole('button', { name: /Go to slide .*Where do my photos cluster/ }).click();
+    await chooseShowcase(page, 'clusters');
     const selector = '[data-slide="clusters"][data-active="true"] .chart-host';
     const plot = page.locator(selector);
     await plot.scrollIntoViewIfNeeded();

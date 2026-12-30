@@ -228,24 +228,24 @@ export function registerChartVisualTests(openApp, snapshot) {
 
     visual('welcome heatmap retains the hours compared in the caption', async t => {
       const page = await openApp(t, '', options);
-      await page.getByRole('button', { name: /Go to slide .*ISO after/ }).click();
+      await page.getByRole('combobox', { name: 'Choose a chart question' }).selectOption('isoByHour');
       const frame = await painted(page.locator('[data-slide="isoByHour"][data-active=true] .chart-host'));
       const ticks = clearScale(frame, /^\d\d:00$/);
       for (const hour of ['18:00', '19:00']) assert.ok(ticks.some(l => l.text === hour), hour);
     });
 
-    for (const [id, marker, years, series] of [
-      ['yearCamera', /Go to slide .*rely on one camera/, ['2019', '2024'], [
+    for (const [id, years, series] of [
+      ['yearCamera', ['2019', '2024'], [
         'Canon EOS 5D Mark IV', 'Fujifilm X100F', 'Hasselblad DJI Mavic 2 Pro',
         'iPhone XS', 'Leica Q2', 'Nikon Z 7', 'Sony α7R III',
       ]],
-      ['develop', /Go to slide .*Which edits/, ['2022', '2023', '2024'], [
+      ['develop', ['2022', '2023', '2024'], [
         'AI Masks', 'Generative Remove', 'HDR Edit Mode', 'HDR Merge', 'Panorama', 'AI Denoise', 'Cropped',
       ]],
     ]) {
       visual(`welcome ${id} shows the caption years and exposes every series`, async t => {
         const page = await openApp(t, '', options);
-        await page.getByRole('button', { name: marker }).click();
+        await page.getByRole('combobox', { name: 'Choose a chart question' }).selectOption(id);
         const slide = page.locator(`[data-slide="${id}"][data-active=true]`);
         const next = slide.getByRole('button', { name: 'Next legend page' });
         const names = [];
@@ -268,7 +268,7 @@ export function registerChartVisualTests(openApp, snapshot) {
 
     visual('welcome map keeps its scale and range labels below the world', async t => {
       const page = await openApp(t, '', options);
-      await page.getByRole('button', { name: /Go to slide .*Where have I taken/ }).click();
+      await page.getByRole('combobox', { name: 'Choose a chart question' }).selectOption('countries');
       const plot = page.locator('[data-slide="countries"][data-active=true] .chart-host');
       const frame = await painted(plot);
       inside(frame, frame.labels);
@@ -294,7 +294,7 @@ export function registerChartVisualTests(openApp, snapshot) {
 
     visual('welcome focal medians reveal one badge at a time above the plot', async t => {
       const page = await openApp(t, '', options);
-      await page.getByRole('button', { name: /Go to slide .*shoot wider/ }).click();
+      await page.getByRole('combobox', { name: 'Choose a chart question' }).selectOption('focal');
       const plot = page.locator('[data-slide="focal"][data-active=true] .chart-host');
       const badges = frame => frame.labels.filter(l => l.text.startsWith('Median:'));
       assert.equal(badges(await painted(plot)).length, 0);
