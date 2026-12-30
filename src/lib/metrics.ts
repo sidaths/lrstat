@@ -288,7 +288,7 @@ export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
   },
   ...editTimeMetrics,
   edit_estimate_count: {
-    label: 'Photos with an estimate', compactLabel: 'With estimate', plural: 'Photos with an estimate',
+    label: 'Photos with an estimate', compactLabel: 'Edit Time Coverage', plural: 'Photos with an estimate',
     kind: 'filtered_count', unit: 'entries', inputs: [standardEditTime], aggregateSql: `COUNT(${standardEditTime})`,
   },
   edited_rate: {

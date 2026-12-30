@@ -22,7 +22,7 @@ import { useDashboardQuery } from './useDashboardQuery';
 import './DevelopActivityCards.css';
 
 type Theme = DashboardProps['theme'];
-const TIME_VIEWS = ['By cutoff', 'By year', 'Table'] as const;
+const TIME_VIEWS = ['Edit year', 'Capture year', 'Table'] as const;
 type TimeView = typeof TIME_VIEWS[number];
 const TOOL_TITLE = DEVELOP_TOOL_TABLE_TITLE;
 const TIME_TITLE = 'Estimated Edit Time';
@@ -30,34 +30,32 @@ const YEARLY_TIME_ACTION = 'Open edit time by capture year in Chart Explorer';
 const PHOTOS_FOR_YEARLY_TIME = 'Choose Photos only in Media to explore edit time by capture year.';
 const YEARLY_TIME_EXPLORER: ExplorerChartConfig = {
   ...DEFAULT_EXPLORER_CONFIG, chartType: 'table', xDim: 'year', breakdownDim: 'none', metric: 'median_edit_seconds_120',
+  tableColumns: ['median_edit_seconds_120', 'total_edit_seconds', 'edit_estimate_count'],
 };
-const CAPTURE_YEAR_COLUMN: ChartColumn<{ year: number }> = {
-  id: 'year', label: 'Capture year', numeric: true, align: 'start', value: row => row.year,
-};
-const MEDIAN_TIME_COLUMN = {
-  id: 'median', label: 'Median per measured photo', numeric: true,
-  value: (row: { median: number | null }) => row.median,
-  filterHint: 'Compare seconds, for example >= 60. Enter — for missing values.',
-};
+type CaptureYear = DevelopActivity['years'][number];
+const CAPTURE_TIME_COLUMNS: ChartColumn<CaptureYear>[] = [
+  { id: 'year', label: 'Capture year', numeric: true, align: 'start', value: row => row.year },
+  {
+    id: 'median', label: 'Median per measured photo', shortLabel: 'Median per photo', numeric: true, unit: 's',
+    value: row => row.median,
+  },
+  { id: 'total', label: 'Total edit time', numeric: true, unit: 's', value: row => row.total },
+  {
+    id: 'measured', label: 'Photos with an estimate', shortLabel: 'With estimate', numeric: true, value: row => row.measured,
+    filterHint: 'Compare the number of photos with a time estimate.',
+  },
+];
 
 function EditTimeByYearTable({ activity }: { activity: DevelopActivity }) {
-  const columns: ChartColumn<DevelopActivity['years'][number]>[] = [
-    CAPTURE_YEAR_COLUMN,
-    MEDIAN_TIME_COLUMN,
-    {
-      id: 'measured', label: 'Photos with an estimate', shortLabel: 'With estimate', numeric: true, value: row => row.measured,
-      filterHint: 'Compare the number of photos with a time estimate.',
-    },
-  ];
-
   return (
     <ChartTable className="chart-table-sticky-group" label="Edit time by capture year"
-      caption={`Edit time by capture year at ${STANDARD_EDIT_GAP_SECONDS} s`}
-      rows={activity.years} columns={columns} empty="No photos with a capture year."
-      renderRow={({ year, median, measured, matching }) => (
+      caption="Edit time by capture year"
+      rows={activity.years} columns={CAPTURE_TIME_COLUMNS} empty="No photos with a capture year."
+      renderRow={({ year, median, total, measured, matching }) => (
         <tr key={year}>
           <th scope="row">{year}</th>
           <td className="num">{formatEditTimeValue(median)}</td>
+          <td className="num">{formatEditTimeValue(total)}</td>
           <td className="num">{measured.toLocaleString()} / {matching.toLocaleString()}</td>
         </tr>
       )}
@@ -81,7 +79,7 @@ function durationAxis(maxSeconds: number, theme: Theme) {
 }
 
 function measuredShare(measured: number, matching: number): string {
-  return `${measured.toLocaleString()} of ${matching.toLocaleString()} photos with an estimate`;
+  return `${measured.toLocaleString()} of ${matching.toLocaleString()} ${matching === 1 ? 'photo' : 'photos'} with an estimate`;
 }
 
 function toolOption(activity: DevelopActivity, tools: DevelopToolColumns, colorKeys: string[], theme: Theme): EChartsOption {
@@ -130,65 +128,38 @@ function toolOption(activity: DevelopActivity, tools: DevelopToolColumns, colorK
   return option;
 }
 
-function timeOption(activity: DevelopActivity, theme: Theme): EChartsOption {
-  const tc = getThemeColors(theme);
-  const { axis, secondsPerUnit } = durationAxis(Math.max(...activity.timing.map(({ total }) => total ?? 0)), theme);
-  return {
-    grid: { left: 62, right: 16, top: 25, bottom: 30 },
-    tooltip: {
-      trigger: 'item', confine: true,
-      backgroundColor: tc.tooltipBg, borderColor: tc.tooltipBorder, textStyle: { color: tc.text },
-      formatter: params => {
-        const point = Array.isArray(params) ? params[0] : params;
-        const timing = activity.timing[point.dataIndex];
-        return `<b>${timing.cutoff} s maximum gap</b><br>` +
-          `${formatEditDuration(timing.total)} total · ${formatEditDuration(timing.median)} median<br>` +
-          measuredShare(timing.measured, activity.matching);
-      },
-    },
-    xAxis: {
-      type: 'category', data: activity.timing.map(({ cutoff }) => `${cutoff} s`),
-      axisLabel: { color: tc.text }, axisLine: { lineStyle: { color: tc.axisLine } },
-    },
-    yAxis: axis,
-    series: [{
-      type: 'bar', name: 'Estimated total', barMaxWidth: 74,
-      label: { show: true, position: 'top', color: tc.text, formatter: ({ dataIndex }) => formatEditDuration(activity.timing[dataIndex].total) },
-      data: activity.timing.map(({ cutoff, total }) => ({
-        value: total === null ? null : total / secondsPerUnit,
-        itemStyle: { color: cutoff === STANDARD_EDIT_GAP_SECONDS ? tc.palette[0] : tc.muted, borderRadius: [4, 4, 0, 0] },
-      })),
-    }],
-  };
-}
+type TimeYear = Pick<CaptureYear, 'year' | 'total' | 'median' | 'measured'> & { matching?: number };
 
-function yearlyTimeOption(activity: DevelopActivity, theme: Theme): EChartsOption {
+function yearlyTimeOption(years: readonly TimeYear[], editYear: boolean, theme: Theme): EChartsOption {
   const tc = getThemeColors(theme);
-  const { axis, secondsPerUnit } = durationAxis(Math.max(0, ...activity.years.map(({ median }) => median ?? 0)), theme);
+  const { axis, secondsPerUnit } = durationAxis(Math.max(0, ...years.map(({ total }) => total ?? 0)), theme);
   return {
     color: [tc.palette[0]],
-    grid: { left: 47, right: 14, top: 15, bottom: 30 },
+    grid: { left: 62, right: 14, top: 15, bottom: 30 },
     tooltip: {
       trigger: 'axis', confine: true,
       backgroundColor: tc.tooltipBg, borderColor: tc.tooltipBorder, textStyle: { color: tc.text },
       formatter: params => {
         const point = Array.isArray(params) ? params[0] : params;
-        const year = activity.years[point?.dataIndex];
+        const year = years[point?.dataIndex];
         if (!year) return '';
-        return `<b>${year.year} capture year</b><br>${formatEditDuration(year.median)} median per measured photo<br>` +
-          measuredShare(year.measured, year.matching);
+        const coverage = year.matching === undefined
+          ? `${year.measured.toLocaleString()} ${year.measured === 1 ? 'photo' : 'photos'} with an estimate`
+          : measuredShare(year.measured, year.matching);
+        return `<b>${year.year} ${editYear ? 'edit year (UTC)' : 'capture year'}</b><br>` +
+          `${formatEditTimeValue(year.total)} total<br>${formatEditTimeValue(year.median)} median per measured photo<br>${coverage}`;
       },
     },
     xAxis: {
-      type: 'category', data: activity.years.map(({ year }) => String(year)),
+      type: 'category', data: years.map(({ year }) => String(year)),
       axisLabel: { color: tc.text, hideOverlap: true },
       axisLine: { lineStyle: { color: tc.axisLine } },
     },
     yAxis: axis,
     series: [{
-      type: 'bar', name: 'Median per measured photo', barMaxWidth: 32,
+      type: 'bar', name: 'Total edit time', barMaxWidth: 32, barMinHeight: 1,
       itemStyle: { borderRadius: [3, 3, 0, 0] },
-      data: activity.years.map(({ median }) => median === null ? null : median / secondsPerUnit),
+      data: years.map(({ total }) => total === null ? null : total / secondsPerUnit),
     }],
   };
 }
@@ -217,7 +188,7 @@ function ToolUseCard({ activity, theme, table, setTable, includeBatches, setIncl
   const option = useMemo(() => toolOption(activity, tools, ranked.colorKeys, theme), [activity, tools, ranked, theme]);
   const subtitle = developToolUseSummary(data, tools, 'year', true);
   const card = {
-    className: `${table ? 'col-12' : 'col-6'} develop-activity-card`, title: TOOL_TITLE, fullscreen, subtitle,
+    className: 'col-6 develop-activity-card', title: TOOL_TITLE, fullscreen, subtitle,
     viewControl: <ChartViewOptions ariaLabel="Tool use view" views={{ labels: ['Chart', 'Table'], active: table ? 1 : 0 }}
       onSelect={index => setTable(index === 1)} />,
     headerRight: <DevelopToolBatchToggle checked={includeBatches} onChange={setIncludeBatches} />,
@@ -245,26 +216,29 @@ function EditTimeCard({ activity, theme, view, setView, photosOnly, onOpenInExpl
   photosOnly: boolean;
 }) {
   const fullscreen = usePanelFullscreen();
-  const yearly = view === 'By year';
-  const option = useMemo(() => yearly ? yearlyTimeOption(activity, theme) : timeOption(activity, theme), [activity, theme, yearly]);
-  const standard = activity.timing.find(timing => timing.cutoff === STANDARD_EDIT_GAP_SECONDS)!;
+  const editYear = view === 'Edit year';
+  const years = editYear ? activity.editYears : activity.years;
+  const option = useMemo(() => yearlyTimeOption(years ?? [], editYear, theme), [years, editYear, theme]);
   const canExploreYearly = view === 'Table' && activity.years.length > 0;
+  const { median, measured } = activity.timing;
+  const overallMedian = median === null ? 'Median unavailable.' : `${formatEditTimeValue(median)} median per measured photo.`;
+  const heading = editYear ? 'Total by edit year (UTC).' : view === 'Table' ? overallMedian : 'Total by capture year.';
+  const scope = editYear ? 'Date filters apply to capture dates.' : `${measuredShare(measured, activity.matching)}.`;
   const subtitle = (
     <>
-      <strong>{standard.median === null ? 'Median unavailable' : `${formatEditDuration(standard.median)} median per measured photo`}</strong>
-      {` at the ${STANDARD_EDIT_GAP_SECONDS} s cutoff. ${measuredShare(standard.measured, activity.matching)}.`}
-      {yearly ? ' Grouped by capture year.' : ' Gaps between tool actions can include idle time.'}
+      <strong>{heading}</strong>
+      {` ${scope} Gaps up to ${STANDARD_EDIT_GAP_SECONDS} s can include idle time.`}
       {canExploreYearly && !photosOnly && ` ${PHOTOS_FOR_YEARLY_TIME}`}
     </>
   );
   const card = {
-    className: `${view === 'Table' ? 'col-12' : 'col-6'} develop-activity-card`, title: TIME_TITLE, fullscreen, subtitle,
+    className: 'col-6 develop-activity-card', title: TIME_TITLE, fullscreen, subtitle,
     viewControl: <ChartViewOptions ariaLabel="Edit time view" views={{ labels: TIME_VIEWS, active: TIME_VIEWS.indexOf(view) }}
       onSelect={index => setView(TIME_VIEWS[index])} />,
   };
-  const emptyMessage = yearly
-    ? (activity.years.some(year => year.measured) ? undefined : 'No edit time estimates for dated photos.')
-    : (activity.timing.some(cutoff => cutoff.measured) ? undefined : 'No recorded gaps between eligible tool actions.');
+  const emptyMessage = years === null ? 'Reimport the Lightroom catalog to add estimates by edit year.'
+    : years.some(year => year.measured) ? undefined
+      : editYear ? 'No recorded gaps between eligible tool actions.' : 'No edit time estimates for dated photos.';
   const actions: ChartAction[] = canExploreYearly ? [{
     id: 'explorer', icon: Compass, label: YEARLY_TIME_ACTION, disabled: !photosOnly,
     tooltip: photosOnly ? YEARLY_TIME_ACTION : PHOTOS_FOR_YEARLY_TIME,
@@ -286,7 +260,7 @@ const loadDevelopActivity = (filters: DashboardProps['filters']) => duckdbEngine
 
 export function DevelopActivityCards({ filters, theme, onOpenInExplorer }: Pick<DashboardProps, 'filters' | 'theme' | 'onOpenInExplorer'>) {
   const [toolTable, setToolTable] = useState(false);
-  const [timeView, setTimeView] = useState<TimeView>('By cutoff');
+  const [timeView, setTimeView] = useState<TimeView>();
   const [includeBatches, setIncludeBatches] = useState(false);
   const { data: activity, loading, failed } = useDashboardQuery(filters, loadDevelopActivity, filters.media !== 'videos');
   if (filters.media !== 'videos' && activity?.covered) {
@@ -294,7 +268,8 @@ export function DevelopActivityCards({ filters, theme, onOpenInExplorer }: Pick<
       <>
         <ToolUseCard activity={activity} theme={theme} table={toolTable} setTable={setToolTable}
           includeBatches={includeBatches} setIncludeBatches={setIncludeBatches} onOpenInExplorer={onOpenInExplorer} />
-        <EditTimeCard activity={activity} theme={theme} view={timeView} setView={setTimeView}
+        <EditTimeCard activity={activity} theme={theme} view={timeView ?? (activity.editYears === null ? 'Capture year' : 'Edit year')}
+          setView={setTimeView}
           photosOnly={filters.media === 'photos'} onOpenInExplorer={onOpenInExplorer} />
       </>
     );

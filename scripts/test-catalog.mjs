@@ -1120,9 +1120,11 @@ test('Develop tool colours and percentage scale persist when batches reorder too
 
   const region = tool.getByRole('region', { name: 'Recorded Develop Tool Use by Capture Year', exact: true });
   assert.deepEqual(await chartViewLabels(tool), ['Chart', 'Table']);
+  const chartWidth = await tool.evaluate(el => el.clientWidth);
   await chooseChartView(tool, 'Table');
   await region.getByRole('rowheader', { name: '2024' }).waitFor();
-  assert.equal(await tool.evaluate(el => el.clientWidth > el.parentElement.clientWidth * 0.9), true);
+  assert.equal(await tool.evaluate(el => el.clientWidth), chartWidth);
+  assert.ok(await tool.evaluate(el => el.clientWidth < el.parentElement.clientWidth * 0.5));
   await page.setViewportSize({ width: 390, height: 844 });
   const first = region.getByRole('rowheader', { name: '2024' });
   const before = (await first.boundingBox()).x;

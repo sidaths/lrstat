@@ -1,4 +1,4 @@
-import { chartCard, chartViewLabels, chooseChartView, clickChartAction, previewChart } from './browser/chart-toolbar.mjs';
+import { chartCard, chartViewLabels, chooseChartView, clickChartAction, previewChart, selectedChartView } from './browser/chart-toolbar.mjs';
 import { selectPreset } from './explorer-preset.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -775,7 +775,31 @@ test('a read-only Lightroom catalog survives import, cache restore and snapshot 
   const tools = chartCard(fresh, 'Recorded Develop Tool Use by Capture Year');
   const times = chartCard(fresh, 'Estimated Edit Time');
   assert.deepEqual(await chartViewLabels(tools), ['Chart', 'Table']);
-  assert.deepEqual(await chartViewLabels(times), ['By cutoff', 'By year', 'Table']);
+  assert.deepEqual(await chartViewLabels(times), ['Edit year', 'Capture year', 'Table']);
+  await selectedChartView(times, 'Edit year').waitFor();
+  const readAnnualPlot = async year => {
+    const host = await times.locator('.chart-host').elementHandle();
+    try {
+      const result = await fresh.waitForFunction(async ({ host, year }) => {
+        const { echarts } = await import('/src/lib/echartsCore.ts');
+        const option = echarts.getInstanceByDom(host)?.getOption();
+        const years = option?.xAxis[0].data;
+        const dataIndex = years?.indexOf(year) ?? -1;
+        if (dataIndex < 0) return false;
+        return {
+          years, series: option.series[0].name, totalMinutes: option.series[0].data[dataIndex],
+          tooltip: option.tooltip[0].formatter({ dataIndex }),
+        };
+      }, { host, year });
+      try { return await result.jsonValue(); } finally { await result.dispose(); }
+    } finally {
+      await host.dispose();
+    }
+  };
+  assert.deepEqual(await readAnnualPlot('2001'), {
+    years: ['2001'], series: 'Total edit time', totalMinutes: 1.5,
+    tooltip: '<b>2001 edit year (UTC)</b><br>1m 30s total<br>1m 30s median per measured photo<br>1 photo with an estimate',
+  });
   await chooseChartView(tools, 'Table');
   const toolTable = fresh.getByRole('table', { name: 'Recorded Develop Tool Use by Capture Year' });
   await toolTable.getByRole('button', { name: 'Sort by Exposure', exact: true }).waitFor();
@@ -792,21 +816,40 @@ test('a read-only Lightroom catalog survives import, cache restore and snapshot 
   await toolTable.getByRole('button', { name: 'Sort by Sharpening', exact: true }).waitFor();
   assert.equal(await exposureFilter.getAttribute('aria-label'), 'Filter Exposure');
   assert.ok(await toolTable.getByRole('rowheader').count());
-  await chooseChartView(times, 'By year');
-  await fresh.getByText(/at the 120 s cutoff.*Grouped by capture year/).waitFor();
+  await chooseChartView(times, 'Capture year');
+  await times.getByText('Total by capture year.').waitFor();
+  assert.deepEqual(await readAnnualPlot('2024'), {
+    years: ['1948', '2024'], series: 'Total edit time', totalMinutes: 1.5,
+    tooltip: '<b>2024 capture year</b><br>1m 30s total<br>1m 30s median per measured photo<br>1 of 2 photos with an estimate',
+  });
   await chooseChartView(times, 'Table');
   const years = fresh.getByRole('table', { name: 'Edit time by capture year', exact: true });
   await years.waitFor();
-  assert.deepEqual(await years.locator('tbody tr').first().locator('td').allTextContents(), ['—', '0 / 1']);
-  assert.deepEqual(await years.locator('tbody tr').last().locator('td').allTextContents(), ['1m 30s', '1 / 2']);
+  assert.deepEqual(await years.locator('tbody tr').first().locator('td').allTextContents(), ['—', '—', '0 / 1']);
+  assert.deepEqual(await years.locator('tbody tr').last().locator('td').allTextContents(), ['1m 30s', '1m 30s', '1 / 2']);
   await years.getByRole('button', { name: 'Filter Photos with an estimate', exact: true }).press('Enter');
   const measuredFilter = fresh.getByRole('searchbox', { name: 'Filter Photos with an estimate' });
   await measuredFilter.fill('1');
   await measuredFilter.press('Enter');
-  assert.deepEqual(await years.locator('tbody td').allTextContents(), ['1m 30s', '1 / 2']);
-  assert.equal(await years.locator('caption').textContent(), 'Edit time by capture year at 120 s');
+  assert.deepEqual(await years.locator('tbody td').allTextContents(), ['1m 30s', '1m 30s', '1 / 2']);
+  assert.equal(await years.locator('caption').textContent(), 'Edit time by capture year');
   await fresh.close();
   const modernRows = tableFromIPC(readParquet(bytes).intoIPCStream());
+  const beforeEditYear = modernRows.select(modernRows.schema.fields.map(field => field.name).filter(name =>
+    name !== 'develop_history_edit_years'));
+  const beforeEditYearPath = join(dir, 'Before-Edit-Year.lrstat');
+  await writeFile(beforeEditYearPath, writeParquet(Table.fromIPCStream(tableToIPC(beforeEditYear, 'stream'))));
+  const beforeEditYearPage = await importFile(beforeEditYearPath);
+  await beforeEditYearPage.getByRole('link', { name: 'Develop & AI' }).click();
+  const legacyTimes = chartCard(beforeEditYearPage, 'Estimated Edit Time');
+  await selectedChartView(legacyTimes, 'Capture year').waitFor();
+  await legacyTimes.locator('.chart-host canvas').first().waitFor();
+  await chooseChartView(legacyTimes, 'Edit year');
+  await legacyTimes.getByRole('status').getByText('Reimport the Lightroom catalog to add estimates by edit year.').waitFor();
+  assert.equal(await legacyTimes.locator('.chart-host').count(), 0);
+  await chooseChartView(legacyTimes, 'Table');
+  await legacyTimes.getByRole('table', { name: 'Edit time by capture year' }).getByRole('rowheader', { name: '2024' }).waitFor();
+  await beforeEditYearPage.close();
   const oldRows = modernRows.select(modernRows.schema.fields.map(field => field.name).filter(name =>
     !name.startsWith('xmp_') && !name.startsWith('develop_history_') && !name.startsWith('saved_develop_') &&
     !['location_source', 'source_file_id', 'file_size_bytes', 'activity_hours', 'last_export_time',

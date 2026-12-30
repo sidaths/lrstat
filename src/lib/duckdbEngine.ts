@@ -56,7 +56,7 @@ import { singleFeatureStyle } from './editStyles';
 import {
   buildDevelopActivityQuery, buildDevelopToolUseQuery, buildEditTimeCutoffsQuery,
   collectDevelopActivity, collectDevelopToolUse, collectEditTimeCutoffs,
-  hasDevelopHistory, hasDevelopToolHistory, hasEditTimeCutoffs,
+  hasDevelopHistory, hasDevelopToolHistory, hasEditTimeByYear, hasEditTimeCutoffs,
   type DevelopActivity, type DevelopActivityRow, type DevelopToolUse, type DevelopToolUseRow,
   type EditTimeCutoffs, type EditTimeCutoffsRow,
 } from './developActivity';
@@ -2495,11 +2495,12 @@ export class DuckDbEngine {
   }
 
   async queryDevelopActivity(filters: GlobalFilters): Promise<DevelopActivity | null> {
-    if (this.cleanupSettled) await this.cleanupSettled;
+    while (this.cleanupSettled) await this.cleanupSettled;
     if (!this.hasData || !hasDevelopHistory(this.rawColumns)) return null;
+    const includeEditYears = hasEditTimeByYear(this.rawColumns);
     return collectDevelopActivity(await this.runRows<DevelopActivityRow>(
-      buildDevelopActivityQuery(filters), 'developHistory:activity',
-    ));
+      buildDevelopActivityQuery(filters, includeEditYears), 'developHistory:activity',
+    ), includeEditYears);
   }
 
   async queryDevelopToolUse(

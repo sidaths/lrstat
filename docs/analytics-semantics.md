@@ -384,7 +384,9 @@ The table shows up to six tool columns, ranked across the included groups using 
 
 On Overview, choose **Edit Time** in the **Data completeness** card for the total estimated time, median among photos with an estimate, and coverage at maximum gaps of 60, 120 and 300 seconds. Each cutoff can have a different population. Estimates cover matching stills, including photos without a capture date when the filters allow them.
 
-In Develop, **Estimated Edit Time → By cutoff** plots the same totals. **By year** and **Table** group photos by capture year and show the median among photos with an estimate at 120 seconds. Their coverage uses all matching stills in each year. Years with zero measured photos have no median. Open the yearly table in Chart Explorer when Media is set to **Photos only**.
+In Develop, **Estimated Edit Time** plots total time from eligible gaps of up to 120 seconds. **Edit year** assigns each gap to the UTC year of its later action. A photo can contribute to multiple edit years. Its tooltip shows the median time per measured photo within that year and how many photos contribute. **Capture year** groups each photo's full estimate by the year it was taken. **Table** shows the median per measured photo, total estimated time and coverage for each capture year. Coverage uses all matching stills in each capture year. Years with zero measured photos have missing durations. Date filters select photos by capture date in every view. Reimport the Lightroom catalog to add the edit-year view to older snapshots.
+
+With Media set to **Photos only**, open the table in Chart Explorer to carry over all three columns. **Photos with an estimate** displays the measured and matching stills, and sorts and filters by the measured count. The CSV exports both counts as numbers.
 
 Photos without an eligible gap or a readable summary have unknown edit time. All views respect media, virtual copies and the other filters. Videos are outside the Develop history population.
 

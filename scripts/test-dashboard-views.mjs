@@ -558,7 +558,7 @@ test('the bundled sample shows capture settings and usable Develop controls on p
   await page.setViewportSize({ width: 320, height: 830 });
   await tools.getByRole('checkbox', { name: 'Include likely batches' }).check();
   await chartViews(tools).waitFor();
-  await directChartViews(time).waitFor();
+  await chartViews(time).waitFor();
   const directToolsFit = await tools.locator('.card-header').evaluate(header => {
     const width = selector => header.querySelector(selector).getBoundingClientRect().width;
     const gap = parseFloat(getComputedStyle(header).getPropertyValue('--chart-toolbar-gap'));
@@ -567,10 +567,14 @@ test('the bundled sample shows capture settings and usable Develop controls on p
   assert.equal(await directChartViews(tools).isVisible(), directToolsFit);
   assert.equal(await chartViewPicker(tools).isVisible(), !directToolsFit);
   assert.deepEqual(await chartViewLabels(tools), ['Chart', 'Table']);
-  assert.deepEqual(await chartViewLabels(time), ['By cutoff', 'By year', 'Table']);
-  await chooseChartView(time, 'By year');
-  await selectedChartView(time, 'By year').waitFor();
-  await time.getByText(/median per measured photo/).first().waitFor();
+  assert.deepEqual(await chartViewLabels(time), ['Edit year', 'Capture year', 'Table']);
+  await selectedChartView(time, 'Edit year').waitFor();
+  await time.getByText('Total by edit year (UTC).', { exact: true }).waitFor();
+  await time.getByText(/Date filters apply to capture dates/).waitFor();
+  await time.locator('.chart-host canvas').first().waitFor();
+  await chooseChartView(time, 'Capture year', { keyboard: true });
+  await selectedChartView(time, 'Capture year').waitFor();
+  await time.getByText('Total by capture year.').waitFor();
   for (const owner of [tools, time]) {
     await owner.locator('.chart-host canvas').first().waitFor();
     await checkHeader(owner, { placement: 'below' });
@@ -578,33 +582,64 @@ test('the bundled sample shows capture settings and usable Develop controls on p
   }
 });
 
-test('Develop opens the annual edit time table in Explorer with its selection intact', async t => {
+test('Develop keeps both tables half width and opens the annual edit time table in Explorer', async t => {
   const date = '2014-01-01..';
-  const page = await openSample(t, `develop?d=${date}`, { viewport: { width: 320, height: 830 } });
+  const page = await openSample(t, `develop?d=${date}`, { viewport: { width: 1440, height: 900 } });
   const time = card(page, 'Estimated Edit Time');
+  const tools = card(page, 'Recorded Develop Tool Use by Capture Year');
   const action = 'Open edit time by capture year in Chart Explorer';
-  await selectedChartView(time, 'By cutoff').waitFor();
+  const position = owner => owner.evaluate(el => ({ width: el.offsetWidth, top: el.offsetTop, left: el.offsetLeft }));
+  await selectedChartView(time, 'Edit year').waitFor();
   assert.equal(await button(time, action).count(), 0);
-  await chooseChartView(time, 'By year');
-  await selectedChartView(time, 'By year').waitFor();
+  await chooseChartView(time, 'Capture year');
+  await selectedChartView(time, 'Capture year').waitFor();
   assert.equal(await button(time, action).count(), 0);
-  await chooseChartView(time, 'Table');
+  const start = await Promise.all([position(tools), position(time)]);
+  assert.equal(start[0].top, start[1].top);
+  assert.ok(start[0].left < start[1].left);
+  assert.equal(start[0].width, start[1].width);
+  await chooseChartView(time, 'Table', { keyboard: true });
   await selectedChartView(time, 'Table').waitFor();
   const yearly = time.getByRole('table', { name: 'Edit time by capture year', exact: true });
-  await yearly.getByText('Edit time by capture year at 120 s', { exact: true }).waitFor();
-  assert.equal(await time.getByRole('table', { name: 'Estimated Edit Time', exact: true }).count(), 0);
+  await yearly.getByText('Edit time by capture year', { exact: true }).waitFor();
+  await time.locator('.card-subtitle strong').filter({ hasText: /median per measured photo/ }).waitFor();
+  await time.getByText(/Gaps up to 120 s can include idle time/).waitFor();
+  assert.deepEqual(await Promise.all([position(tools), position(time)]), start);
+  await chooseChartView(tools, 'Table', { keyboard: true });
+  await tools.getByRole('table', { name: 'Recorded Develop Tool Use by Capture Year' }).waitFor();
+  assert.deepEqual(await Promise.all([position(tools), position(time)]), start);
+  for (const owner of [tools, time]) await checkHeader(owner);
+  assert.deepEqual(await yearly.getByRole('columnheader').evaluateAll(columns =>
+    columns.map(column => column.getAttribute('aria-label'))),
+  ['Capture year', 'Median per measured photo', 'Total edit time', 'Photos with an estimate']);
+
   const readRows = table => table.locator('tbody tr').evaluateAll(rows =>
     rows.map(row => [...row.cells].map(cell => cell.textContent.trim())));
-  const expected = (await readRows(yearly)).map(([year, duration, coverage]) =>
-    [year, duration, coverage.replace(' / ', ' of ')]);
+  const expected = (await readRows(yearly)).map(([year, median, total, coverage]) =>
+    [year, median, total, coverage.replace(' / ', ' of ')]);
   assert.ok(expected.length > 0);
+  await resizeCharts(page, 320, 830);
   await checkHeader(time, { placement: 'below' });
+  await yearly.getByText('Total edit time', { exact: true }).waitFor();
   assert.ok(await time.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+  const fullscreenButton = button(time, 'View Estimated Edit Time full screen');
+  await fullscreenButton.press('Enter');
+  const fullscreen = page.getByRole('dialog', { name: 'Estimated Edit Time' });
+  const fullTable = fullscreen.getByRole('table', { name: 'Edit time by capture year' });
+  await fullTable.waitFor();
+  const sortByTotal = button(fullTable, 'Sort by Total edit time');
+  await sortByTotal.press('Enter');
+  await sortByTotal.and(page.locator(':focus')).waitFor();
+  assert.equal(await fullTable.getByRole('columnheader', { name: 'Total edit time' }).getAttribute('aria-sort'), 'ascending');
+  await page.keyboard.press('Escape');
+  await fullscreen.waitFor({ state: 'hidden' });
+  await fullscreenButton.and(page.locator(':focus')).waitFor();
 
   await clickChartAction(time, action);
   await page.waitForURL(url => url.hash.startsWith('#/explorer'));
   assert.equal(hashParams(page).get('e.type'), 'table');
   assert.equal(hashParams(page).get('e.m'), 'median_edit_seconds_120');
+  assert.equal(hashParams(page).get('e.cols'), 'median_edit_seconds_120,total_edit_seconds,edit_estimate_count');
   assert.equal(hashParams(page).get('e.x') ?? 'year', 'year');
   assert.equal(hashParams(page).get('d'), date);
   assert.equal(hashParams(page).get('media'), null);

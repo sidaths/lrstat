@@ -18,7 +18,7 @@ Explore years of camera gear, lens habits, travel locations, culling rates, and 
   - **Gear & Optics:** Camera model and lens usage, sensor format and lens mount breakdowns, shutter/aperture/35mm-equivalent focal-length/ISO distributions, exposure compensation by capture year, program or metering mode, and a focal-length × aperture heatmap.
   - **Travel & Map:** Interactive **Country Choropleth** and dynamically re-clustered **GPS Density Points** map (zoom/pan viewport clustering), clickable With/Without GPS KPIs, yearly GPS coverage, Lightroom vs. LRStat location breakdowns, top countries/cities, and top shoots/trips.
   - **Culling & Tags:** Independent pick and 3★ or higher rates by camera model and lens, file formats, virtual copies, keywords, and collections.
-  - **Develop & AI:** Deep dive into Lightroom editing workflows—adjusted vs. reset vs. untouched, crops & retained frame %, masks & AI masks, B&W, HDR edit mode, HDR/Panorama photo merges, Retouching & Generative Remove, AI Denoise / Super Resolution / Raw Details, Point Color, Lens Blur, external edits, and process versions. [Recorded tool usage and estimated edit time](docs/analytics-semantics.md#develop-dashboard-history-views) compare capture years and show how inactivity cutoffs affect time estimates.
+  - **Develop & AI:** Deep dive into Lightroom editing workflows—adjusted vs. reset vs. untouched, crops & retained frame %, masks & AI masks, B&W, HDR edit mode, HDR/Panorama photo merges, Retouching & Generative Remove, AI Denoise / Super Resolution / Raw Details, Point Color, Lens Blur, external edits, and process versions. [Recorded tool usage](docs/analytics-semantics.md#develop-dashboard-history-views) compares capture years. Estimated edit time compares UTC edit years or capture years and includes a capture-year table with median and total durations.
 - **Chart Explorer and custom dashboards** let you combine dimensions with counts, rates and photographic measurements. Compare cameras, lenses, keywords, collections, GPS sources and photographic settings. Save charts to named dashboards or export PNG images and CSV data.
   - On ordered line and area charts, Photo Count, % of Total and Cumulative Count show the median capture date, time or setting along X. You can turn the line off.
   - For ISO, focal length, aperture and crop factor, enable a horizontal median to compare the chart with the individual photo readings. The label stays visible for a single series. With several series, hover, tap a series or focus the chart and use ↑ and ↓ to inspect the references. [How LRStat calculates medians](docs/analytics-semantics.md#median-populations).
@@ -289,10 +289,7 @@ Use **Captures** with **Last Export Date (UTC)** or **Last Export Month (UTC)** 
 to count a photo once on its most recent export. Reimport the Lightroom
 catalog to add hourly tool counts to an existing snapshot.
 
-Other presets include **Recorded Export Rate by Flag**, **Develop Intensity
-by Flag**, **Exposure Compensation in Third Stops**, **Orientation Mix by
-Capture Year** and **Median File Size by Extension**. The Develop preset
-also compares estimated edit times using three maximum gaps between actions.
+Other presets include **Recorded Export Rate by Flag**, **Develop Intensity by Flag**, **Exposure Compensation in Third Stops**, **Orientation Mix by Capture Year** and **Median File Size by Extension**. In **Overview**, choose **Edit Time** on the **Data completeness** card to compare estimates at three maximum gaps between actions.
 
 The compass on a dashboard opens the whole panel in Explorer with the current view selected. On Overview, use **Days** to count distinct capture dates by month or **Calendar** to inspect individual dates. On Gear, compare how a lens was used across cameras, actual focal ranges and years.
 

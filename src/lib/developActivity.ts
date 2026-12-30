@@ -7,6 +7,8 @@ import { buildFromWithUnnest, buildWhereClause, filteredPhotoSource, getDimensio
 
 const CUTOFFS = [60, STANDARD_EDIT_GAP_SECONDS, 300] as const;
 const DURATION_COLUMNS = CUTOFFS.map(cutoff => `develop_history_seconds_${cutoff}`);
+const STANDARD_DURATION_COLUMN = `develop_history_seconds_${STANDARD_EDIT_GAP_SECONDS}`;
+const EDIT_YEARS_COLUMN = 'develop_history_edit_years';
 const TOOL_LIMIT = 6;
 const PHOTO_TOOL_COUNTS_SQL = `
   COUNT(DISTINCT id) FILTER (WHERE entry.individual_count > 0) AS outsideBatches,
@@ -21,7 +23,11 @@ export function hasEditTimeCutoffs(columns: ReadonlySet<string>): boolean {
 }
 
 export function hasDevelopHistory(columns: ReadonlySet<string>): boolean {
-  return hasEditTimeCutoffs(columns) && hasDevelopToolHistory(columns);
+  return columns.has(STANDARD_DURATION_COLUMN) && hasDevelopToolHistory(columns);
+}
+
+export function hasEditTimeByYear(columns: ReadonlySet<string>): boolean {
+  return columns.has(EDIT_YEARS_COLUMN);
 }
 
 interface PhotoCoverage {
@@ -29,17 +35,24 @@ interface PhotoCoverage {
   covered: number;
 }
 
-interface DevelopActivityYear extends PhotoCoverage {
-  year: number;
-  measured: number;
-  median: number | null;
-}
-
-export interface DevelopTiming {
-  cutoff: typeof CUTOFFS[number];
+interface EditTimeEstimate {
   measured: number;
   total: number | null;
   median: number | null;
+}
+
+interface DevelopActivityYear extends PhotoCoverage, EditTimeEstimate {
+  year: number;
+}
+
+interface EditTimeYear extends EditTimeEstimate {
+  year: number;
+  total: number;
+  median: number;
+}
+
+export interface DevelopTiming extends EditTimeEstimate {
+  cutoff: typeof CUTOFFS[number];
 }
 
 interface ToolCounts {
@@ -71,9 +84,11 @@ export interface EditTimeCutoffs extends PhotoCoverage {
   timing: DevelopTiming[];
 }
 
-export interface DevelopActivity extends EditTimeCutoffs {
+export interface DevelopActivity extends PhotoCoverage {
   undated: number;
+  timing: DevelopTiming;
   years: DevelopActivityYear[];
+  editYears: EditTimeYear[] | null;
   tools: ToolUsage[];
 }
 
@@ -81,8 +96,9 @@ type TimingFields = Record<`${'measured' | 'total' | 'median'}_${typeof CUTOFFS[
 export type EditTimeCutoffsRow = PhotoCoverage & TimingFields;
 
 export type DevelopActivityRow =
-  | ({ kind: 'summary'; undated: number } & EditTimeCutoffsRow)
+  | ({ kind: 'summary'; undated: number } & PhotoCoverage & EditTimeEstimate)
   | ({ kind: 'year' } & DevelopActivityYear)
+  | ({ kind: 'edit_year' } & EditTimeYear)
   | ({ kind: 'tool' } & ToolUsage);
 
 export type DevelopToolUseRow =
@@ -109,26 +125,29 @@ export function buildEditTimeCutoffsQuery(filters: GlobalFilters): string {
   `;
 }
 
-export function buildDevelopActivityQuery(filters: GlobalFilters): string {
+function editTimeAggregates(column: string): string {
+  return `COUNT(${column}) AS measured, SUM(${column}) AS total, MEDIAN(${column}) AS median`;
+}
+
+export function buildDevelopActivityQuery(filters: GlobalFilters, includeEditYears: boolean): string {
   // Use the same validated timings as Explorer. Join only the remaining
   // history fields from photos_raw and expand the tools after counting photos.
   return `
     WITH matching AS MATERIALIZED (
       SELECT cleaned.id, cleaned.year, raw.develop_history_steps, raw.develop_history_tool_counts,
-        ${DURATION_COLUMNS.map(column => `cleaned.${column}`).join(', ')}
-      FROM (SELECT id, year, is_video, ${DURATION_COLUMNS.join(', ')} FROM photos_clean ${buildWhereClause(filters)}) cleaned
+        cleaned.${STANDARD_DURATION_COLUMN} AS edit_seconds${includeEditYears ? `, raw.${EDIT_YEARS_COLUMN}` : ''}
+      FROM (SELECT id, year, is_video, ${STANDARD_DURATION_COLUMN} FROM photos_clean ${buildWhereClause(filters)}) cleaned
       JOIN photos_raw raw USING (id)
       WHERE NOT cleaned.is_video
     )
     SELECT
       'summary' AS kind, COUNT(*) AS matching, COUNT(develop_history_steps) AS covered,
       COUNT(develop_history_steps) FILTER (WHERE year IS NULL) AS undated,
-      ${timingAggregates}
+      ${editTimeAggregates('edit_seconds')}
     FROM matching
     UNION ALL BY NAME
     SELECT 'year' AS kind, year, COUNT(*) AS matching, COUNT(develop_history_steps) AS covered,
-      COUNT(develop_history_seconds_${STANDARD_EDIT_GAP_SECONDS}) AS measured,
-      MEDIAN(develop_history_seconds_${STANDARD_EDIT_GAP_SECONDS}) AS median
+      ${editTimeAggregates('edit_seconds')}
     FROM matching
     WHERE year IS NOT NULL
     GROUP BY year
@@ -139,6 +158,18 @@ export function buildDevelopActivityQuery(filters: GlobalFilters): string {
       WHERE year IS NOT NULL AND develop_history_steps IS NOT NULL
     )
     GROUP BY year, entry.tool
+    ${includeEditYears ? `
+    UNION ALL BY NAME
+    SELECT 'edit_year' AS kind, year, ${editTimeAggregates('seconds')}
+    FROM (
+      SELECT id, entry.edit_year AS year, SUM(entry.seconds) AS seconds
+      FROM (
+        SELECT id, UNNEST(${EDIT_YEARS_COLUMN}) AS entry FROM matching WHERE edit_seconds > 0
+      )
+      WHERE entry.edit_year BETWEEN 2001 AND 9999 AND isfinite(entry.seconds) AND entry.seconds > 0
+      GROUP BY id, entry.edit_year
+    )
+    GROUP BY year` : ''}
   `;
 }
 
@@ -153,14 +184,29 @@ export function collectEditTimeCutoffs(summary: EditTimeCutoffsRow | undefined):
   };
 }
 
-export function collectDevelopActivity(rows: readonly DevelopActivityRow[]): DevelopActivity {
+export function collectDevelopActivity(rows: readonly DevelopActivityRow[], includeEditYears: boolean): DevelopActivity {
   const summary = rows.find(row => row.kind === 'summary');
+  const editYears = rows.flatMap(row => row.kind === 'edit_year' ? [{
+    year: row.year, measured: row.measured, total: row.total, median: row.median,
+  }] : []).sort((a, b) => a.year - b.year);
+  const expectedTotal = summary?.total ?? 0;
+  const allocatedTotal = editYears.reduce((sum, year) => sum + year.total, 0);
+  // The year allocations cover the same gaps as the standard total. A
+  // discrepancy indicates incomplete data, allowing for summation order.
+  const completeEditYears = includeEditYears && Number.isFinite(expectedTotal) &&
+    Math.abs(allocatedTotal - expectedTotal) <= Math.max(1e-6, expectedTotal * 1e-12);
   return {
-    ...collectEditTimeCutoffs(summary),
+    matching: summary?.matching ?? 0,
+    covered: summary?.covered ?? 0,
     undated: summary?.undated ?? 0,
+    timing: {
+      cutoff: STANDARD_EDIT_GAP_SECONDS, measured: summary?.measured ?? 0,
+      total: summary?.total ?? null, median: summary?.median ?? null,
+    },
     years: rows.flatMap(row => row.kind === 'year' ? [{
-      year: row.year, matching: row.matching, covered: row.covered, measured: row.measured, median: row.median,
+      year: row.year, matching: row.matching, covered: row.covered, measured: row.measured, total: row.total, median: row.median,
     }] : []).sort((a, b) => a.year - b.year),
+    editYears: completeEditYears ? editYears : null,
     tools: rows.flatMap(row => row.kind === 'tool'
       ? [{ year: row.year, tool: row.tool, outsideBatches: row.outsideBatches, includingBatches: row.includingBatches }]
       : []),
