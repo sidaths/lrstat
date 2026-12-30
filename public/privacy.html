@@ -360,6 +360,23 @@
         margin-inline: 5px;
       }
 
+      @media (max-width: 640px), (max-height: 500px) and (pointer: coarse) {
+        .app-footer {
+          font-size: 12px;
+          color: color-mix(in srgb, var(--text-secondary), var(--text-primary));
+        }
+
+        .footer-meta {
+          font-size: 11px;
+          color: color-mix(in srgb, var(--text-secondary) 75%, var(--text-muted));
+        }
+
+        .app-footer .footer-meta a:is(:hover, :focus-visible) {
+          color: var(--accent-hover);
+          text-decoration: underline;
+        }
+      }
+
       @media (prefers-contrast: more) {
         .footer-meta {
           color: var(--text-primary);
@@ -605,8 +622,6 @@
           <a href="privacy.html">Privacy</a>
           <span class="footer-sep" aria-hidden="true">·</span>
           <a href="terms.html">Terms</a>
-          <span class="footer-sep" aria-hidden="true">·</span>
-          <span>© 2006 LRStat</span>
         </small>
       </footer>
     </div>

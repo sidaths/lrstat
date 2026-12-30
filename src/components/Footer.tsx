@@ -44,8 +44,6 @@ export function Footer() {
           Terms
         </a>
         <span className="footer-sep" aria-hidden="true">·</span>
-        <span>© 2006 LRStat</span>
-        <span className="footer-sep" aria-hidden="true">·</span>
         <span className="footer-version">
           {commit ? (
             <a

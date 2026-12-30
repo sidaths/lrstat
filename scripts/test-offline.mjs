@@ -351,7 +351,7 @@ test('the centred 2× heading stays as sharp as the same text without scaling', 
   assert.ok(reference > 0 && actual >= reference * 0.85, `Heading contrast ${actual} vs ${reference}`);
 });
 
-test('the GitHub link fits the inline mark and only the icon changes colour on hover', async t => {
+test('the GitHub link fits the inline mark and only the icon changes colour on hover and focus', async t => {
   const { page, blocked } = await localPage(t);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
@@ -377,9 +377,56 @@ test('the GitHub link fits the inline mark and only the icon changes colour on h
     assert.deepEqual(hovered, { ...resting, fill: hovered.fill });
     await page.mouse.move(0, 0);
     assert.deepEqual(await appearance(), resting);
+    await page.getByRole('contentinfo').getByRole('link', { name: 'Privacy', exact: true }).focus();
+    await page.keyboard.press('Shift+Tab');
+    await link.and(page.locator(':focus-visible')).waitFor();
+    assert.deepEqual(await appearance(), hovered);
+    await link.blur();
   }
   assert.deepEqual(blocked, []);
 });
+
+async function checkMobileFooterHierarchy(footer) {
+  const layout = await footer.evaluate(el => {
+    const credit = el.querySelector('p');
+    const meta = el.querySelector('.footer-meta');
+    const root = getComputedStyle(document.documentElement);
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 1;
+    const context = canvas.getContext('2d', { willReadFrequently: true });
+    function luminance(color) {
+      context.clearRect(0, 0, 1, 1);
+      context.fillStyle = color;
+      context.fillRect(0, 0, 1, 1);
+      const channels = Array.from(context.getImageData(0, 0, 1, 1).data).slice(0, 3);
+      const linear = channels.map(channel => {
+        const value = channel / 255;
+        return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+      });
+      return linear[0] * 0.2126 + linear[1] * 0.7152 + linear[2] * 0.0722;
+    }
+    // The noise and radial glow blend the canvas and glow colours. Check
+    // each foreground against both endpoints, including the strongest glow.
+    const backgrounds = ['--bg-canvas', '--bg-glow'].map(name => luminance(root.getPropertyValue(name)));
+    const contrast = element => {
+      const text = luminance(getComputedStyle(element).color);
+      return Math.min(...backgrounds.map(bg => (Math.max(text, bg) + 0.05) / (Math.min(text, bg) + 0.05)));
+    };
+    return {
+      creditSize: getComputedStyle(credit).fontSize,
+      metaSize: getComputedStyle(meta).fontSize,
+      creditContrast: contrast(credit),
+      metaContrast: contrast(meta),
+      linkContrasts: Array.from(meta.querySelectorAll('a'), contrast),
+      fits: meta.scrollWidth <= meta.clientWidth,
+    };
+  });
+  assert.equal(layout.creditSize, '12px');
+  assert.equal(layout.metaSize, '11px');
+  assert.ok(layout.creditContrast >= layout.metaContrast * 1.5, JSON.stringify(layout));
+  assert.ok(layout.metaContrast >= 4.5 && layout.linkContrasts.every(ratio => ratio >= 4.5), JSON.stringify(layout));
+  assert.ok(layout.fits);
+}
 
 test('the offline build version has balanced spacing below the footer credit', async t => {
   const { page, blocked } = await localPage(t);
@@ -390,9 +437,8 @@ test('the offline build version has balanced spacing below the footer credit', a
   const { version, commit } = buildVersion;
   assert.equal(await label.innerText(), version);
   const meta = footer.locator('.footer-meta');
-  assert.deepEqual(await meta.locator(':scope > :not([aria-hidden])').allTextContents(), [
-    'Privacy', 'Terms', '© 2006 LRStat', version,
-  ]);
+  assert.deepEqual(await meta.locator(':scope > *').allTextContents(), ['Privacy', '·', 'Terms', '·', version]);
+  assert.equal(await meta.locator('.footer-sep[aria-hidden="true"]').count(), 2);
   for (const width of [1280, 440, 375, 320]) {
     await page.setViewportSize({ width, height: 720 });
     const layout = await footer.evaluate(el => {
@@ -405,6 +451,7 @@ test('the offline build version has balanced spacing below the footer credit', a
       return {
         creditTop: credit.top - bounds.top,
         creditFontSize: getComputedStyle(el.querySelector('p')).fontSize,
+        metaFontSize: getComputedStyle(el.querySelector('.footer-meta')).fontSize,
         gapAbove: row.top - mark.bottom,
         gapBelow: bounds.bottom - row.bottom,
         centreOffset: (row.left + row.right - bounds.left - bounds.right) / 2,
@@ -412,11 +459,20 @@ test('the offline build version has balanced spacing below the footer credit', a
       };
     });
     assert.equal(layout.creditTop, 24);
-    assert.equal(layout.creditFontSize, width > 640 ? '13px' : '11px');
+    assert.equal(layout.creditFontSize, width > 640 ? '13px' : '12px');
+    assert.equal(layout.metaFontSize, width > 640 ? '12px' : '11px');
     assert.ok(Math.abs(layout.gapAbove - layout.gapBelow) <= 2, JSON.stringify(layout));
     assert.ok(Math.abs(layout.centreOffset) < 1);
     assert.ok(layout.fits);
   }
+  for (const colorScheme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme });
+    for (const width of [320, 440]) {
+      await page.setViewportSize({ width, height: 720 });
+      await checkMobileFooterHierarchy(footer);
+    }
+  }
+  await page.setViewportSize({ width: 320, height: 720 });
   const link = label.getByRole('link');
   if (commit) {
     assert.equal(await link.getAttribute('href'), `https://github.com/sidaths/lrstat/commit/${commit}`);
@@ -465,7 +521,6 @@ test('the offline build version has balanced spacing below the footer credit', a
 
 test('the standalone legal pages use the same short footer labels and credit', async t => {
   const { page, blocked } = await localPage(t);
-  await page.setViewportSize({ width: 320, height: 720 });
   for (const [path, heading] of [
     ['/privacy.html', 'Privacy Policy for LRStat'],
     ['/terms.html', 'Terms of Service for LRStat'],
@@ -474,11 +529,42 @@ test('the standalone legal pages use the same short footer labels and credit', a
     assert.equal(await page.getByRole('heading', { level: 1 }).innerText(), heading);
     const footer = page.getByRole('contentinfo');
     const meta = footer.locator('.footer-meta');
-    assert.deepEqual(await meta.locator(':scope > :not([aria-hidden])').allTextContents(), [
-      'Privacy', 'Terms', '© 2006 LRStat',
-    ]);
+    assert.deepEqual(await meta.locator(':scope > *').allTextContents(), ['Privacy', '·', 'Terms']);
+    assert.equal(await meta.locator('.footer-sep[aria-hidden="true"]').count(), 1);
+    const source = footer.getByRole('link', { name: /Source on GitHub/ });
+    assert.equal(await source.getAttribute('href'), 'https://github.com/sidaths/lrstat');
     for (const [name, href] of [['Privacy', 'privacy.html'], ['Terms', 'terms.html']]) {
       assert.equal(await footer.getByRole('link', { name, exact: true }).getAttribute('href'), href);
+    }
+    if (path === '/terms.html') {
+      assert.ok(await page.getByRole('main').getByRole('link', { name: 'MIT License', exact: true }).isVisible());
+    }
+    await page.setViewportSize({ width: 1280, height: 720 });
+    assert.equal(await footer.locator('p').evaluate(el => getComputedStyle(el).fontSize), '13px');
+    assert.equal(await meta.evaluate(el => getComputedStyle(el).fontSize), '10px');
+    for (const colorScheme of ['light', 'dark']) {
+      await page.emulateMedia({ colorScheme });
+      for (const width of [320, 440]) {
+        await page.setViewportSize({ width, height: 720 });
+        await checkMobileFooterHierarchy(footer);
+      }
+      const privacy = footer.getByRole('link', { name: 'Privacy', exact: true });
+      const resting = await privacy.evaluate(el => getComputedStyle(el).color);
+      await privacy.hover();
+      const hovered = await privacy.evaluate(el => getComputedStyle(el).color);
+      assert.notEqual(hovered, resting);
+      await checkMobileFooterHierarchy(footer);
+      await page.mouse.move(0, 0);
+      await source.focus();
+      await page.keyboard.press('Tab');
+      await privacy.and(page.locator(':focus-visible')).waitFor();
+      assert.equal(await privacy.evaluate(el => getComputedStyle(el).color), hovered);
+      assert.equal(await privacy.evaluate(el => getComputedStyle(el).textDecorationLine), 'underline');
+      await privacy.blur();
+      await page.emulateMedia({ contrast: 'more' });
+      assert.equal(await meta.evaluate(el => getComputedStyle(el).color),
+        await page.locator('body').evaluate(el => getComputedStyle(el).color));
+      await page.emulateMedia({ contrast: 'no-preference' });
     }
   }
   assert.deepEqual(blocked, []);
