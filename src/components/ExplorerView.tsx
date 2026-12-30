@@ -26,7 +26,8 @@ import {
 } from './DashboardDestination';
 import { DEFAULT_VIEW_LABELS, refitExplorerCalendars, selectChartView } from '../lib/chartViews';
 import { filterKey } from '../lib/urlState';
-import { ExplorerTable } from './ExplorerTable';
+import { EXPLORER_TABLE_MAX_HEIGHT, ExplorerTable } from './ExplorerTable';
+import { DevelopToolTable } from './DevelopToolTable';
 import { PanelCard, usePanelFullscreen } from './PanelCard';
 import { SearchableSelectDropdown } from './SearchableSelectDropdown';
 import { calendarPeriodLabel, DEFAULT_CALENDAR_BREAKDOWNS } from '../lib/activityCalendar';
@@ -63,7 +64,9 @@ import {
 import { medianAxis, medianOption } from '../lib/medianRules';
 import { metricLabel } from '../lib/metricPresentation';
 import { TABLE_COLUMN_LIMIT } from '../lib/tableColumns';
-import { explorerCsv } from '../lib/explorerCsv';
+import { developToolUseCsv, explorerCsv } from '../lib/explorerCsv';
+import { developToolUseTitle, toolUseDimensionLabel } from '../lib/developToolTable';
+import { isDevelopToolUseDimension } from '../lib/developToolUseDimensions';
 import { explorerPointFilters } from '../lib/explorerPointFilters';
 import { ACTIVITIES, eventType, isActivityMetric, isCountMetric, isEditTimeMetric, METRIC_DEFINITIONS } from '../lib/metrics';
 import { developToolPatch, selectedDevelopTools } from '../lib/developToolSelection';
@@ -287,8 +290,9 @@ export function ExplorerView({
   const stack = stackScales(config);
   const {
     queryConfig, displayConfig, rows, heatCells, heatmap, issue, loading, pagination, limitNote,
-    scatter, table, map, calendar, option, summary, emptyMessage, suggestion, measurementNote,
+    scatter, table, map, calendar, option, summary, emptyMessage, suggestion, measurementNote, developToolUse, toolColumns,
   } = useExplorerPreview(config, filters, theme);
+  const toolTable = config.chartType === 'develop-tool-table';
   const chartHeight = !emptyMessage && config.chartType === 'heatmap' && config.yDim === 'saved_develop_tool'
     ? Math.max(440, 90 + 17 * (heatmap?.ys.length ?? 0))
     : 440;
@@ -321,7 +325,7 @@ export function ExplorerView({
   }, [views?.active]);
   const patch = (change: Partial<ExplorerChartConfig>) =>
     changeConfig(editExplorer(config, change));
-  const populationControls = (config.showThreshold || config.showExcludeUnrated) && (
+  const populationControls = (toolTable || config.showThreshold || config.showExcludeUnrated) && (
     <ChartPopulationControls config={config} onChange={patch} />
   );
   const rate = previewRate(config);
@@ -385,7 +389,11 @@ export function ExplorerView({
     );
     return () => { current = false; };
   }, [readTools, revision, tools]);
-  const dimensions = dimensionGroups(DIMENSION_GROUPS, config.metric, hasTools);
+  const dimensions = toolTable ? DIMENSION_GROUPS.map(group => ({
+    ...group,
+    options: group.options.filter(option => option.value !== 'capture_year' && isDevelopToolUseDimension(option.value))
+      .map(option => ({ ...option, label: toolUseDimensionLabel(option.value) })),
+  })).filter(group => group.options.length) : dimensionGroups(DIMENSION_GROUPS, config.metric, hasTools);
   const defaultOrder = defaultSeriesOrder(config.breakdownDim);
   const develop = subject === 'develop';
   const exports = subject === 'exports';
@@ -471,6 +479,7 @@ export function ExplorerView({
     columns.map(metric => metricLabel({ ...displayConfig, metric }, filters.media, true)),
   );
   const autoTitle = calendar ? 'Activity Calendar' : clusters ? 'GPS Clusters'
+    : toolTable ? developToolUseTitle(config.xDim)
     : isParameterAveragesTable(config) ? PARAMETER_AVERAGES_TITLE
     : columnTitle ? presets[activePreset]?.label ?? `${columnTitle} by ${xLabel}${bLabel ? ` (${bLabel})` : ''}`
     : scatter ? `${mLabel} × ${metricLabel({ ...config, metric: config.yMetric ?? 'count' }, filters.media)} by ${xLabel}`
@@ -498,28 +507,36 @@ export function ExplorerView({
     return () => { exportId.current++; };
   }, [queryConfig, filters, csvColumnOrder]);
 
-  const downloadCsv = (data: readonly ExplorerRow[]) => {
-    const blob = new Blob([explorerCsv(displayConfig, data, filters.media)], { type: 'text/csv;charset=utf-8' });
+  const downloadCsv = (contents: string, fileName: string) => {
+    const blob = new Blob([contents], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    const tool = selectedTools.length === 1 ? `-${selectedTools[0]}` : '';
-    a.download = `lrstat-${config.xDim}-${columns?.join('-') ?? displayConfig.metric}${tool}.csv`;
+    a.download = fileName;
     a.click();
     URL.revokeObjectURL(url);
   };
 
   const handleExportCsv = async () => {
+    if (toolTable) {
+      if (!developToolUse?.groups.length) return;
+      const batch = config.includeLikelyBatches ? '-including-batches' : '';
+      return downloadCsv(developToolUseCsv(config.xDim, developToolUse, toolColumns),
+        `lrstat-${config.xDim}-recorded-develop-tool-use${batch}.csv`);
+    }
+    const tool = selectedTools.length === 1 ? `-${selectedTools[0]}` : '';
+    const fileName = `lrstat-${config.xDim}-${columns?.join('-') ?? displayConfig.metric}${tool}.csv`;
+    const download = (data: readonly ExplorerRow[]) => downloadCsv(explorerCsv(displayConfig, data, filters.media), fileName);
     // CSV exports every chart result in chart order. Fetch the chart's
     // complete result when a standalone table is paged, customized or updating.
     const tableCustomized = pagination.query.sort || Object.keys(pagination.query.filters).length;
-    if (!pagination.loading && !tableCustomized && pagination.total === tableRows.length) return downloadCsv(tableRows);
+    if (!pagination.loading && !tableCustomized && pagination.total === tableRows.length) return download(tableRows);
     const id = ++exportId.current;
     setExporting(true);
     setExportError(false);
     try {
       const all = await duckdbEngine.queryExplorer(queryConfig, filters);
-      if (exportId.current === id) downloadCsv(all);
+      if (exportId.current === id) download(all);
     } catch {
       if (exportId.current === id) setExportError(true);
     } finally {
@@ -531,7 +548,7 @@ export function ExplorerView({
     id: 'csv', icon: Download, label: 'Download data as CSV',
     ariaLabel: 'Download underlying data as CSV', description: 'Includes all chart result rows in chart order',
     tooltip: exporting ? 'Preparing CSV…' : 'Download all chart results as CSV',
-    disabled: exporting || loading || !(pagination.total || tableRows.length),
+    disabled: exporting || loading || !(toolTable ? developToolUse?.groups.length : pagination.total || tableRows.length),
     run: () => void handleExportCsv(),
   };
 
@@ -565,7 +582,10 @@ export function ExplorerView({
   ) : null;
 
   const renderDataTable = (inline: boolean) => {
-    const content = !pagination.total && !tableRows.length && !loading ? (
+    const content = toolTable ? (
+      <DevelopToolTable key={views?.active} data={developToolUse} tools={toolColumns} dimension={config.xDim} label={autoTitle}
+        includeBatches={!!config.includeLikelyBatches} empty={emptyMessage} loading={loading} height={EXPLORER_TABLE_MAX_HEIGHT} />
+    ) : !pagination.total && !tableRows.length && !loading ? (
       <div style={{ padding: 24, textAlign: 'center', color: 'var(--text-muted)' }}>
         {emptyMessage ?? 'No matching data'}
         {videoAction && <div style={{ marginTop: 12 }}>{videoAction}</div>}
@@ -580,9 +600,9 @@ export function ExplorerView({
     return (
       <PanelCard
         fullscreen={table ? fullscreen : undefined}
-        title={columns ? autoTitle : `${autoTitle} — Underlying Data`}
+        title={columns || toolTable ? autoTitle : `${autoTitle} — Underlying Data`}
         scope={table ? scope : undefined}
-        subtitle={scatter ? summary
+        subtitle={scatter || toolTable ? summary
           : [`${pagination.total.toLocaleString()} ${pagination.total === 1 ? 'row' : 'rows'}${limitNote}`, measurementNote].filter(Boolean).join(' · ')}
         viewControl={table && viewSwitch}
         headerRight={table && populationControls}
@@ -744,7 +764,8 @@ export function ExplorerView({
             })}
           </div>
           <p id="exp-subject-detail" className="explorer-subject-detail">
-            {editTime ? 'Estimated time spent editing the selected photos. Dates filter by capture.' : SUBJECTS[subject].detail}
+            {toolTable ? 'Compare recorded tool use across groups of photos. Dates filter by capture.'
+              : editTime ? 'Estimated time spent editing the selected photos. Dates filter by capture.' : SUBJECTS[subject].detail}
             {editTime && filters.editStatus === 'unedited' && ' Reset photos can still have an estimate from prior edits.'}
             {activity !== 'captures' && !capabilities[activity] && ' Reimport the Lightroom catalog to include dated activity.'}
           </p>
@@ -774,7 +795,7 @@ export function ExplorerView({
               </div>
               {scatter ? (
                 <ScatterControls config={config} media={filters.media} onChange={patch} />
-              ) : !calendar && !clusters && !dataTable && metricField}
+              ) : !calendar && !clusters && !dataTable && !toolTable && metricField}
               {showToolPicker && (
                 <DevelopToolPicker selected={selectedTools} tools={tools} failed={Boolean(currentTools?.failed)}
                   onChange={keys => patch(developToolPatch(keys))} />
@@ -861,7 +882,7 @@ export function ExplorerView({
                     <ScatterRanking config={config} onChange={patch} />
                   ) : isHeatmap ? (
                     <HeatmapAxisControls axis="X" config={config} onChange={patch} />
-                  ) : !dataTable && sortOrderPicker}
+                  ) : !dataTable && !toolTable && sortOrderPicker}
                 </>
               )}
             </div>}
@@ -975,7 +996,8 @@ export function ExplorerView({
               {(isHeatmap || worldMap) && colorScaling}
             </div>}
 
-            {!clusters && !calendar && <div className="explorer-field-group explorer-missing" role="group" aria-label="Missing values">
+            {!clusters && !calendar && (!toolTable || config.xDim !== 'capture_date') &&
+            <div className="explorer-field-group explorer-missing" role="group" aria-label="Missing values">
               {supportsUnratedExclusion(config) && (
                 <ChartControlPlacement label={EXCLUDE_UNRATED_LABEL} shortLabel={EXCLUDE_UNRATED_SHORT_LABEL}
                   shown={config.showExcludeUnrated}
@@ -1007,7 +1029,7 @@ export function ExplorerView({
         </section>
       </aside>
 
-      <div className="explorer-preview" data-standalone-table={dataTable || undefined} ref={preview} tabIndex={-1}>
+      <div className="explorer-preview" data-standalone-table={dataTable || toolTable || undefined} ref={preview} tabIndex={-1}>
         {issue && !map && (multiple || fullscreen.isFullscreen || populationControls ? (
           <PanelCard title={autoTitle} scope={scope} fullscreen={fullscreen}
             viewControl={viewSwitch} headerRight={populationControls} optionReserve={optionReserve} actions={[]}>

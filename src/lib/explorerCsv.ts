@@ -1,5 +1,7 @@
-import type { ExplorerChartConfig, MediaFilter } from '../types/photo';
+import type { DimensionKey, ExplorerChartConfig, MediaFilter } from '../types/photo';
 import type { ExplorerRow } from './duckdbEngine';
+import type { DevelopToolUse } from './developActivity';
+import { toolUseShare, type DevelopToolColumns } from './developToolTable';
 import { formatActivityMedianDate } from './dateFilters';
 import { medianAxis } from './medianRules';
 import { countUnit, denominatorScope, formatFocal35Sources } from './metricPresentation';
@@ -10,6 +12,15 @@ import { hasTableBreakdown } from './tableColumns';
 
 const quote = (value: string) => `"${value.replace(/"/g, '""')}"`;
 const FOCAL_SOURCE_HEADER = 'focal_length_35mm_sources_exif_database_override';
+
+export function developToolUseCsv(dimension: DimensionKey, data: DevelopToolUse, tools: DevelopToolColumns) {
+  const header = [dimension, 'photos_with_summaries', 'matching_photos',
+    ...tools.flatMap(({ key }) => [`${key}_count`, `${key}_percent`])];
+  return [header.join(','), ...data.groups.map(({ group, covered, matching }, index) => [
+    quote(group), covered, matching,
+    ...tools.flatMap(({ counts }) => [counts[index], toolUseShare(counts[index], covered)]),
+  ].join(','))].join('\n');
+}
 
 export function explorerCsv(config: ExplorerChartConfig, rows: readonly ExplorerRow[], media: MediaFilter) {
   const { xDim, metric, yMetric } = config;

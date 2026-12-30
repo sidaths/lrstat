@@ -132,6 +132,7 @@ export function getPresetChartTone(chartType: ChartKind): PresetChartTone {
     case 'treemap':
     case 'world_map':
     case 'gps_clusters':
+    case 'develop-tool-table':
     case 'table':
       return 'part';
   }

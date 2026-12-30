@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { DEFAULT_TABLE_QUERY, type ChartTableQuery } from '../lib/chartTable';
+import type { DevelopToolUse } from '../lib/developActivity';
 import { duckdbEngine, type ExplorerRow, type HeatmapGrid } from '../lib/duckdbEngine';
 import { canLimitExplorerCategories, chartIssue, stackScales, usesSeparateExplorerCategoryLimit } from '../lib/explorerRules';
 import { displayMetricConfig, stackShareRows } from '../lib/metricPresentation';
@@ -11,6 +12,7 @@ interface Result {
   filters: GlobalFilters;
   rows?: ExplorerRow[];
   heatmap?: HeatmapGrid;
+  developToolUse?: DevelopToolUse | null;
   error?: string;
   pageIndex?: number;
   totalRows?: number;
@@ -91,6 +93,11 @@ export function useExplorerData(view: ExplorerChartConfig, filters: GlobalFilter
         if (config.chartType === 'heatmap') {
           const heatmap = await duckdbEngine.queryExplorerHeatmap(config, filters);
           if (!cancelled) setResult({ config, filters, heatmap });
+        } else if (config.chartType === 'develop-tool-table') {
+          // Both batch modes share one result. The checkbox changes only the display.
+          const developToolUse = filters.media === 'videos' ? null
+            : await duckdbEngine.queryDevelopToolUse(filters, config.xDim, config.hideUnknown);
+          if (!cancelled) setResult({ config, filters, developToolUse });
         } else if (config.chartType === 'table') {
           const data = await duckdbEngine.queryExplorerPage(config, filters, pageIndex, tableQuery);
           if (!cancelled) setResult(previous => ({
@@ -127,6 +134,7 @@ export function useExplorerData(view: ExplorerChartConfig, filters: GlobalFilter
     topLimitReached: limit?.top ?? false,
     heatCells: current?.heatmap?.cells ?? noCells,
     heatmap: current?.heatmap,
+    developToolUse: current?.developToolUse,
     issue: invalid ?? current?.error,
     loading: enabled && config.chartType !== 'gps_clusters' && !invalid && !current,
     pagination: {

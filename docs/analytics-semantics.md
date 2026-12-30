@@ -367,8 +367,8 @@ photo at scan time. Use Develop Tool for the historical operation.
 
 ### Develop dashboard history views
 
-**Recorded Develop Tool Use by Capture Year** ranks the six most frequent
-recognized tools by distinct photos across the displayed capture years.
+**Recorded Develop Tool Use by Capture Year** ranks up to six recognized
+tools by distinct photos across the displayed capture years.
 Each rate uses matching photos with a readable history summary that year,
 including photos with a summary of zero steps. A photo can count under
 multiple tools. The batch toggle includes a photo if the tool appears in a
@@ -376,6 +376,10 @@ likely batch or outside a detected batch. The photo still counts once for
 that tool. Capture years identify when those photos were taken. Edit
 hours are available in [Explorer](#explorer-event-types) and Calendar. Photos without a valid capture
 year stay out of the trend and count towards summary coverage if selected.
+
+In **Develop & AI**, switch the card to **Table** and choose **Open in Chart Explorer** to carry across the **Include likely batches** setting. To build the table in Chart Explorer, select **Develop** under **Explore by**, then choose **Recorded Develop Tool Use Table** under **Chart Type**. Use **Primary Dimension** to compare the same rates by camera model, lens, shoot, ISO bucket or another compatible grouping. Each group shows its number of stills with a readable history summary out of all matching stills in that group. A tool displays 0% when the group has summaries and none record the tool, and a dash when the group has no summaries.
+
+The table shows up to six tool columns, ranked across the included groups using distinct photos and the current batch setting. A photo with several keywords or other group memberships counts once per group and once towards a tool's overall rank. **Hide Unknown / Empty** leaves missing groups out of the table and the ranking. The overall coverage counts all matching stills, including any excluded by the grouping.
 
 On Overview, choose **Edit Time** in the **Data completeness** card for the total estimated time, median among photos with an estimate, and coverage at maximum gaps of 60, 120 and 300 seconds. Each cutoff can have a different population. Estimates cover matching stills, including photos without a capture date when the filters allow them.
 

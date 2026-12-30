@@ -30,6 +30,12 @@ export const DEVELOP_TOOL_KEYWORDS = [
   'global', 'local', 'slider', 'adjustments', 'texture', 'clarity', 'dehaze', 'exposure', 'contrast',
 ];
 
+export const DEVELOP_TOOL_TABLE_LABEL = 'Recorded Develop Tool Use';
+export const DEVELOP_TOOL_TABLE_TITLE = `${DEVELOP_TOOL_TABLE_LABEL} by Capture Year`;
+export const DEVELOP_TOOL_TABLE_CONFIG: ExplorerChartConfig = {
+  ...DEFAULT_EXPLORER_CONFIG, chartType: 'develop-tool-table', breakdownDim: 'none',
+};
+
 export const CHART_TYPE_GROUPS: SelectOptionGroup<ChartKind>[] = [
   {
     id: 'bar',
@@ -69,6 +75,11 @@ export const CHART_TYPE_GROUPS: SelectOptionGroup<ChartKind>[] = [
     label: 'Raw Data',
     options: [
       { value: 'table', label: 'Data Table', keywords: ['rows', 'csv', 'grid'] },
+      {
+        value: 'develop-tool-table', label: `${DEVELOP_TOOL_TABLE_LABEL} Table`,
+        keywords: ['table', 'history', 'tools', 'edits', 'coverage', 'share', 'batches'],
+        description: 'Compare the share of photos with recorded use of each leading tool',
+      },
     ],
   },
 ];

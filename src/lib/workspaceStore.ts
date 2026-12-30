@@ -23,7 +23,7 @@ import { createDefaultCleanupRules, normalizeCleanupRules } from './defaultClean
 import { CHART_TYPES, READABLE_DIMENSIONS, SORT_ORDERS } from './explorerOptions';
 import { validDevelopTool, validDevelopTools } from './developToolSelection';
 import {
-  normalizeExplorerView, SERIES_ORDERS, supportsGroupSize, validCalendarBreakdown, validGroupSize, validHeatmapLimit,
+  chartIssue, normalizeExplorerView, SERIES_ORDERS, supportsGroupSize, validCalendarBreakdown, validGroupSize, validHeatmapLimit,
 } from './explorerRules';
 import { normalizeLensSpecOverrides } from './lensSpecOverrides';
 import { compactLensProfiles } from './compactLensProfiles';
@@ -92,6 +92,11 @@ function validStoredCalendarBreakdowns(value: unknown): boolean {
 function readView(raw: unknown, mode: 'restore' | 'import'): ExplorerViewConfig | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const { calendarBreakdown: legacyBreakdown, ...config } = raw as ExplorerViewConfig & { calendarBreakdown?: unknown };
+  const toolTable = config.chartType === 'develop-tool-table';
+  if (config.includeLikelyBatches !== undefined && (!toolTable || config.includeLikelyBatches !== true)) {
+    if (mode === 'import') return null;
+    delete config.includeLikelyBatches;
+  }
   if (config.tableColumns !== undefined && !validTableColumns(config, config.tableColumns)) {
     if (mode === 'import') return null;
     delete config.tableColumns;
@@ -154,10 +159,12 @@ function readView(raw: unknown, mode: 'restore' | 'import'): ExplorerViewConfig 
     && (config.topPercentile === undefined || Number.isFinite(config.topPercentile))
     && (config.xTopN === undefined || Number.isFinite(config.xTopN))
     && (config.xTopMode === undefined || config.xTopMode === 'count' || config.xTopMode === 'percentile')
-    && (config.xTopPercentile === undefined || Number.isFinite(config.xTopPercentile));
+    && (config.xTopPercentile === undefined || Number.isFinite(config.xTopPercentile))
+    && (!toolTable || mode === 'restore' || !chartIssue(config));
   // Older saved charts omitted a threshold when no floor applied.
   if (valid && supportsGroupSize(config)) config.minGroupSize ??= 1;
-  return valid ? config : null;
+  if (!valid) return null;
+  return toolTable ? normalizeExplorerView(config) : config;
 }
 
 function readChartConfig(chart: SavedChart, mode: 'restore' | 'import'): ExplorerChartConfig | null {

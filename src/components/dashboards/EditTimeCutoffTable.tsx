@@ -44,7 +44,7 @@ export function EditTimeCutoffTable({ filters }: Pick<DashboardProps, 'filters'>
   ];
 
   return (
-    <ChartTable label="Estimated Edit Time"
+    <ChartTable className="chart-table-sticky-group" label="Estimated Edit Time"
       caption={`Each photo’s estimate sums gaps between eligible Develop actions up to the maximum shown. ` +
         `LRStat uses ${STANDARD_EDIT_GAP_SECONDS} s by default. Gaps can include idle time.`}
       rows={timing} columns={columns}

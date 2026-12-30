@@ -2,16 +2,18 @@ import { useMemo, useState } from 'react';
 import { Compass } from 'lucide-react';
 import { attachActiveAxisTooltip, buildLegendOption, getThemeColors } from '../../lib/chartOptions';
 import type { ChartColumn } from '../../lib/chartTable';
-import { topDevelopTools, type DevelopActivity } from '../../lib/developActivity';
+import { developToolUseFromActivity, topDevelopToolUse, type DevelopActivity } from '../../lib/developActivity';
+import { developToolUseMessage, developToolUseSummary, formatToolUseShare, type DevelopToolColumns } from '../../lib/developToolTable';
 import { duckdbEngine } from '../../lib/duckdbEngine';
 import type { EChartsOption, YAXisComponentOption } from '../../lib/echartsCore';
-import { DEFAULT_EXPLORER_CONFIG } from '../../lib/explorerOptions';
+import { DEFAULT_EXPLORER_CONFIG, DEVELOP_TOOL_TABLE_CONFIG, DEVELOP_TOOL_TABLE_TITLE } from '../../lib/explorerOptions';
 import { formatEditTimeValue } from '../../lib/metricPresentation';
 import { STANDARD_EDIT_GAP_SECONDS } from '../../lib/metrics';
 import { formatEditDuration } from '../../lib/snapshotMeta';
 import type { ExplorerChartConfig } from '../../types/photo';
 import type { ChartAction } from '../ChartActions';
 import { ChartTable } from '../ChartTable';
+import { DevelopToolBatchToggle, DevelopToolTable } from '../DevelopToolTable';
 import { EChartCard } from '../EChart';
 import { PanelCard, usePanelFullscreen } from '../PanelCard';
 import { ChartViewOptions } from '../ChartViewSwitch';
@@ -20,10 +22,9 @@ import { useDashboardQuery } from './useDashboardQuery';
 import './DevelopActivityCards.css';
 
 type Theme = DashboardProps['theme'];
-type ToolSeries = ReturnType<typeof topDevelopTools>;
 const TIME_VIEWS = ['By cutoff', 'By year', 'Table'] as const;
 type TimeView = typeof TIME_VIEWS[number];
-const TOOL_TITLE = 'Recorded Develop Tool Use by Capture Year';
+const TOOL_TITLE = DEVELOP_TOOL_TABLE_TITLE;
 const TIME_TITLE = 'Estimated Edit Time';
 const YEARLY_TIME_ACTION = 'Open edit time by capture year in Chart Explorer';
 const PHOTOS_FOR_YEARLY_TIME = 'Choose Photos only in Media to explore edit time by capture year.';
@@ -39,55 +40,6 @@ const MEDIAN_TIME_COLUMN = {
   filterHint: 'Compare seconds, for example >= 60. Enter — for missing values.',
 };
 
-function photoShare(count: number | null, covered: number): string {
-  if (count === null || covered === 0) return '—';
-  const percent = ((count / covered) * 100).toFixed(1);
-  return `${count > 0 && percent === '0.0' ? '<0.1' : percent}% (${count.toLocaleString()} / ${covered.toLocaleString()})`;
-}
-
-function ToolUseTable({ activity, tools, includeBatches, empty }: {
-  activity: DevelopActivity;
-  tools: ToolSeries;
-  includeBatches: boolean;
-  empty?: string;
-}) {
-  const rows = activity.years.map((year, index) => ({ ...year, index }));
-  const columns: ChartColumn<(typeof rows)[number]>[] = [
-    CAPTURE_YEAR_COLUMN,
-    {
-      id: 'covered', label: 'Photos with summaries', shortLabel: 'With summaries', numeric: true, value: row => row.covered,
-      filterHint: 'Compare the number of photos with history summaries.',
-    },
-    ...tools.map((tool): ChartColumn<(typeof rows)[number]> => {
-      const share = ({ covered, index }: (typeof rows)[number]) => {
-        const count = tool.counts[index];
-        return count === null || covered === 0 ? null : count / covered * 100;
-      };
-      return {
-        id: `tool-${tool.key}`, label: tool.name, numeric: true, unit: '%', value: share,
-        filterValue: row => {
-          const actual = share(row);
-          return actual === null || (actual > 0 && actual < 0.05) ? actual : Number(actual.toFixed(1));
-        },
-        filterHint: 'Compare percentages, for example >= 50%. Enter — for missing values.',
-      };
-    }),
-  ];
-
-  return (
-    <ChartTable key={JSON.stringify([includeBatches, ...tools.map(tool => tool.key)])} label={TOOL_TITLE}
-      rows={rows} columns={columns} empty={empty}
-      renderRow={({ year, covered, matching, index }) => (
-        <tr key={year}>
-          <th scope="row">{year}</th>
-          <td className="num">{covered.toLocaleString()} / {matching.toLocaleString()}</td>
-          {tools.map(tool => <td className="num" key={tool.key}>{photoShare(tool.counts[index], covered)}</td>)}
-        </tr>
-      )}
-    />
-  );
-}
-
 function EditTimeByYearTable({ activity }: { activity: DevelopActivity }) {
   const columns: ChartColumn<DevelopActivity['years'][number]>[] = [
     CAPTURE_YEAR_COLUMN,
@@ -99,7 +51,8 @@ function EditTimeByYearTable({ activity }: { activity: DevelopActivity }) {
   ];
 
   return (
-    <ChartTable label="Edit time by capture year" caption={`Edit time by capture year at ${STANDARD_EDIT_GAP_SECONDS} s`}
+    <ChartTable className="chart-table-sticky-group" label="Edit time by capture year"
+      caption={`Edit time by capture year at ${STANDARD_EDIT_GAP_SECONDS} s`}
       rows={activity.years} columns={columns} empty="No photos with a capture year."
       renderRow={({ year, median, measured, matching }) => (
         <tr key={year}>
@@ -131,7 +84,7 @@ function measuredShare(measured: number, matching: number): string {
   return `${measured.toLocaleString()} of ${matching.toLocaleString()} photos with an estimate`;
 }
 
-function toolOption(activity: DevelopActivity, tools: ToolSeries, colorKeys: string[], theme: Theme): EChartsOption {
+function toolOption(activity: DevelopActivity, tools: DevelopToolColumns, colorKeys: string[], theme: Theme): EChartsOption {
   const tc = getThemeColors(theme);
   const details = new Map<string, string>();
   const coveredByYear = new Map(activity.years.map(year => [year.year, year.covered]));
@@ -167,7 +120,7 @@ function toolOption(activity: DevelopActivity, tools: ToolSeries, colorKeys: str
       emphasis: { focus: 'series', lineStyle: { width: 'bolder' } },
       data: activity.years.map(({ year, covered }, index) => {
         const count = tool.counts[index];
-        details.set(JSON.stringify([String(year), tool.name]), photoShare(count, covered));
+        details.set(JSON.stringify([String(year), tool.name]), formatToolUseShare(count, covered));
         return count === null ? null : count / covered * 100;
       }),
     })),
@@ -245,47 +198,43 @@ interface ActivityCardProps {
   theme: Theme;
 }
 
-function ToolUseCard({ activity, theme, table, setTable, includeBatches, setIncludeBatches }: ActivityCardProps & {
+function ToolUseCard({ activity, theme, table, setTable, includeBatches, setIncludeBatches, onOpenInExplorer }:
+  ActivityCardProps & Pick<DashboardProps, 'onOpenInExplorer'> & {
   table: boolean;
   setTable: (value: boolean) => void;
   includeBatches: boolean;
   setIncludeBatches: (value: boolean) => void;
 }) {
   const fullscreen = usePanelFullscreen();
+  const data = useMemo(() => developToolUseFromActivity(activity), [activity]);
   const ranked = useMemo(() => {
-    const outside = topDevelopTools(activity, false, 6);
-    const including = topDevelopTools(activity, true, 6);
+    const outside = topDevelopToolUse(data, false);
+    const including = topDevelopToolUse(data, true);
     const colorKeys = Array.from(new Set([...outside, ...including].map(tool => tool.key))).sort();
     return { outside, including, colorKeys };
-  }, [activity]);
+  }, [data]);
   const tools = includeBatches ? ranked.including : ranked.outside;
   const option = useMemo(() => toolOption(activity, tools, ranked.colorKeys, theme), [activity, tools, ranked, theme]);
-  const scope = tools.length > 0 ? `Top ${tools.length} ${tools.length === 1 ? 'tool' : 'tools'}` : 'Tool use';
-  const subtitle = `${scope} as a share of photos with history summaries in each capture year. ` +
-    `${activity.covered.toLocaleString()} of ${activity.matching.toLocaleString()} photos have summaries.` +
-    (activity.undated ? ` ${activity.undated.toLocaleString()} lack a capture year.` : '');
+  const subtitle = developToolUseSummary(data, tools, 'year', true);
   const card = {
     className: `${table ? 'col-12' : 'col-6'} develop-activity-card`, title: TOOL_TITLE, fullscreen, subtitle,
     viewControl: <ChartViewOptions ariaLabel="Tool use view" views={{ labels: ['Chart', 'Table'], active: table ? 1 : 0 }}
       onSelect={index => setTable(index === 1)} />,
-    headerRight: (
-      <label className="develop-activity-checkbox">
-        <input type="checkbox" checked={includeBatches} onChange={event => setIncludeBatches(event.target.checked)} />
-        Include likely batches
-      </label>
-    ),
+    headerRight: <DevelopToolBatchToggle checked={includeBatches} onChange={setIncludeBatches} />,
+    onOpenInExplorer: table ? () => onOpenInExplorer({
+      ...DEVELOP_TOOL_TABLE_CONFIG, ...(includeBatches && { includeLikelyBatches: true }),
+    }) : undefined,
   };
-  const emptyMessage = !activity.years.some(year => year.covered) ? 'No photos with a capture year and a history summary.'
-    : tools.length === 0 ? 'No recognized tool use for this selection.' : undefined;
+  const emptyMessage = developToolUseMessage(data, tools, 'year', true, 'photos');
 
   return (
     <PanelCard {...card}>
       {table ? (
-        <ToolUseTable activity={activity} tools={tools} includeBatches={includeBatches} empty={emptyMessage} />
+        <DevelopToolTable data={data} tools={tools} dimension="year" label={TOOL_TITLE}
+          includeBatches={includeBatches} empty={emptyMessage} />
       ) : (
         <EChartCard bare title={TOOL_TITLE} fullscreen={fullscreen} option={option} emptyMessage={emptyMessage} height={300} />
       )}
-      {table && activity.years.length > 0 && emptyMessage && <p className="card-subtitle">{emptyMessage}</p>}
     </PanelCard>
   );
 }
@@ -344,7 +293,7 @@ export function DevelopActivityCards({ filters, theme, onOpenInExplorer }: Pick<
     return (
       <>
         <ToolUseCard activity={activity} theme={theme} table={toolTable} setTable={setToolTable}
-          includeBatches={includeBatches} setIncludeBatches={setIncludeBatches} />
+          includeBatches={includeBatches} setIncludeBatches={setIncludeBatches} onOpenInExplorer={onOpenInExplorer} />
         <EditTimeCard activity={activity} theme={theme} view={timeView} setView={setTimeView}
           photosOnly={filters.media === 'photos'} onOpenInExplorer={onOpenInExplorer} />
       </>

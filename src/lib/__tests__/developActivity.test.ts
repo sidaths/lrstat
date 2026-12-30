@@ -3,7 +3,7 @@ import { tableFromIPC, tableToIPC } from 'apache-arrow';
 import { createPhotoArrowAccumulator } from '../../workers/photoArrow';
 import type { DevelopHistoryFields, DevelopHistoryToolCount } from '../../workers/photoSchema';
 import { createDefaultCleanupRules } from '../defaultCleanupRules';
-import { topDevelopTools } from '../developActivity';
+import { developToolUseFromActivity, topDevelopToolUse } from '../developActivity';
 import { DEFAULT_EXPLORER_CONFIG } from '../explorerOptions';
 import { createDefaultFilters } from '../sqlQueryBuilder';
 import { openAnalyticsCatalog } from './analyticsHarness';
@@ -60,10 +60,11 @@ describe('recorded Develop activity', () => {
       { year: 2023, matching: 2, covered: 1 },
       { year: 2024, matching: 1, covered: 0 },
     ]);
-    expect(topDevelopTools(activity, false, 6).map(({ key, counts }) => [key, counts])).toEqual([
+    const toolUse = developToolUseFromActivity(activity);
+    expect(topDevelopToolUse(toolUse, false).map(({ key, counts }) => [key, counts])).toEqual([
       ['exposure', [1, 1, null]], ['contrast', [0, 1, null]], ['crop', [1, 0, null]],
     ]);
-    expect(topDevelopTools(activity, true, 1)).toEqual([{ key: 'exposure', name: 'Exposure', counts: [2, 1, null] }]);
+    expect(topDevelopToolUse(toolUse, true)[0]).toEqual({ key: 'exposure', name: 'Exposure', counts: [2, 1, null] });
   });
 
   it('measures each cutoff against its own contributors and keeps unavailable times null', async () => {

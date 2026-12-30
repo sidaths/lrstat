@@ -1,7 +1,10 @@
 import { WORLD_PHOTO_COVERAGE, WORLD_PHOTO_MAP } from './mapConfig';
 import { CROP_SCATTER_VIEWS } from './scatterConfig';
 import type { ActivityType, ExplorerChartConfig, ExplorerViewConfig } from '../types/photo';
-import { CHART_TYPE_GROUPS, DEFAULT_EXPLORER_CONFIG, DEVELOP_TOOL_KEYWORDS, dimensionLabel } from './explorerOptions';
+import {
+  CHART_TYPE_GROUPS, DEFAULT_EXPLORER_CONFIG, DEVELOP_TOOL_KEYWORDS, DEVELOP_TOOL_TABLE_CONFIG, DEVELOP_TOOL_TABLE_TITLE,
+  dimensionLabel,
+} from './explorerOptions';
 import { dashboardViews, selectChartView } from './chartViews';
 import { DEFAULT_GROUP_SIZE } from './explorerRules';
 import { explorerPanelKey } from './urlState';
@@ -368,6 +371,11 @@ export const EXPLORER_PRESETS: readonly ExplorerPreset[] = [
     label: 'Develop Tools by Edit Year',
     config: { ...DEVELOP_BY_YEAR, chartType: 'stacked_bar', breakdownDim: 'develop_tool' },
     keywords: DEVELOP_TOOL_KEYWORDS,
+  },
+  {
+    label: DEVELOP_TOOL_TABLE_TITLE,
+    config: DEVELOP_TOOL_TABLE_CONFIG,
+    keywords: ['table', 'history', 'share', 'coverage', 'batches', 'editing habits'],
   },
   {
     label: 'Develop Actions by Weekday and Hour',
@@ -1078,6 +1086,7 @@ function viewSearchLabels(view: ExplorerViewConfig) {
   // Calendar has its own activity picker. Other charts retain unused
   // settings such as the heatmap's second dimension when changing type.
   if (view.chartType === 'calendar') return labels;
+  if (view.chartType === 'develop-tool-table') return [...labels, dimensionLabel(view.xDim, view.metric)];
   const metrics = view.chartType === 'table' ? view.tableColumns ?? [view.metric] : [view.metric];
   labels.push(...metrics.map(metric => METRIC_DEFINITIONS[metric].label), dimensionLabel(view.xDim, view.metric));
   if (view.chartType === 'scatter' && view.yMetric) labels.push(METRIC_DEFINITIONS[view.yMetric].label);

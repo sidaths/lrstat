@@ -3,18 +3,20 @@ import { supportsGroupSize, supportsUnratedExclusion } from '../lib/explorerRule
 import type { ExplorerViewConfig } from '../types/photo';
 import { EXCLUDE_UNRATED_SHORT_LABEL, ExcludeUnratedToggle } from './ExcludeUnratedToggle';
 import { thresholdChoices, ThresholdSelect } from './ThresholdSelect';
+import { DevelopToolBatchToggle, INCLUDE_LIKELY_BATCHES_LABEL } from './DevelopToolTable';
 
-export type ChartPopulationPatch = Partial<Pick<ExplorerViewConfig, 'minGroupSize' | 'excludeUnrated'>>;
+export type ChartPopulationPatch = Partial<Pick<ExplorerViewConfig, 'minGroupSize' | 'excludeUnrated' | 'includeLikelyBatches'>>;
 
 function populationOptions(config: ExplorerViewConfig) {
   return {
     threshold: config.showThreshold && supportsGroupSize(config),
     unrated: config.showExcludeUnrated && supportsUnratedExclusion(config),
+    toolBatches: config.chartType === 'develop-tool-table',
   };
 }
 
 export function ChartPopulationControlWidths({ config }: { config: ExplorerViewConfig }) {
-  const { threshold, unrated } = populationOptions(config);
+  const { threshold, unrated, toolBatches } = populationOptions(config);
   return (
     <>
       {threshold && (
@@ -23,6 +25,7 @@ export function ChartPopulationControlWidths({ config }: { config: ExplorerViewC
         </span>
       )}
       {unrated && <span className="chart-unrated-width">{EXCLUDE_UNRATED_SHORT_LABEL}</span>}
+      {toolBatches && <span className="develop-activity-checkbox chart-batches-width">{INCLUDE_LIKELY_BATCHES_LABEL}</span>}
     </>
   );
 }
@@ -32,8 +35,8 @@ export function ChartPopulationControls({ config, onChange, disabled }: {
   disabled?: boolean;
   onChange: (patch: ChartPopulationPatch) => void;
 }) {
-  const { threshold, unrated } = populationOptions(config);
-  if (!threshold && !unrated) return null;
+  const { threshold, unrated, toolBatches } = populationOptions(config);
+  if (!threshold && !unrated && !toolBatches) return null;
   return (
     <fieldset className="chart-population-controls" disabled={disabled}>
       {threshold && (
@@ -43,6 +46,10 @@ export function ChartPopulationControls({ config, onChange, disabled }: {
       {unrated && (
         <ExcludeUnratedToggle checked={!!config.excludeUnrated}
           onChange={checked => onChange({ excludeUnrated: checked || undefined })} />
+      )}
+      {toolBatches && (
+        <DevelopToolBatchToggle checked={!!config.includeLikelyBatches}
+          onChange={checked => onChange({ includeLikelyBatches: checked || undefined })} />
       )}
     </fieldset>
   );

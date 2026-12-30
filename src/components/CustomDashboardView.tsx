@@ -21,6 +21,7 @@ import { DashboardActionDialog, newDashboardChartId } from './DashboardDestinati
 import { DashboardSelect } from './DashboardSelect';
 import { useCardLayoutDrag } from './useCardLayoutDrag';
 import { ExplorerTable } from './ExplorerTable';
+import { DevelopToolTable } from './DevelopToolTable';
 import { PanelCard, usePanelFullscreen } from './PanelCard';
 import { ScatterTable } from './ScatterTable';
 import { WorldPhotoCoverageCard } from './WorldPhotoCoverageCard';
@@ -104,11 +105,14 @@ function SavedChartCard({
     if (control.isConnected && document.activeElement === document.body) control.focus({ preventScroll: true });
   }, [populationPending]);
   const fullscreen = usePanelFullscreen();
-  const { displayConfig, rows, issue, loading, pagination, scatter, table, map, calendar, option, summary, emptyMessage } =
-    useExplorerPreview(config, filters, theme);
+  const {
+    displayConfig, rows, issue, loading, pagination, scatter, table, map, calendar, option, summary, emptyMessage,
+    developToolUse, toolColumns,
+  } = useExplorerPreview(config, filters, theme);
+  const toolTable = config.chartType === 'develop-tool-table';
   const mLabel = displayConfig.tableColumns?.map(metric => metricLabel({ ...displayConfig, metric }, filters.media, true)).join(' · ')
     ?? metricLabel(displayConfig, filters.media, true);
-  const subtitle = issue ? undefined : scatter ? summary : `${mLabel} · ${summary}`;
+  const subtitle = issue ? undefined : scatter || toolTable ? summary : `${mLabel} · ${summary}`;
 
   const isFullHeight = chart.height === 'full';
   const cardHeight = isFullHeight ? 700 : 340;
@@ -183,6 +187,9 @@ function SavedChartCard({
       >
         {issue ? (
           <div className="error-banner">{issue}</div>
+        ) : toolTable ? (
+          <DevelopToolTable key={activeView} data={developToolUse} tools={toolColumns} dimension={config.xDim} label={chart.title}
+            includeBatches={!!config.includeLikelyBatches} empty={emptyMessage} loading={loading} height={cardHeight} />
         ) : pagination.total === 0 && rows.length === 0 && !loading ? (
           <div
             style={{

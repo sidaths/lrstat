@@ -141,6 +141,7 @@ async function recordQueries(page) {
     const heatmap = duckdbEngine.queryExplorerHeatmap.bind(duckdbEngine);
     const table = duckdbEngine.queryExplorerPage.bind(duckdbEngine);
     const calendar = duckdbEngine.queryActivityCalendar.bind(duckdbEngine);
+    const toolUse = duckdbEngine.queryDevelopToolUse.bind(duckdbEngine);
     window.viewQueries = [];
     duckdbEngine.queryExplorer = (config, ...args) => {
       window.viewQueries.push([`explorer:${config.xDim}`, config.breakdownDim, config.metric]);
@@ -157,6 +158,10 @@ async function recordQueries(page) {
     duckdbEngine.queryActivityCalendar = (activity, ...args) => {
       window.viewQueries.push([`calendar:${activity}`]);
       return calendar(activity, ...args);
+    };
+    duckdbEngine.queryDevelopToolUse = (filters, dimension, hideUnknown) => {
+      window.viewQueries.push([`tool-use:${dimension}`]);
+      return toolUse(filters, dimension, hideUnknown);
     };
   });
   return () => page.evaluate(() => window.viewQueries.splice(0));
@@ -680,6 +685,83 @@ test('Develop guides mixed-media selections to Photos only for annual edit time 
   assert.equal(await action.getAttribute('title'), hint);
   await time.locator('.card-subtitle').filter({ hasText: hint }).waitFor();
   assert.equal(hashParams(page).get('media'), 'p,v');
+});
+
+test('Develop tool use table opens with the same photo counts and saves its Explorer grouping and batch choice', async t => {
+  const date = '2014-01-01..';
+  const toolTitle = 'Recorded Develop Tool Use by Capture Year';
+  const page = await openSample(t, `develop?d=${date}&media=p,v`);
+  const builtIn = card(page, toolTitle);
+  const tableOf = (owner, name) => owner.getByRole('table', { name, exact: true });
+  const batches = owner => owner.getByRole('checkbox', { name: 'Include likely batches', exact: true });
+  const readTable = async table => {
+    await table.getByRole('rowheader').first().waitFor();
+    return table.evaluate(element => ({
+      columns: [...element.tHead.rows[0].cells].map(cell => cell.getAttribute('aria-label')),
+      rows: [...element.tBodies[0].rows].map(row => [...row.cells].map(cell => cell.textContent.trim())),
+    }));
+  };
+  const action = `Open ${toolTitle} in Chart Explorer`;
+  await viewButton(builtIn, 'Chart').waitFor();
+  assert.equal(await button(builtIn, action).count(), 0);
+  await chooseChartView(builtIn, 'Table');
+  await batches(builtIn).check();
+  const yearly = await readTable(tableOf(builtIn, toolTitle));
+  assert.equal(yearly.columns[0], 'Capture year');
+  assert.equal(yearly.columns[1], 'Photos with summaries');
+  assert.ok(yearly.columns.length > 2);
+
+  await clickChartAction(builtIn, action);
+  await page.waitForURL(url => url.hash.startsWith('#/explorer'));
+  assert.equal(hashParams(page).get('e.type'), 'develop-tool-table');
+  assert.equal(hashParams(page).get('e.batch'), '1');
+  assert.equal(hashParams(page).get('d'), date);
+  assert.equal(hashParams(page).get('media'), 'p,v');
+  const yearlyPreview = card(page, toolTitle);
+  assert.deepEqual(await readTable(tableOf(yearlyPreview, toolTitle)), yearly);
+  assert.ok(await batches(yearlyPreview).isChecked());
+  const chartType = button(page, 'Chart Type');
+  assert.equal((await chartType.innerText()).trim(), 'Recorded Develop Tool Use Table');
+  await button(page, 'Primary Dimension').click();
+  const options = page.getByRole('listbox', { name: 'Primary Dimension' }).getByRole('option');
+  for (const name of ['Capture Year', 'Camera Model', 'Lens', 'ISO Bucket', 'Shoot / Trip Folder']) {
+    await options.filter({ has: page.getByText(name, { exact: true }) }).waitFor();
+  }
+  await options.filter({ has: page.getByText('Camera Model', { exact: true }) }).click();
+  const cameraTitle = 'Recorded Develop Tool Use by Camera Model';
+  const cameraPreview = card(page, cameraTitle);
+  const cameraTable = tableOf(cameraPreview, cameraTitle);
+  const cameras = await readTable(cameraTable);
+  assert.equal(cameras.columns[0], 'Camera Model');
+  assert.ok(!/^[0-9]{4}$/.test(cameras.rows[0][0]));
+  assert.equal(hashParams(page).get('e.x'), 'camera');
+  assert.ok(await batches(cameraPreview).isChecked());
+  const reads = await recordQueries(page);
+  await batches(cameraPreview).uncheck();
+  await cameraPreview.locator('.chart-table[aria-busy="false"]').waitFor();
+  assert.notDeepEqual(await readTable(cameraTable), cameras);
+  assert.equal(hashParams(page).get('e.batch'), null);
+  await batches(cameraPreview).check();
+  await cameraPreview.locator('.chart-table[aria-busy="false"]').waitFor();
+  assert.deepEqual(await readTable(cameraTable), cameras);
+  assert.deepEqual(await reads(), []);
+  const [download] = await Promise.all([
+    page.waitForEvent('download'), clickChartAction(cameraPreview, 'Download underlying data as CSV'),
+  ]);
+  const [header, first] = (await readFile(await download.path(), 'utf8')).trim().split(/\r?\n/);
+  assert.match(header, /^camera,photos_with_summaries,matching_photos,.+_count,.+_percent/);
+  assert.ok(first.startsWith(`"${cameras.rows[0][0].replaceAll('"', '""')}",`));
+
+  await page.reload();
+  assert.deepEqual(await readTable(cameraTable), cameras);
+  assert.ok(await batches(cameraPreview).isChecked());
+  await saveFirstChart(page, cameraTitle);
+  await openDashboard(page, 'My charts');
+  assert.deepEqual(await readTable(cameraTable), cameras);
+  assert.ok(await batches(cameraPreview).isChecked());
+  await page.reload();
+  assert.deepEqual(await readTable(cameraTable), cameras);
+  assert.ok(await batches(cameraPreview).isChecked());
 });
 
 test('Culling opens recorded file size and the latest export month in Explorer', async t => {

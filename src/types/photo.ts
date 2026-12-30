@@ -180,6 +180,7 @@ export type ChartKind =
   | 'world_map'
   | 'gps_clusters'
   | 'scatter'
+  | 'develop-tool-table'
   | 'table';
 
 export type DimensionKey =
@@ -325,6 +326,8 @@ export interface ExplorerViewConfig {
   // Explicit metric columns of a standalone table, in display order.
   // The ranking metric is included even when it is not the first column.
   tableColumns?: MetricKey[];
+  // Include history entries attributed to likely batch edits in tool-use tables.
+  includeLikelyBatches?: true;
   // Round the source averages to whole ISO and one decimal place for aperture.
   roundExposureAverages?: true;
   // Keep the original single key for saved views and links.

@@ -17,6 +17,7 @@ import {
   usesSeparateExplorerCategoryLimit, validCalendarBreakdown, validGroupSize, validHeatmapLimit,
 } from './explorerRules';
 import { selectedDevelopTools, validDevelopTool, validDevelopTools } from './developToolSelection';
+import { isDevelopToolUseDimension } from './developToolUseDimensions';
 import {
   DATE_PRESETS, compressYearRuns, createDateFilters, dateBoundsError, hasDateFilter, isDateFilterYear,
   validActivityRange, yearSetFilter,
@@ -222,6 +223,12 @@ type ExplorerViewPrefix = 'e' | (typeof alternateViewPrefixes)[number];
 function writeExplorerView(q: Writer, c: ExplorerViewConfig, prefix: ExplorerViewPrefix, markUnavailable: boolean) {
   q.set(`${prefix}.type`, c.chartType, DEFAULT_EXPLORER_CONFIG.chartType);
   if (c.chartType === 'gps_clusters') return;
+  if (c.chartType === 'develop-tool-table') {
+    q.set(`${prefix}.x`, c.xDim, DEFAULT_EXPLORER_CONFIG.xDim);
+    if (!c.hideUnknown) q.set(`${prefix}.unk`, '1');
+    if (c.includeLikelyBatches) q.set(`${prefix}.batch`, '1');
+    return;
+  }
   if (c.chartType === 'calendar') {
     q.set(`${prefix}.activity`, c.calendarMetric ?? 'captures', 'captures');
     if (validCalendarPeriod(c.calendarPeriod)) q.set(`${prefix}.period`, c.calendarPeriod);
@@ -573,6 +580,14 @@ function readExplorerView(q: Reader, prefix: ExplorerViewPrefix): ExplorerViewCo
   const c: ExplorerViewConfig = { ...DEFAULT_EXPLORER_CONFIG };
   c.chartType = q.choice(`${prefix}.type`, CHART_TYPES, c.chartType);
   if (c.chartType === 'gps_clusters') return configureExplorer(c);
+  if (c.chartType === 'develop-tool-table') {
+    const dimension = q.choice(`${prefix}.x`, READABLE_DIMENSIONS, c.xDim);
+    if (isDevelopToolUseDimension(dimension)) c.xDim = dimension;
+    else q.warning = true;
+    c.hideUnknown = !q.flag(`${prefix}.unk`);
+    if (q.flag(`${prefix}.batch`)) c.includeLikelyBatches = true;
+    return configureExplorer(c);
+  }
   const colorScale = q.choice(`${prefix}.scale`, c.chartType === 'world_map' ? ['linear', 'log'] : ['linear'], 'adaptive');
   if (colorScale !== 'adaptive') c.colorScale = colorScale;
   if (c.chartType === 'calendar') {

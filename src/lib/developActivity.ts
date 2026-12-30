@@ -184,18 +184,10 @@ export function developToolUseFromActivity(activity: DevelopActivity): DevelopTo
 }
 
 export function topDevelopToolUse(data: DevelopToolUse, includeBatches: boolean) {
-  return rankDevelopToolUse(data, includeBatches, TOOL_LIMIT);
-}
-
-export function topDevelopTools(activity: DevelopActivity, includeBatches: boolean, limit: number) {
-  return rankDevelopToolUse(developToolUseFromActivity(activity), includeBatches, limit);
-}
-
-function rankDevelopToolUse(data: DevelopToolUse, includeBatches: boolean, limit: number) {
   const countKey = includeBatches ? 'includingBatches' : 'outsideBatches';
   const top = data.totals.filter(total => total[countKey] > 0)
     .sort((a, b) => b[countKey] - a[countKey] || a.tool.localeCompare(b.tool))
-    .slice(0, limit)
+    .slice(0, TOOL_LIMIT)
     .map(({ tool }) => tool);
   const counts = new Map(top.map(tool => [tool, new Map<string, number>()]));
   for (const usage of data.tools) counts.get(usage.tool)?.set(usage.group, usage[countKey]);

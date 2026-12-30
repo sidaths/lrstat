@@ -9,6 +9,8 @@ import { COUNT_LABELS, isCountMetric, isEditTimeMetric, METRIC_DEFINITIONS } fro
 import type { DimensionKey, ExplorerChartConfig, GlobalFilters, MetricKey } from '../types/photo';
 import { ChartTable, type ChartTablePage } from './ChartTable';
 
+export const EXPLORER_TABLE_MAX_HEIGHT = 420;
+
 const fileSizeFilter = new Intl.NumberFormat('en-US', { maximumFractionDigits: 3, useGrouping: false });
 
 function formatTableCell(metric: MetricKey, value: number | null, row: ExplorerRow) {
@@ -129,7 +131,7 @@ export function ExplorerTable({
     <ChartTable key={JSON.stringify([config.chartType, config.xDim, seriesDimension, config.metric, config.viewSwitch?.active, media, customMetrics])}
       rows={rows} columns={columns} label={label} page={standalone ? pagination : undefined} paginate
       className={isoRange ? 'chart-table-iso-range' : undefined}
-      loading={loading} empty={emptyMessage} style={height ? { blockSize: height } : { maxBlockSize: 420 }}
+      loading={loading} empty={emptyMessage} style={height ? { blockSize: height } : { maxBlockSize: EXPLORER_TABLE_MAX_HEIGHT }}
       renderRow={row => {
         const filter = filterCategory?.(row.x_val);
         const select = onSelectCategory ? () => onSelectCategory(row.x_val) : undefined;

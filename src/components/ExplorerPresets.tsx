@@ -32,6 +32,7 @@ function renderPresetIcon(chartType: ChartKind) {
     case 'scatter':
       return <ChartScatter size={11} aria-hidden="true" />;
     case 'table':
+    case 'develop-tool-table':
       return <Table2 size={11} aria-hidden="true" />;
     default:
       return <BarChart3 size={11} aria-hidden="true" />;

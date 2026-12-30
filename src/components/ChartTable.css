@@ -10,6 +10,32 @@
   line-height: 1.25;
 }
 
+.chart-table-sticky-group {
+  --chart-table-group-width: min(9rem, 36cqi);
+  scroll-padding-inline-start: var(--chart-table-group-width);
+}
+
+.chart-table-sticky-group td.num {
+  white-space: nowrap;
+}
+
+.chart-table-sticky-group .data-table :is(tbody th[scope="row"], thead th:first-child) {
+  position: sticky;
+  inset-inline-start: 0;
+  max-inline-size: var(--chart-table-group-width);
+  overflow-wrap: anywhere;
+  background: var(--bg-surface);
+}
+
+.chart-table-sticky-group .data-table thead th:first-child {
+  z-index: 2;
+}
+
+.chart-table-sticky-group tbody th[scope="row"] {
+  inset-block-start: auto;
+  z-index: 1;
+}
+
 .chart-table-header,
 .chart-table-header-actions,
 .chart-table-header button {

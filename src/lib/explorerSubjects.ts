@@ -5,6 +5,7 @@ import { ACTIVITIES, eventType, isEditTimeMetric } from './metrics';
 
 export function explorerSubject(config: ExplorerChartConfig): ActivityType {
   if (config.chartType === 'calendar') return config.calendarMetric ?? 'captures';
+  if (config.chartType === 'develop-tool-table') return 'develop';
   return isEditTimeMetric(config.metric) ? 'develop' : eventType(config.metric);
 }
 
@@ -13,7 +14,7 @@ export function selectExplorerSubject(config: ExplorerChartConfig, subject: Acti
   if (config.chartType === 'calendar') return editExplorer(config, { calendarMetric: subject });
 
   const metric = ACTIVITIES[subject].metric;
-  if (!metricIssue(config, metric)) {
+  if (config.chartType !== 'develop-tool-table' && !metricIssue(config, metric)) {
     const next = editExplorer(config, { metric });
     if (!chartIssue(next)) return next;
   }
@@ -27,12 +28,14 @@ export function selectExplorerSubject(config: ExplorerChartConfig, subject: Acti
 }
 
 export function explorerChartTypeGroups(config: ExplorerChartConfig) {
+  const subject = explorerSubject(config);
   const metric = config.chartType !== 'calendar' && isEditTimeMetric(config.metric)
-    ? config.metric : ACTIVITIES[explorerSubject(config)].metric;
+    ? config.metric : ACTIVITIES[subject].metric;
   return CHART_TYPE_GROUPS.map(group => ({
     ...group,
     options: group.options.filter(({ value }) =>
-      value === config.chartType || !metricIssue({ chartType: value }, metric)),
+      value === 'develop-tool-table' ? subject === 'develop'
+        : value === config.chartType || !metricIssue({ chartType: value }, metric)),
   }));
 }
 

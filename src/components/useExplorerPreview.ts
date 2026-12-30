@@ -1,6 +1,8 @@
 import { useMemo } from 'react';
 import { activityDateSummary } from '../lib/dateFilters';
 import { formatChartDataSummary, heatmapDisplayAxes } from '../lib/chartOptions';
+import { topDevelopToolUse } from '../lib/developActivity';
+import { developToolUseMessage, developToolUseSummary, type DevelopToolColumns } from '../lib/developToolTable';
 import { duckdbEngine } from '../lib/duckdbEngine';
 import { hasAlphabeticOrder } from '../lib/explorerOptions';
 import { captureMeasurementUnavailable, EDIT_TIME_UNAVAILABLE, editTimeNote } from '../lib/metricPresentation';
@@ -15,6 +17,8 @@ import { buildExplorerCardOptions } from './EChart';
 import { useExplorerData } from './useExplorerData';
 import { developToolLabel } from '../lib/developToolLabels';
 import { selectedDevelopTools } from '../lib/developToolSelection';
+
+const noToolColumns: DevelopToolColumns = [];
 
 function usesDimension(config: ExplorerChartConfig, dimension: ExplorerChartConfig['xDim']) {
   const second = config.chartType === 'heatmap' ? config.yDim : config.breakdownDim;
@@ -126,10 +130,14 @@ function suggestPlotLimit(config: ExplorerChartConfig, columns: number, rows: nu
 export function useExplorerPreview(config: ExplorerChartConfig, filters: GlobalFilters, theme: ResolvedTheme, failureMessage?: string) {
   const calendar = config.chartType === 'calendar';
   const data = useExplorerData(config, filters, !calendar, failureMessage);
-  const { displayConfig, rows, heatCells, heatmap, issue, topLimitReached, pagination, loading } = data;
+  const { displayConfig, rows, heatCells, heatmap, developToolUse, issue, topLimitReached, pagination, loading } = data;
   const { media } = filters;
   const scatter = config.chartType === 'scatter';
-  const table = config.chartType === 'table' || (scatter && config.scatterView === 'table');
+  const toolTable = config.chartType === 'develop-tool-table';
+  const table = config.chartType === 'table' || toolTable || (scatter && config.scatterView === 'table');
+  const includeBatches = !!config.includeLikelyBatches;
+  const toolColumns = useMemo(() => developToolUse ? topDevelopToolUse(developToolUse, includeBatches) : noToolColumns,
+    [developToolUse, includeBatches]);
   const tableColumns = config.chartType === 'table' ? config.tableColumns : undefined;
   const multipleMetrics = tableColumns !== undefined && tableColumns.length > 1;
   const map = isMapChart(config.chartType);
@@ -139,6 +147,16 @@ export function useExplorerPreview(config: ExplorerChartConfig, filters: GlobalF
     if (scatter) return { option: buildScatterOption(displayConfig, rows, theme, media) };
     return buildExplorerCardOptions({ ...displayConfig, media, scrollLongBars: true }, rows, heatCells, theme, axes);
   }, [displayConfig, rows, heatCells, theme, media, issue, table, map, scatter, calendar, axes]);
+
+  if (toolTable) {
+    const summary = developToolUse ? developToolUseSummary(developToolUse, toolColumns, config.xDim, config.hideUnknown) : '';
+    const emptyMessage = issue ?? (loading ? undefined
+      : developToolUseMessage(developToolUse ?? null, toolColumns, config.xDim, config.hideUnknown, media));
+    return {
+      ...data, scatter, table, map, calendar, option, summary, emptyMessage, toolColumns,
+      suggestion: undefined, measurementNote: '',
+    };
+  }
 
   const emptyIntersection = heatmap && heatmap.xs.length > 0 && heatmap.ys.length > 0 && !heatCells.length;
   const empty = config.chartType === 'heatmap' ? !heatCells.length && !emptyIntersection : !rows.length;
@@ -180,5 +198,5 @@ export function useExplorerPreview(config: ExplorerChartConfig, filters: GlobalF
     : map || calendar ? '' : formatChartDataSummary(config, rows, heatCells, axes, topCategories)
       + (topCategories ? '' : limitNote) + (note ? ` · ${note}` : '');
   const suggestion = plotLimit && suggestPlotLimit(config, plotLimit.columns, plotLimit.rows);
-  return { ...data, limitNote, scatter, table, map, calendar, option, summary, emptyMessage, suggestion, measurementNote: note };
+  return { ...data, limitNote, scatter, table, map, calendar, option, summary, emptyMessage, suggestion, measurementNote: note, toolColumns };
 }

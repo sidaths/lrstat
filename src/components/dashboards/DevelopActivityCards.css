@@ -1,25 +1,5 @@
 :is(.develop-activity-card, .edit-time-cutoff-panel) .table-wrap {
   max-block-size: 300px;
-  scroll-padding-inline-start: 9rem;
-}
-
-:is(.develop-activity-card, .edit-time-cutoff-panel) tbody :is(td, th) {
-  white-space: nowrap;
-}
-
-:is(.develop-activity-card, .edit-time-cutoff-panel) :is(tbody th[scope="row"], thead th:first-child) {
-  position: sticky;
-  inset-inline-start: 0;
-  background: var(--bg-surface);
-}
-
-:is(.develop-activity-card, .edit-time-cutoff-panel) thead th:first-child {
-  z-index: 2;
-}
-
-:is(.develop-activity-card, .edit-time-cutoff-panel) tbody th[scope="row"] {
-  inset-block-start: auto;
-  z-index: 1;
 }
 
 :is(.develop-activity-card, .edit-time-cutoff-panel) caption {
@@ -31,18 +11,4 @@
 
 .develop-activity-card .card-subtitle strong {
   color: var(--text-primary);
-}
-
-.develop-activity-checkbox {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-block-size: 28px;
-  font-size: 12px;
-  color: var(--text-secondary);
-  cursor: pointer;
-}
-
-.develop-activity-checkbox input {
-  accent-color: var(--accent);
 }

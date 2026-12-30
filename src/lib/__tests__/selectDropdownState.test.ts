@@ -100,6 +100,7 @@ describe('selectDropdownState', () => {
       world_map: 'part',
       gps_clusters: 'part',
       scatter: 'trend',
+      'develop-tool-table': 'part',
       table: 'part',
     };
     for (const [chartType, tone] of Object.entries(expected)) {

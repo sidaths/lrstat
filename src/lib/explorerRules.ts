@@ -1,15 +1,16 @@
 import type { ActivityType, CalendarBreakdown, ChartKind, DimensionKey, ExplorerChartConfig, MetricKey, SeriesOrder } from '../types/photo';
 import { DEFAULT_CALENDAR_BREAKDOWNS, validCalendarPeriod } from './activityCalendar';
 import { ACTIVITY_TYPES, CALENDAR_OPENINGS } from '../types/photo';
-import { CROP_METRICS, DEFAULT_EXPLORER_CONFIG, DIMENSIONS, RETIRED_PROJECTION } from './explorerOptions';
+import { CROP_METRICS, DEFAULT_EXPLORER_CONFIG, DEVELOP_TOOL_TABLE_CONFIG, DIMENSIONS, RETIRED_PROJECTION } from './explorerOptions';
 import { validActivityRange } from './dateFilters';
 import { selectedDevelopTools } from './developToolSelection';
+import { isDevelopToolUseDimension } from './developToolUseDimensions';
 import { isMedianChoice } from './medianRules';
 import { ACTIVITIES, eventType, isActivityMetric, isCountMetric, METRIC_DEFINITIONS, metricSortOrder, type CullingRate } from './metrics';
 import { supportsExposureAverageRounding, tableMetricCapacity, validTableColumns } from './tableColumns';
 
 export function supportsBreakdown(chart: ChartKind): boolean {
-  return !['pie', 'treemap', 'world_map', 'gps_clusters', 'scatter', 'heatmap', 'calendar'].includes(chart);
+  return !['pie', 'treemap', 'world_map', 'gps_clusters', 'scatter', 'heatmap', 'calendar', 'develop-tool-table'].includes(chart);
 }
 
 export function isMapChart(chart: ChartKind) {
@@ -79,6 +80,9 @@ export function metricIssue(
   { chartType, xDim, breakdownDim }: Omit<StackContext, 'metric'>,
   metric: MetricKey | 'keeper_rate'
 ): string | null {
+  if (chartType === 'develop-tool-table') {
+    return metric === 'count' ? null : 'Recorded Develop Tool Use has its own tool columns.';
+  }
   // Local storage and imported workspace JSON can both contain this retired metric.
   if (metric === 'keeper_rate') {
     return 'Keeper Rate combined flags and stars. Choose Pick Rate or Rated 3★ or Higher in Explorer.';
@@ -132,6 +136,9 @@ export function metricIssue(
 export function chartIssue(config: ExplorerChartConfig): string | null {
   const { chartType, breakdownDim, xDim } = config;
   if (chartType === 'calendar') return null;
+  if (chartType === 'develop-tool-table' && !isDevelopToolUseDimension(xDim)) {
+    return 'Choose a supported dimension for Recorded Develop Tool Use.';
+  }
   const second = chartType === 'heatmap' ? config.yDim : breakdownDim;
   if (xDim === RETIRED_PROJECTION || second === RETIRED_PROJECTION) {
     return 'Lens Projection is no longer available. Choose a replacement dimension in Explorer.';
@@ -208,7 +215,8 @@ export function canLimitExplorerCategories(
 ): boolean {
   const { chartType, xDim, metric } = config;
   if (chartType === 'scatter') return true;
-  if (chartType === 'heatmap' || chartType === 'calendar' || isMapChart(chartType) || chartType === 'table') {
+  if (chartType === 'heatmap' || chartType === 'calendar' || isMapChart(chartType) ||
+      chartType === 'table' || chartType === 'develop-tool-table') {
     return false;
   }
   if (xDim === 'develop_tool' && selectedDevelopTools(config).length) return false;
@@ -270,6 +278,16 @@ export function stackScales({ chartType, xDim, breakdownDim }: ExplorerChartConf
 
 /** Use the same representation for edits, incoming links and saved views. */
 export function normalizeExplorerView(config: ExplorerChartConfig): ExplorerChartConfig {
+  if (config.chartType === 'develop-tool-table') {
+    return {
+      ...DEVELOP_TOOL_TABLE_CONFIG,
+      xDim: config.xDim !== 'capture_year' && isDevelopToolUseDimension(config.xDim)
+        ? config.xDim : DEVELOP_TOOL_TABLE_CONFIG.xDim,
+      hideUnknown: config.xDim === 'capture_date' || config.hideUnknown,
+      ...(config.includeLikelyBatches === true && { includeLikelyBatches: true }),
+      ...(Object.hasOwn(config, 'viewSwitch') && { viewSwitch: config.viewSwitch }),
+    };
+  }
   if (config.chartType === 'gps_clusters') {
     // Coordinates and zoom belong to the live card, never the saved query.
     return {
@@ -302,6 +320,7 @@ export function normalizeExplorerView(config: ExplorerChartConfig): ExplorerChar
     };
   }
   const next = { ...config };
+  delete next.includeLikelyBatches;
   if (next.tableColumns && next.breakdownDim === next.xDim) {
     next.breakdownDim = 'none';
     delete next.showUnknownBreakdown;
@@ -409,6 +428,10 @@ export function editExplorer(
   config: ExplorerChartConfig, patch: Partial<ExplorerChartConfig>
 ): ExplorerChartConfig {
   const updated = { ...config, ...patch };
+  if (updated.chartType === 'develop-tool-table') return configureExplorer(updated);
+  if (config.chartType === 'develop-tool-table' && patch.metric === undefined && updated.chartType !== 'calendar') {
+    updated.metric = 'develop_actions';
+  }
   if (config.tableColumns && config.breakdownDim === config.xDim && !Object.hasOwn(patch, 'breakdownDim')) {
     updated.breakdownDim = 'none';
   }
