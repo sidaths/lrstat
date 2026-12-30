@@ -40,6 +40,8 @@ timing anchors. A photo with an empty history has zero recorded steps, while a
 video or a catalog missing a required history column has null fields. The
 download contains the summaries and no private label or state payload.
 
+The test also checks that the original's 90 seconds belong to its UTC edit year of 2001, while its capture year is 2024. Other scanned stills have empty edit-year lists because they have no qualifying gaps. Videos and catalogs without readable history have null lists. The history accumulator tests cover an interval crossing New Year and a photo with measured time in two years.
+
 The saved mask check reads only the optional 14-character binary status
 from the already joined settings row. Store its leftmost character in
 bit zero of a nullable 16-bit integer. Preserve unmapped bits and treat

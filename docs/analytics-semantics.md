@@ -278,6 +278,7 @@ open without these columns. Reimport the source catalog to collect them.
 | `sessions` | Runs of eligible tool activity at the 120-second threshold, including isolated actions |
 | `intervals` | Positive gaps contributing to the 120-second estimate |
 | `seconds_60`, `seconds_120`, `seconds_300` | Sums of eligible gaps using each threshold independently |
+| `edit_years` | One entry per measured UTC edit year with `edit_year` and the sum of eligible gaps at the 120-second cutoff. Assign each entire gap to the year of its later action. An empty list means no eligible gaps. |
 
 The separate `activity_hours` list groups each still's dated tool actions
 outside detected batches and its recorded exports by UTC hour. Each occupied

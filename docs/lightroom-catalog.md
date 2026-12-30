@@ -258,10 +258,11 @@ A readable zero means none of the mapped controls in that field were detected. N
 
 The [history query](../src/workers/lrcatProjection.ts) reads `Adobe_libraryImageDevelopHistoryStep` separately in timestamp order, breaking ties with `id_local`. It matches `image` to the catalog item, reads a bounded `name` for classification and skips the history state payload. The classifier recognizes a fixed set of labels. Localized or unrecognized entries can leave gaps in both tool and export counts. Both `dateCreated` and the separate last-export attribute use seconds since 2001-01-01 UTC. Neither identifies the user's working timezone.
 
-The [history accumulator](../src/workers/developHistory.ts) sees the catalog-wide sequence so it can detect likely batches and interruptions. Only stills receive summaries. It retains lifetime counts, estimated time at three inactivity cutoffs and two nested lists.
+The [history accumulator](../src/workers/developHistory.ts) sees the catalog-wide sequence so it can detect likely batches and interruptions. Only stills receive summaries. It retains lifetime tool counts, estimated time at three inactivity cutoffs and dated summaries.
 
 - `activity_hours` holds counts of dated individual tool actions and recorded photo exports for each occupied UTC hour, including repeats.
 - `develop_tool_hours` splits Develop actions by recognized tool. For each photo and hour, the tool counts sum to `activity_hours.develop_actions`. Exports appear only in `activity_hours.export_events`. An undated action can contribute to a lifetime count without appearing in either list.
+- `develop_history_edit_years` holds the estimated seconds per photo and UTC edit year at the 120-second cutoff. It assigns the full duration of each eligible gap to the year of its later action. Its durations account for the same gaps as `develop_history_seconds_120`.
 
 Empty lists mean the scan found no qualifying events. Null lists mean unavailable history or an ineligible item. Estimated time is null when no gap qualifies. The [timing rules](analytics-semantics.md#recorded-develop-activity) explain how gaps of 60, 120 and 300 seconds affect estimates.
 

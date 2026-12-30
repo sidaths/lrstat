@@ -27,6 +27,8 @@ two-file layout must reopen their source catalog or saved `.lrstat` once.
 
 The exact snapshot fingerprint identifies a history entry and can recover a legacy lens profile. A separate optional [catalog identifier](ingestion-test.md) in the Parquet metadata connects cleanup decisions across scans. Use only the identifier embedded in the payload when restoring the cache.
 
+Older snapshots with lifetime Develop durations can still group those durations by capture year. Reimport the Lightroom catalog to record the optional `develop_history_edit_years` column for the Edit year view.
+
 Clear removes the active record before deleting files. Failed file removal
 can leave unused bytes, with no route to load them. When Web Locks are
 available, clear also collects abandoned LRStat generations while holding

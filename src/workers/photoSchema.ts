@@ -18,6 +18,11 @@ export interface DevelopToolHour {
   actions: number;
 }
 
+export interface DevelopEditYear {
+  edit_year: number;
+  seconds: number;
+}
+
 // The normalized row represents an image ID as an exact JS number.
 // The Arrow encoder widens it to a signed 64-bit integer on the wire.
 type PhotoValues = {
@@ -36,6 +41,7 @@ type PhotoValues = {
   nullableToolCounts: DevelopHistoryToolCount[] | null;
   nullableActivityHours: ActivityHour[] | null;
   nullableDevelopToolHours: DevelopToolHour[] | null;
+  nullableDevelopEditYears: DevelopEditYear[] | null;
 };
 
 // Keep snapshot order independent of the Lightroom SELECT list. One source
@@ -144,6 +150,7 @@ export const photoSchema = {
   saved_develop_global_1: 'nullableInt',
   saved_develop_global_2: 'nullableInt',
   saved_develop_local: 'nullableInt',
+  develop_history_edit_years: 'nullableDevelopEditYears',
 } as const satisfies Record<string, keyof PhotoValues>;
 
 export type NormalizedPhotoRow = {

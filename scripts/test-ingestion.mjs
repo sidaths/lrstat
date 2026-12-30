@@ -168,8 +168,13 @@ function checkSnapshot(bytes, { hasHistory = true, hasXmp = true, hasMaskTypes =
       { epoch_hour: 271752, tool: 'local_temperature', actions: 1 },
     ],
   ] : rows.map(() => null));
+  const perEditYear = row => row.develop_history_edit_years === null
+    ? null : Array.from(row.develop_history_edit_years, entry => entry.toJSON());
+  assert.deepEqual(rows.map(perEditYear), hasHistory ? [
+    [{ edit_year: 2001, seconds: 90 }], [], [], [], null, null, null, [],
+  ] : rows.map(() => null));
   const history = row => Object.fromEntries(Object.entries(row.toJSON())
-    .filter(([name]) => name.startsWith('develop_history_'))
+    .filter(([name]) => name.startsWith('develop_history_') && name !== 'develop_history_edit_years')
     .map(([name, value]) => [
       name,
       name === 'develop_history_tool_counts' && value !== null

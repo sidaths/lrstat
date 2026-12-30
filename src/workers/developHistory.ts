@@ -1,4 +1,6 @@
-import type { ActivityHour, DevelopHistoryFields, DevelopHistoryToolCount, DevelopToolHour } from './photoSchema';
+import type {
+  ActivityHour, DevelopEditYear, DevelopHistoryFields, DevelopHistoryToolCount, DevelopToolHour,
+} from './photoSchema';
 
 export const MAX_HISTORY_NAME_LENGTH = 256;
 
@@ -15,6 +17,7 @@ export const emptyDevelopHistory: DevelopHistoryFields = {
   develop_history_seconds_120: null,
   develop_history_seconds_300: null,
   develop_history_tool_counts: null,
+  develop_history_edit_years: null,
   activity_hours: null,
   develop_tool_hours: null,
 };
@@ -29,6 +32,7 @@ const coveredEmptyHistory: DevelopHistoryFields = {
   develop_history_settings_steps: 0,
   develop_history_intervals: 0,
   develop_history_tool_counts: [],
+  develop_history_edit_years: [],
   activity_hours: [],
   develop_tool_hours: [],
 };
@@ -276,6 +280,7 @@ interface PhotoSummary {
   seconds60: number | null;
   seconds120: number | null;
   seconds300: number | null;
+  editYears?: DevelopEditYear[];
   toolCounts?: DevelopHistoryToolCount[];
   activityHours?: ActivityHour[];
   toolHours?: DevelopToolHour[];
@@ -362,6 +367,8 @@ export function createDevelopHistoryAccumulator() {
   let center = 0;
   let lastMoment: Moment | undefined;
   let moment: Moment | undefined;
+  let editYear = 0;
+  let nextEditYearStart = 0;
 
   function summaryFor(image: number) {
     let summary = summaries.get(image);
@@ -395,6 +402,26 @@ export function createDevelopHistoryAccumulator() {
     }
   }
 
+  function accountEditYear(summary: PhotoSummary, date: number, gap: number) {
+    // Attribute the gap to the later action's UTC year. The ordered scan
+    // needs a calendar conversion only when it reaches a new measured year.
+    if (date >= nextEditYearStart) {
+      // Floor before shifting epochs to keep a fractional second before
+      // midnight in its original year.
+      editYear = new Date((Math.floor(date) + LIGHTROOM_EPOCH_SECONDS) * 1000).getUTCFullYear();
+      nextEditYearStart = Date.UTC(editYear + 1, 0, 1) / 1000 - LIGHTROOM_EPOCH_SECONDS;
+    }
+    const years = summary.editYears;
+    const lastYear = years?.[years.length - 1];
+    if (lastYear?.edit_year === editYear) {
+      lastYear.seconds += gap;
+    } else {
+      const entry = { edit_year: editYear, seconds: gap };
+      if (years) years.push(entry);
+      else summary.editYears = [entry];
+    }
+  }
+
   function settleMoment() {
     const summary = moment?.summary;
     if (moment && summary) {
@@ -405,6 +432,7 @@ export function createDevelopHistoryAccumulator() {
       if (gap <= 120) {
         summary.seconds120 = (summary.seconds120 ?? 0) + gap;
         summary.intervals++;
+        accountEditYear(summary, moment.date, gap);
       } else {
         summary.sessions++;
       }
@@ -499,6 +527,7 @@ export function createDevelopHistoryAccumulator() {
         develop_history_seconds_120: summary.seconds120,
         develop_history_seconds_300: summary.seconds300,
         develop_history_tool_counts: toolCounts,
+        develop_history_edit_years: summary.editYears ?? coveredEmptyHistory.develop_history_edit_years,
         activity_hours: summary.activityHours ?? coveredEmptyHistory.activity_hours,
         develop_tool_hours: summary.toolHours ?? coveredEmptyHistory.develop_tool_hours,
       };
