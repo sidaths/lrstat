@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Maximize2, Minimize2 } from 'lucide-react';
 import { chartNavigationActions, type ChartAction } from './ChartActions';
-import { ChartCardHeader } from './ChartCardHeader';
+import { ChartCardHeader, ChartTableHeaderTarget } from './ChartCardHeader';
 
 // A preview can enable Save or hide the entire list between keystrokes.
 // Resolve the two ends on demand and leave ordinary Tab traversal native.
@@ -180,6 +180,7 @@ export function PanelCard({
 }: PanelCardProps) {
   const localFullscreen = usePanelFullscreen();
   const { panelRef, isFullscreen, toggleFullscreen } = fullscreen ?? localFullscreen;
+  const tableToolsTarget = useRef<HTMLDivElement>(null);
   const fullscreenButton = <FullscreenButton isFullscreen={isFullscreen} onToggle={toggleFullscreen} title={title} />;
 
   return (
@@ -199,14 +200,14 @@ export function PanelCard({
     >
       {actions || viewControl || onOpenInExplorer || onAddToDashboard ? (
         <ChartCardHeader title={title} subtitle={subtitle} scope={scope} toolbar={headerRight}
-          viewControl={viewControl} optionReserve={optionReserve}
+          viewControl={viewControl} tableToolsRef={tableToolsTarget} optionReserve={optionReserve}
           actions={[...chartNavigationActions(title, onOpenInExplorer, onAddToDashboard), ...(actions ?? [])]}
           fullscreen={fullscreenButton} />
       ) : (
         <PanelHeader title={title} subtitle={subtitle} scope={scope} toolbar={headerRight}
           cornerActions={fullscreenButton} />
       )}
-      {children}
+      <ChartTableHeaderTarget value={tableToolsTarget}>{children}</ChartTableHeaderTarget>
     </section>
   );
 }

@@ -22,9 +22,8 @@ import {
   resolveResponsiveLegend,
   seriesMedianLabels,
 } from '../lib/chartOptions';
-import { FullscreenButton, usePanelFullscreen } from './PanelCard';
-import { ChartCardHeader } from './ChartCardHeader';
-import { chartNavigationActions, type ChartAction } from './ChartActions';
+import { PanelCard, usePanelFullscreen } from './PanelCard';
+import type { ChartAction } from './ChartActions';
 import { perfMonitor } from '../lib/perfMonitor';
 import type { ExplorerRow, HeatmapCell } from '../lib/duckdbEngine';
 import type { ResolvedTheme } from '../types/photo';
@@ -289,7 +288,8 @@ export function EChartCard({
   const barWindow = scrollBars && (barScroll?.option === option ? barScroll.range : readBarWindow(option));
   const [worldMapReady, setWorldMapReady] = useState(() => isWorldMapRegistered());
   const localFullscreen = usePanelFullscreen();
-  const { panelRef, isFullscreen, toggleFullscreen } = fullscreen ?? localFullscreen;
+  const cardFullscreen = fullscreen ?? localFullscreen;
+  const { isFullscreen } = cardFullscreen;
 
   const syncSelectionForOption = (opt: EChartsOption) => {
     const names = extractLegendNames(opt);
@@ -939,37 +939,33 @@ export function EChartCard({
   if (bare) return <>{content}{legendPager}{barPager}</>;
 
   const card = (
-    <section ref={panelRef} className={`card ${className} ${isFullscreen ? 'is-fullscreen' : ''}`.trim()}
-      role={isFullscreen ? 'dialog' : undefined}
-      aria-modal={isFullscreen || undefined}
-      aria-label={isFullscreen ? title : undefined}
+    <PanelCard
+      fullscreen={cardFullscreen}
+      className={className}
+      title={title}
+      subtitle={subtitle}
+      scope={scope}
+      headerRight={headerRight}
+      viewControl={viewControl}
+      optionReserve={optionReserve}
+      onOpenInExplorer={onOpenInExplorer}
+      onAddToDashboard={onAddToDashboard}
+      actions={[
+        ...actions,
+        {
+          id: 'png', icon: Camera, label: 'Save chart as PNG',
+          ariaLabel: `Save ${title} screenshot as PNG`, tooltip: 'Save chart screenshot (PNG)',
+          disabled: loading || Boolean(emptyMessage) || option !== renderedOption,
+          run: handleDownloadPng,
+        },
+      ]}
     >
-      <ChartCardHeader
-        title={title}
-        subtitle={subtitle}
-        scope={scope}
-        toolbar={headerRight}
-        viewControl={viewControl}
-        optionReserve={optionReserve}
-        actions={[
-          ...chartNavigationActions(title, onOpenInExplorer, onAddToDashboard),
-          ...actions,
-          {
-            id: 'png', icon: Camera, label: 'Save chart as PNG',
-            ariaLabel: `Save ${title} screenshot as PNG`, tooltip: 'Save chart screenshot (PNG)',
-            disabled: loading || Boolean(emptyMessage) || option !== renderedOption,
-            run: handleDownloadPng,
-          },
-        ]}
-        fullscreen={<FullscreenButton isFullscreen={isFullscreen} onToggle={toggleFullscreen} title={title} />}
-      />
-
       {pngError?.option === option && <p className="card-subtitle" role="status">{pngError.message}</p>}
       {content}
       {legendPager}
       {barPager}
       {isFullscreen && renderDataTable?.(true)}
-    </section>
+    </PanelCard>
   );
   return <>{card}{!isFullscreen && renderDataTable?.(false)}</>;
 }

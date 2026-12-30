@@ -36,9 +36,8 @@ import { atlasCountry, mapCountrySelection } from '../lib/atlasCountry';
 import { captureMeasurementUnavailable, EDIT_TIME_UNAVAILABLE, editTimeNote, metricLabel } from '../lib/metricPresentation';
 import type { ExplorerChartConfig, GlobalFilters, ResolvedTheme } from '../types/photo';
 import { EChartCard } from './EChart';
-import { FullscreenButton, usePanelFullscreen } from './PanelCard';
-import { ChartCardHeader } from './ChartCardHeader';
-import { chartNavigationActions, type ChartAction } from './ChartActions';
+import { PanelCard, usePanelFullscreen } from './PanelCard';
+import type { ChartAction } from './ChartActions';
 import { ResetArrowIcon } from './SearchableFilterDropdown';
 import { LazyWorldMapView } from './LazyWorldMapView';
 import { MapViewportFilter } from './MapViewportFilter';
@@ -614,37 +613,26 @@ export function WorldPhotoCoverageCard({
   };
 
   const panel = (
-    <section
-      ref={worldCardFullscreen.panelRef}
-      className={`card world-map-card ${className} ${worldCardFullscreen.isFullscreen ? 'is-fullscreen' : ''}`.trim()}
-      role={worldCardFullscreen.isFullscreen ? 'dialog' : undefined}
-      aria-modal={worldCardFullscreen.isFullscreen || undefined}
-      aria-label={worldCardFullscreen.isFullscreen ? title : undefined}
+    <PanelCard
+      fullscreen={worldCardFullscreen}
+      className={`world-map-card ${className}`}
+      title={title}
+      subtitle={worldSubtitle}
+      scope={scope}
+      headerRight={worldHeaderRight}
+      viewControl={viewControl}
+      optionReserve={optionReserve}
+      onOpenInExplorer={onOpenInExplorer ? openInExplorer : undefined}
+      onAddToDashboard={onAddToDashboard}
+      actions={[
+        ...actions,
+        {
+          id: 'png', icon: Camera, label: 'Save map as PNG',
+          ariaLabel: `Save ${title} screenshot as PNG`, tooltip: 'Save map screenshot (PNG)',
+          disabled: mapPngDisabled, run: () => void handleDownloadMapPng(),
+        },
+      ]}
     >
-      <ChartCardHeader
-        title={title}
-        subtitle={worldSubtitle}
-        scope={scope}
-        toolbar={worldHeaderRight}
-        viewControl={viewControl}
-        optionReserve={optionReserve}
-        actions={[
-          ...chartNavigationActions(title, onOpenInExplorer && openInExplorer, onAddToDashboard),
-          ...actions,
-          {
-            id: 'png', icon: Camera, label: 'Save map as PNG',
-            ariaLabel: `Save ${title} screenshot as PNG`, tooltip: 'Save map screenshot (PNG)',
-            disabled: mapPngDisabled, run: () => void handleDownloadMapPng(),
-          },
-        ]}
-        fullscreen={
-          <FullscreenButton
-            isFullscreen={worldCardFullscreen.isFullscreen}
-            onToggle={worldCardFullscreen.toggleFullscreen}
-            title={title}
-          />
-        }
-      />
       <div
         ref={mapStageRef}
         onPointerDownCapture={() => { dragging.current = useCanvas; }}
@@ -708,7 +696,7 @@ export function WorldPhotoCoverageCard({
         </span>}
       </div>
       {worldCardFullscreen.isFullscreen && renderDataTable?.(true)}
-    </section>
+    </PanelCard>
   );
   return <>{panel}{!worldCardFullscreen.isFullscreen && renderDataTable?.(false)}</>;
 }

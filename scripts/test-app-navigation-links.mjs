@@ -341,7 +341,8 @@ test('Overview opens the full annual parameter table in Explorer and preserves i
   const filtered = ascending.filter(value => value >= threshold);
   await preview.getByText(`${filtered.length} of ${overview.length} rows`, { exact: true }).waitFor();
   assert.deepEqual((await rows(table)).map(totalOf), filtered);
-  await button(preview, 'Reset table').click();
+  const reset = button(preview.locator('.card-header:not([data-tools-below])'), 'Reset table');
+  await reset.click();
 
   await page.goBack();
   await active(page, 'Overview');
@@ -403,6 +404,89 @@ test('Explorer filters unrounded aperture and focal length by their displayed re
     await button(preview, 'Reset table').click();
     await cells.nth(23).waitFor();
   }
+});
+
+test('Develop table reset stays beside the view switcher on desktop and touch screens', async t => {
+  const toolTitle = 'Recorded Develop Tool Use by Capture Year';
+  for (const width of [1440, 320]) {
+    const touch = width === 320;
+    const page = await start(t, '#/develop?sample=1&d=2014-01-01..', { hasTouch: touch });
+    await page.setViewportSize({ width, height: 850 });
+    const card = chartCard(page, toolTitle);
+    const table = card.getByRole('table', { name: toolTitle });
+    const reset = button(card, 'Reset table');
+    const region = card.getByRole('region', { name: toolTitle });
+    await chooseChartView(card, 'Table', { touch });
+    await card.getByRole('checkbox', { name: 'Include likely batches' }).check();
+    await table.getByRole('rowheader').first().waitFor();
+    const source = table.locator('tbody tr');
+    const originals = await source.allTextContents();
+    const sort = button(table, 'Sort by Capture year');
+    const layout = () => card.evaluate(async element => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const reset = element.querySelector('.chart-table-reset');
+      const view = element.querySelector('.chart-view-control');
+      const bounds = node => node.getBoundingClientRect();
+      const panelBounds = bounds(element);
+      const resetBounds = bounds(reset);
+      const views = bounds(view);
+      return {
+        height: panelBounds.height,
+        inHeader: element.querySelector('.card-toolbar').contains(reset),
+        besideViews: resetBounds.x >= panelBounds.x && resetBounds.right <= views.left &&
+          resetBounds.top < views.bottom && resetBounds.bottom > views.top,
+        labelVisible: Boolean(reset.querySelector('.chart-table-reset-label').getClientRects().length),
+        switcherFits: views.right <= panelBounds.right,
+      };
+    });
+    const idle = await layout();
+    assert.equal(await reset.count(), 0);
+    if (touch) await sort.tap();
+    else await sort.press('Enter');
+    await table.locator('th[aria-sort="ascending"]').waitFor();
+    await reset.waitFor();
+    const sorted = await layout();
+    assert.equal(sorted.height, idle.height, `height after sorting at ${width}px`);
+    assert.ok(sorted.inHeader && sorted.besideViews && sorted.switcherFits, JSON.stringify({ width, sorted }));
+    if (!touch) assert.ok(sorted.labelVisible, JSON.stringify({ width, sorted }));
+    assert.equal(await card.locator('.chart-table-footer').count(), 0);
+
+    await button(table, 'Filter Capture year').press('Enter');
+    const filter = card.getByRole('searchbox', { name: 'Filter Capture year' });
+    await filter.fill('>= 2000');
+    await filter.press('Enter');
+    const matching = card.getByText(`${originals.length} of ${originals.length} rows`, { exact: true });
+    await card.getByRole('status').and(matching).waitFor();
+    assert.equal((await layout()).height, idle.height, `height after filtering at ${width}px`);
+    if (touch) await reset.tap();
+    else await reset.press('Enter');
+    assert.equal(await reset.count(), 0);
+    assert.equal(await region.evaluate(element => element.ownerDocument.activeElement === element), true);
+    assert.deepEqual(await source.allTextContents(), originals);
+  }
+});
+
+test('Explorer places the underlying table reset in its own panel and fullscreen chart header', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=line&e.x=year&e.by=none');
+  const chart = previewChart(page);
+  await clickChartAction(chart, 'Show underlying data table');
+  const panel = chartCard(page, 'Photo Count by Year — Underlying Data');
+  const table = panel.getByRole('table', { name: 'Underlying data' });
+  const sort = owner => button(owner, 'Sort by Photos');
+  await table.locator('tbody td.num').first().waitFor();
+  await sort(table).click();
+  await button(panel.locator('.card-header'), 'Reset table').waitFor();
+  assert.equal(await button(chart, 'Reset table').count(), 0);
+  await clickChartAction(chart, 'View Photo Count by Year full screen');
+  const dialog = page.getByRole('dialog', { name: 'Photo Count by Year', exact: true });
+  const inlineTable = dialog.getByRole('table', { name: 'Underlying data' });
+  await sort(inlineTable).click();
+  await button(dialog.locator('.card-header'), 'Reset table').press('Enter');
+  assert.equal(await dialog.locator(':focus').getAttribute('aria-label'), 'Underlying data');
+  assert.equal(await inlineTable.locator('th[aria-sort]').count(), 0);
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
+  await table.waitFor();
 });
 
 test('Default Data Tables stay within four columns and retain specialized detail', async t => {

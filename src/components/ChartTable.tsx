@@ -1,8 +1,10 @@
-import { useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, Filter, X } from 'lucide-react';
+import { useContext, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, Filter, RotateCcw, X } from 'lucide-react';
 import { DEFAULT_TABLE_QUERY, parseChartNumber, selectChartTableRows, type ChartColumn, type ChartTableQuery } from '../lib/chartTable';
 import { nextSort } from '../lib/reviewTable';
 import { EXPLORER_PAGE_SIZE } from '../lib/sqlQueryBuilder';
+import { ChartTableHeaderTarget } from './ChartCardHeader';
 import './ChartTable.css';
 
 export interface ChartTablePage {
@@ -37,7 +39,14 @@ export function ChartTable<T>({
   const [editor, setEditor] = useState<{ id: string; text: string; invalid?: boolean }>();
   const wrap = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
+  const headerRef = useContext(ChartTableHeaderTarget);
+  const [headerTarget, setHeaderTarget] = useState<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    const target = headerRef?.current ?? null;
+    if (target !== headerTarget) setHeaderTarget(target);
+  });
   const editorId = useId();
+  const tableId = editorId + '-table';
   const query = page?.query ?? localQuery;
   const { filters, sort } = query;
   const activeColumn = columns.find(column => column.id === editor?.id);
@@ -64,6 +73,7 @@ export function ChartTable<T>({
   const status = activeFilters.length
     ? (showPages ? `${count} matches` : `${count} of ${total.toLocaleString()} rows`)
     : `${count} rows`;
+  const resultStatus = pending ? 'Updating rows…' : status;
 
   function top() {
     if (wrap.current) wrap.current.scrollTop = 0;
@@ -108,6 +118,23 @@ export function ChartTable<T>({
 
   return (
     <>
+      {headerTarget && createPortal(
+        <div className="chart-table-header-tools">
+          {!showPages && <span role="status" className="visually-hidden chart-table-result-count"
+            data-idle={!activeFilters.length || undefined} title={resultStatus}>{resultStatus}</span>}
+          <button type="button" className="chart-table-reset" aria-label="Reset table" title="Reset table"
+            aria-controls={tableId} data-idle={!active || undefined} disabled={!active}
+            onClick={() => {
+              closeEditor(false);
+              changeQuery(DEFAULT_TABLE_QUERY);
+              wrap.current?.focus({ preventScroll: true });
+            }}>
+            <span className="chart-table-reset-label">Reset table</span>
+            <RotateCcw size={15} aria-hidden="true" />
+          </button>
+        </div>,
+        headerTarget,
+      )}
       {activeColumn && editor && (
         <form className="chart-table-filter-editor" id={editorId} key={activeColumn.id}
           onSubmit={event => { event.preventDefault(); applyFilter(activeColumn, editor.text.trim()); }}
@@ -138,7 +165,7 @@ export function ChartTable<T>({
           {editor.invalid && <p className="chart-table-filter-error" id={editorId + '-error'} role="alert">{numericHint}</p>}
         </form>
       )}
-      <div ref={wrap} className={`table-wrap explorer-table chart-table${className ? ` ${className}` : ''}`} role="region" aria-label={label}
+      <div ref={wrap} id={tableId} className={`table-wrap explorer-table chart-table${className ? ` ${className}` : ''}`} role="region" aria-label={label}
         aria-busy={!!pending} tabIndex={0} style={style}>
         <table className="data-table" aria-label={label} aria-describedby={descriptionId}>
           <thead><tr>
@@ -183,23 +210,17 @@ export function ChartTable<T>({
         </table>
       </div>
       {pending && !visible.length && !active && <p className="chart-table-loading" role="status">Loading…</p>}
-      {(showPages || active) && (
-        <div className="explorer-pager chart-table-footer" role="group" aria-label={`${label} ${showPages ? 'pages' : 'table controls'}`}>
-          {showPages && <button className="btn btn-ghost btn-sm" type="button" aria-label="Previous page"
+      {showPages && (
+        <div className="explorer-pager chart-table-footer" role="group" aria-label={`${label} pages`}>
+          <button className="btn btn-ghost btn-sm" type="button" aria-label="Previous page"
             aria-disabled={index === 0 || !!pending} onClick={() => { if (index > 0 && !pending) changePage(index - 1); }}>
             <ChevronLeft size={16} aria-hidden="true" />
-          </button>}
-          <span role="status">{pending ? 'Updating rows…' : status}</span>
-          {showPages && <button className="btn btn-ghost btn-sm" type="button" aria-label="Next page" aria-disabled={start + visible.length >= matching || !!pending}
+          </button>
+          <span role="status">{resultStatus}</span>
+          <button className="btn btn-ghost btn-sm" type="button" aria-label="Next page" aria-disabled={start + visible.length >= matching || !!pending}
             onClick={() => { if (start + visible.length < matching && !pending) changePage(index + 1); }}>
             <ChevronRight size={16} aria-hidden="true" />
-          </button>}
-          {active && <button type="button" className="btn btn-ghost btn-sm"
-            onClick={() => {
-              closeEditor(false);
-              changeQuery(DEFAULT_TABLE_QUERY);
-              wrap.current?.focus({ preventScroll: true });
-            }}>Reset table</button>}
+          </button>
         </div>
       )}
     </>
