@@ -5,13 +5,13 @@ import { buildWhereClause } from './sqlQueryBuilder';
 
 const CUTOFFS = [60, STANDARD_EDIT_GAP_SECONDS, 300] as const;
 const DURATION_COLUMNS = CUTOFFS.map(cutoff => `develop_history_seconds_${cutoff}`);
-const HISTORY_COLUMNS = [
-  'develop_history_steps', 'develop_history_tool_counts',
-  ...DURATION_COLUMNS,
-];
+
+export function hasEditTimeCutoffs(columns: ReadonlySet<string>): boolean {
+  return columns.has('develop_history_steps') && DURATION_COLUMNS.every(column => columns.has(column));
+}
 
 export function hasDevelopHistory(columns: ReadonlySet<string>): boolean {
-  return HISTORY_COLUMNS.every(column => columns.has(column));
+  return hasEditTimeCutoffs(columns) && columns.has('develop_history_tool_counts');
 }
 
 interface PhotoCoverage {
@@ -39,27 +39,43 @@ interface ToolUsage {
   includingBatches: number;
 }
 
-export interface DevelopActivity extends PhotoCoverage {
-  undated: number;
-  years: DevelopActivityYear[];
-  tools: ToolUsage[];
+export interface EditTimeCutoffs extends PhotoCoverage {
   timing: DevelopTiming[];
 }
 
+export interface DevelopActivity extends EditTimeCutoffs {
+  undated: number;
+  years: DevelopActivityYear[];
+  tools: ToolUsage[];
+}
+
 type TimingFields = Record<`${'measured' | 'total' | 'median'}_${typeof CUTOFFS[number]}`, number | null>;
+export type EditTimeCutoffsRow = PhotoCoverage & TimingFields;
 
 export type DevelopActivityRow =
-  | ({ kind: 'summary'; undated: number } & PhotoCoverage & TimingFields)
+  | ({ kind: 'summary'; undated: number } & EditTimeCutoffsRow)
   | ({ kind: 'year' } & DevelopActivityYear)
   | ({ kind: 'tool' } & ToolUsage);
 
-export function buildDevelopActivityQuery(filters: GlobalFilters): string {
-  const durations = CUTOFFS.map(cutoff => `
+const timingAggregates = CUTOFFS.map(cutoff => `
     COUNT(develop_history_seconds_${cutoff}) AS measured_${cutoff},
     SUM(develop_history_seconds_${cutoff}) AS total_${cutoff},
     MEDIAN(develop_history_seconds_${cutoff}) AS median_${cutoff}
-  `);
+  `).join(', ');
 
+export function buildEditTimeCutoffsQuery(filters: GlobalFilters): string {
+  return `
+    SELECT COUNT(*) AS matching, COUNT(raw.develop_history_steps) AS covered,
+      ${timingAggregates}
+    FROM (
+      SELECT id, ${DURATION_COLUMNS.join(', ')}
+      FROM photos_clean ${buildWhereClause({ ...filters, media: 'photos' })}
+    ) matching
+    JOIN (SELECT id, develop_history_steps FROM photos_raw) raw USING (id)
+  `;
+}
+
+export function buildDevelopActivityQuery(filters: GlobalFilters): string {
   // Use the same validated timings as Explorer. Join only the remaining
   // history fields from photos_raw and expand the tools after counting photos.
   return `
@@ -73,7 +89,7 @@ export function buildDevelopActivityQuery(filters: GlobalFilters): string {
     SELECT
       'summary' AS kind, COUNT(*) AS matching, COUNT(develop_history_steps) AS covered,
       COUNT(develop_history_steps) FILTER (WHERE year IS NULL) AS undated,
-      ${durations.join(', ')}
+      ${timingAggregates}
     FROM matching
     UNION ALL BY NAME
     SELECT 'year' AS kind, year, COUNT(*) AS matching, COUNT(develop_history_steps) AS covered,
@@ -92,11 +108,21 @@ export function buildDevelopActivityQuery(filters: GlobalFilters): string {
   `;
 }
 
-export function collectDevelopActivity(rows: readonly DevelopActivityRow[]): DevelopActivity {
-  const summary = rows.find(row => row.kind === 'summary');
+export function collectEditTimeCutoffs(summary: EditTimeCutoffsRow | undefined): EditTimeCutoffs {
   return {
     matching: summary?.matching ?? 0,
     covered: summary?.covered ?? 0,
+    timing: CUTOFFS.map(cutoff => ({
+      cutoff, measured: summary?.[`measured_${cutoff}`] ?? 0,
+      total: summary?.[`total_${cutoff}`] ?? null, median: summary?.[`median_${cutoff}`] ?? null,
+    })),
+  };
+}
+
+export function collectDevelopActivity(rows: readonly DevelopActivityRow[]): DevelopActivity {
+  const summary = rows.find(row => row.kind === 'summary');
+  return {
+    ...collectEditTimeCutoffs(summary),
     undated: summary?.undated ?? 0,
     years: rows.flatMap(row => row.kind === 'year' ? [{
       year: row.year, matching: row.matching, covered: row.covered, measured: row.measured, median: row.median,
@@ -104,10 +130,6 @@ export function collectDevelopActivity(rows: readonly DevelopActivityRow[]): Dev
     tools: rows.flatMap(row => row.kind === 'tool'
       ? [{ year: row.year, tool: row.tool, outsideBatches: row.outsideBatches, includingBatches: row.includingBatches }]
       : []),
-    timing: CUTOFFS.map(cutoff => ({
-      cutoff, measured: summary?.[`measured_${cutoff}`] ?? 0,
-      total: summary?.[`total_${cutoff}`] ?? null, median: summary?.[`median_${cutoff}`] ?? null,
-    })),
   };
 }
 

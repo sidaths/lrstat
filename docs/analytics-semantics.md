@@ -377,16 +377,11 @@ that tool. Capture years identify when those photos were taken. Edit
 hours are available in [Explorer](#explorer-event-types) and Calendar. Photos without a valid capture
 year stay out of the trend and count towards summary coverage if selected.
 
-**Estimated Edit Time** sums eligible gaps at the three cutoffs for the
-matching stills, including those without a capture date when the filters
-allow them. The table gives the total, median among photos with an estimate,
-and coverage at each cutoff. Each cutoff can have a different population.
-**By year** groups photos by capture year and shows the median among those
-with an estimate at 120 seconds. Its coverage uses all matching stills in
-each year. Years with zero measured photos have no median.
-Photos without an eligible gap or without a readable summary have unknown
-edit time. All views respect media, virtual copies and the other filters.
-Videos are outside the Develop history population.
+On Overview, choose **Edit Time** in the **Data completeness** card for the total estimated time, median among photos with an estimate, and coverage at maximum gaps of 60, 120 and 300 seconds. Each cutoff can have a different population. Estimates cover matching stills, including photos without a capture date when the filters allow them.
+
+In Develop, **Estimated Edit Time → By cutoff** plots the same totals. **By year** and **Table** group photos by capture year and show the median among photos with an estimate at 120 seconds. Their coverage uses all matching stills in each year. Years with zero measured photos have no median. Open the yearly table in Chart Explorer when Media is set to **Photos only**.
+
+Photos without an eligible gap or a readable summary have unknown edit time. All views respect media, virtual copies and the other filters. Videos are outside the Develop history population.
 
 In Chart Explorer, choose **Develop → Total Edit Time by Shoot** to rank shoot and trip folders by the total estimated time spent editing their photos. Total and average use recorded Develop gaps of up to two minutes, and average and median describe only photos with an estimate. A group with no estimates has a missing value. Date filters select photos by capture date. The tooltip and underlying data show how many entries contributed to each estimate.
 

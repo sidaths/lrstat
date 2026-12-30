@@ -1,30 +1,28 @@
-.develop-activity-card .table-wrap {
+:is(.develop-activity-card, .edit-time-cutoff-panel) .table-wrap {
   max-block-size: 300px;
   scroll-padding-inline-start: 9rem;
 }
 
-.develop-activity-card tbody td,
-.develop-activity-card tbody th {
+:is(.develop-activity-card, .edit-time-cutoff-panel) tbody :is(td, th) {
   white-space: nowrap;
 }
 
-.develop-activity-card tbody th[scope="row"],
-.develop-activity-card thead th:first-child {
+:is(.develop-activity-card, .edit-time-cutoff-panel) :is(tbody th[scope="row"], thead th:first-child) {
   position: sticky;
   inset-inline-start: 0;
   background: var(--bg-surface);
 }
 
-.develop-activity-card thead th:first-child {
+:is(.develop-activity-card, .edit-time-cutoff-panel) thead th:first-child {
   z-index: 2;
 }
 
-.develop-activity-card tbody th[scope="row"] {
+:is(.develop-activity-card, .edit-time-cutoff-panel) tbody th[scope="row"] {
   inset-block-start: auto;
   z-index: 1;
 }
 
-.develop-activity-card caption {
+:is(.develop-activity-card, .edit-time-cutoff-panel) caption {
   padding: 8px 12px;
   color: var(--text-secondary);
   font-weight: 600;

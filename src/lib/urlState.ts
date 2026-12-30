@@ -37,6 +37,7 @@ export type ActiveTab = keyof typeof TAB_TITLES | `board-${string}`;
 const dashboardViews = {
   years: ['overview', 'models', 'brands', 'sensor'],
   activity: ['overview', 'photos', 'days', 'calendar'],
+  completeness: ['overview', 'coverage', 'edit-time'],
   lenses: ['gear', 'camera', 'focal', 'year'],
   focal: ['gear', 'total', 'type', 'pick'],
   compensation: ['gear', 'year', 'program', 'metering'],

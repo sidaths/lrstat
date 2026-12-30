@@ -73,6 +73,9 @@ describe('recorded Develop activity', () => {
       { cutoff: 120, measured: 2, total: 182, median: 91 },
       { cutoff: 300, measured: 2, total: 402, median: 201 },
     ]);
+    expect(await catalog.engine.queryEditTimeCutoffs(defaults)).toEqual({
+      matching: activity.matching, covered: activity.covered, timing: activity.timing,
+    });
     expect(activity.years).toMatchObject([
       { year: 2022, matching: 4, measured: 1, median: 92 },
       { year: 2023, matching: 2, measured: 1, median: 90 },
@@ -84,6 +87,9 @@ describe('recorded Develop activity', () => {
       { cutoff: 120, measured: 1, total: 90, median: 90 },
       { cutoff: 300, measured: 1, total: 310, median: 310 },
     ] });
+    expect(await catalog.engine.queryEditTimeCutoffs({ ...defaults, years: [2023], cameras: ['Nikon Z 6'], media: 'all' }))
+      .toEqual({ matching: selected!.matching, covered: selected!.covered, timing: selected!.timing });
+    expect(await catalog.engine.queryEditTimeCutoffs({ ...defaults, years: [2030] })).toMatchObject({ matching: 0, covered: 0 });
   });
 
   it('honours the virtual copy, media, and capture date filters across both views', async () => {
@@ -101,6 +107,7 @@ describe('recorded Develop activity', () => {
     expect(await catalog.engine.queryDevelopActivity({ ...defaults, media: 'videos' })).toMatchObject({
       matching: 0, covered: 0, years: [], tools: [],
     });
+    expect(await catalog.engine.queryEditTimeCutoffs({ ...defaults, media: 'videos' })).toBeNull();
   });
 
   it('reproduces the annual median estimate and coverage in a Photos only data table', async () => {
@@ -129,15 +136,22 @@ describe('recorded Develop activity', () => {
     const names = current.schema.fields.map(field => field.name);
     const legacy = tableToIPC(current.select(names.filter(name => !name.startsWith('develop_history_'))));
     const incomplete = tableToIPC(current.select(names.filter(name => name !== 'develop_history_seconds_300')));
+    const withoutTools = tableToIPC(current.select(names.filter(name => name !== 'develop_history_tool_counts')));
     const { engine, close } = await openAnalyticsCatalog(withHistory);
     try {
       expect(await engine.queryDevelopActivity(defaults)).toMatchObject({ matching: 1, covered: 1 });
+      expect(await engine.queryEditTimeCutoffs(defaults)).toMatchObject({ matching: 1, covered: 1 });
       for (const bytes of [incomplete, legacy]) {
         await engine.loadFromArrowIPC(bytes, createDefaultCleanupRules());
         expect(await engine.queryDevelopActivity(defaults)).toBeNull();
+        expect(await engine.queryEditTimeCutoffs(defaults)).toBeNull();
       }
+      await engine.loadFromArrowIPC(withoutTools, createDefaultCleanupRules());
+      expect(await engine.queryDevelopActivity(defaults)).toBeNull();
+      expect(await engine.queryEditTimeCutoffs(defaults)).toMatchObject({ matching: 1, covered: 1 });
       await engine.loadFromArrowIPC(withHistory, createDefaultCleanupRules());
       expect(await engine.queryDevelopActivity(defaults)).toMatchObject({ matching: 1, covered: 1 });
+      expect(await engine.queryEditTimeCutoffs(defaults)).toMatchObject({ matching: 1, covered: 1 });
     } finally {
       close();
     }

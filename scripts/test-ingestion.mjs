@@ -731,6 +731,22 @@ test('a read-only Lightroom catalog survives import, cache restore and snapshot 
   await writeFile(snapshot, bytes);
   const fresh = await importFile(snapshot);
   assert.deepEqual((await checkCatalog(fresh, { source: 'Snapshot file', scanAt })).bytes, bytes);
+  await fresh.getByRole('link', { name: 'Overview', exact: true }).click();
+  const coverage = chartCard(fresh, 'Data completeness');
+  await chooseChartView(coverage, 'Edit Time');
+  const cuts = coverage.getByRole('table', { name: 'Estimated Edit Time', exact: true });
+  await cuts.waitFor();
+  assert.deepEqual(await cuts.locator('tbody tr').nth(1).locator('td').allTextContents(), ['1m 30s', '1m 30s', '1', '2']);
+  const sortCutoff = cuts.getByRole('button', { name: 'Sort by Max gap' });
+  await sortCutoff.press('Enter');
+  await sortCutoff.press('Enter');
+  assert.deepEqual(await cuts.getByRole('rowheader').allTextContents(), ['300 s', '120 s', '60 s']);
+  await cuts.getByRole('button', { name: 'Filter Estimated total', exact: true }).press('Enter');
+  const totalFilter = fresh.getByRole('searchbox', { name: 'Filter Estimated total' });
+  await totalFilter.fill('>= 90');
+  await totalFilter.press('Enter');
+  await cuts.getByRole('rowheader', { name: '120 s', exact: true }).waitFor();
+  await cuts.getByRole('rowheader', { name: '60 s', exact: true }).waitFor({ state: 'hidden' });
   await fresh.getByRole('link', { name: 'Gear & Optics' }).click();
   const modes = fresh.getByRole('group', { name: 'Exposure compensation view' });
   await fresh.getByText('Share within each capture year · 2 of 3 entries with both readings').waitFor();
@@ -774,21 +790,10 @@ test('a read-only Lightroom catalog survives import, cache restore and snapshot 
   await chooseChartView(times, 'By year');
   await fresh.getByText(/at the 120 s cutoff.*Grouped by capture year/).waitFor();
   await chooseChartView(times, 'Table');
-  const cuts = fresh.getByRole('table', { name: 'Estimated Edit Time', exact: true });
-  assert.deepEqual(await cuts.locator('tbody tr').nth(1).locator('td').allTextContents(), ['1m 30s', '1m 30s', '1', '2']);
   const years = fresh.getByRole('table', { name: 'Edit time by capture year', exact: true });
+  await years.waitFor();
   assert.deepEqual(await years.locator('tbody tr').first().locator('td').allTextContents(), ['—', '0 / 1']);
   assert.deepEqual(await years.locator('tbody tr').last().locator('td').allTextContents(), ['1m 30s', '1 / 2']);
-  const sortCutoff = cuts.getByRole('button', { name: 'Sort by Max gap' });
-  await sortCutoff.press('Enter');
-  await sortCutoff.press('Enter');
-  assert.deepEqual(await cuts.getByRole('rowheader').allTextContents(), ['300 s', '120 s', '60 s']);
-  await cuts.getByRole('button', { name: 'Filter Estimated total', exact: true }).press('Enter');
-  const totalFilter = fresh.getByRole('searchbox', { name: 'Filter Estimated total' });
-  await totalFilter.fill('>= 90');
-  await totalFilter.press('Enter');
-  await cuts.getByRole('rowheader', { name: '120 s', exact: true }).waitFor();
-  await cuts.getByRole('rowheader', { name: '60 s', exact: true }).waitFor({ state: 'hidden' });
   await years.getByRole('button', { name: 'Filter Photos with an estimate', exact: true }).press('Enter');
   const measuredFilter = fresh.getByRole('searchbox', { name: 'Filter Photos with an estimate' });
   await measuredFilter.fill('1');
@@ -816,6 +821,9 @@ test('a read-only Lightroom catalog survives import, cache restore and snapshot 
   await olderCoverage.locator('.catalog-info-item').filter({ has: older.getByRole('link', {
     name: '35 mm equivalent', exact: true,
   }) }).getByText('33.3%', { exact: true }).waitFor();
+  await chooseChartView(olderCoverage, 'Edit Time');
+  await olderCoverage.getByText('Reimport the Lightroom catalog to add edit time estimates to this snapshot.', { exact: true }).waitFor();
+  assert.equal(await olderCoverage.getByRole('table', { name: 'Estimated Edit Time', exact: true }).count(), 0);
   await olderCoverage.getByRole('button', { name: 'Catalog Info' }).click();
   const olderInfo = older.getByRole('dialog', { name: 'Catalog & Snapshot Info' });
   await olderInfo.getByText('Location sources unavailable', { exact: true }).waitFor();

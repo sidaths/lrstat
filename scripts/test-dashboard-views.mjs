@@ -23,12 +23,13 @@ after(async () => {
   await server?.close();
 });
 
-async function openSample(t, path, options = {}) {
+async function openSample(t, path, { perf = false, ...options } = {}) {
   const context = await browser.newContext({ locale: 'en-US', serviceWorkers: 'block', reducedMotion: 'reduce', ...options });
   t.after(() => context.close());
   await context.route('**/*', route => new URL(route.request().url()).origin === origin
     ? route.continue() : route.abort());
   const page = await context.newPage();
+  if (perf) await page.addInitScript(() => localStorage.setItem('lrstat.perf', '1'));
   page.setDefaultTimeout(10000);
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -586,6 +587,7 @@ test('Develop opens the annual edit time table in Explorer with its selection in
   await selectedChartView(time, 'Table').waitFor();
   const yearly = time.getByRole('table', { name: 'Edit time by capture year', exact: true });
   await yearly.getByText('Edit time by capture year at 120 s', { exact: true }).waitFor();
+  assert.equal(await time.getByRole('table', { name: 'Estimated Edit Time', exact: true }).count(), 0);
   const readRows = table => table.locator('tbody tr').evaluateAll(rows =>
     rows.map(row => [...row.cells].map(cell => cell.textContent.trim())));
   const expected = (await readRows(yearly)).map(([year, duration, coverage]) =>
@@ -607,6 +609,64 @@ test('Develop opens the annual edit time table in Explorer with its selection in
   await page.reload();
   await underlying.locator('tbody tr').first().waitFor();
   assert.deepEqual(await readRows(underlying), expected);
+});
+
+test('Overview keeps the edit time cutoff comparison in Data completeness across navigation and fullscreen', async t => {
+  const page = await openSample(t, 'overview?d=2014-01-01..', { perf: true, viewport: { width: 320, height: 830 } });
+  const panel = card(page, 'Data completeness');
+  const table = panel.getByRole('table', { name: 'Estimated Edit Time', exact: true });
+  const queryNames = () => page.evaluate(() => window.__lrstatPerf.getReport().queries.map(query => query.name));
+  await panel.getByText('Capture day and time', { exact: true }).waitFor();
+  await page.waitForFunction(() => window.__lrstatPerf.getReport().bootDone);
+  await viewButton(panel, 'Completeness').waitFor();
+  assert.deepEqual(await chartViewLabels(panel), ['Completeness', 'Edit Time']);
+  assert.equal(await table.count(), 0);
+  assert.ok(!(await queryNames()).includes('editTimeCutoffs'));
+
+  await chooseChartView(panel, 'Edit Time', { keyboard: true });
+  await viewButton(panel, 'Edit Time').and(page.locator(':focus')).waitFor();
+  await table.waitFor();
+  assert.equal(hashParams(page).get('v.completeness'), 'edit-time');
+  assert.equal(hashParams(page).get('d'), '2014-01-01..');
+  const relevantQueries = (await queryNames()).filter(name => name === 'editTimeCutoffs' || name.startsWith('developHistory:'));
+  assert.deepEqual(relevantQueries, ['editTimeCutoffs']);
+  assert.deepEqual(await table.getByRole('rowheader').allTextContents(), ['60 s', '120 s', '300 s']);
+  assert.equal(await panel.getByText('Capture day and time', { exact: true }).count(), 0);
+  assert.equal(await button(panel, 'Chart actions').count(), 0);
+  await checkHeader(panel, { placement: 'below' });
+  assert.ok(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+
+  await button(panel, 'View Data completeness full screen').press('Enter');
+  const fullscreen = page.getByRole('dialog', { name: 'Data completeness' });
+  await fullscreen.getByRole('table', { name: 'Estimated Edit Time' }).waitFor();
+  await button(fullscreen, 'Catalog Info').press('Enter');
+  const info = page.getByRole('dialog', { name: 'Catalog & Snapshot Info' });
+  await info.waitFor();
+  await page.keyboard.press('Escape');
+  await info.waitFor({ state: 'hidden' });
+  await page.keyboard.press('Escape');
+  await fullscreen.waitFor({ state: 'hidden' });
+  await button(panel, 'View Data completeness full screen').and(page.locator(':focus')).waitFor();
+
+  await page.goBack();
+  await viewButton(panel, 'Completeness').waitFor();
+  await page.goForward();
+  await table.waitFor();
+  await page.reload();
+  await table.waitFor();
+  const photoRows = await table.locator('tbody tr').allTextContents();
+  const photoSubtitle = panel.locator('.card-header .card-subtitle').filter({ hasText: /selected photos/ });
+  await photoSubtitle.waitFor();
+  const photoScope = await photoSubtitle.textContent();
+  const route = media => `${origin}/#/overview?d=2014-01-01..&v.completeness=edit-time&media=${media}&sample=1`;
+  await page.goto(route('p,v'));
+  await page.getByText('Total Items', { exact: true }).waitFor();
+  await photoSubtitle.filter({ hasText: photoScope }).waitFor();
+  await table.waitFor();
+  assert.deepEqual(await table.locator('tbody tr').allTextContents(), photoRows);
+  await page.goto(route('v'));
+  await panel.getByText('Edit time estimates cover still photos.', { exact: true }).waitFor();
+  assert.equal(await table.count(), 0);
 });
 
 test('Develop guides mixed-media selections to Photos only for annual edit time exploration', async t => {

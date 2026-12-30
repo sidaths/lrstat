@@ -54,8 +54,11 @@ import { validateCleanupRules } from './cleanupValidation';
 import { deriveMediaCounts, type MediaFacetRow } from './mediaFacets';
 import { singleFeatureStyle } from './editStyles';
 import {
-  buildDevelopActivityQuery, collectDevelopActivity, hasDevelopHistory,
+  buildDevelopActivityQuery, buildEditTimeCutoffsQuery,
+  collectDevelopActivity, collectEditTimeCutoffs,
+  hasDevelopHistory, hasEditTimeCutoffs,
   type DevelopActivity, type DevelopActivityRow,
+  type EditTimeCutoffs, type EditTimeCutoffsRow,
 } from './developActivity';
 import {
   StaleRenameFilterCheck, type FilterGain, type RenameFilterCheck,
@@ -1401,6 +1404,13 @@ export class DuckDbEngine {
       FROM selected
     `, 'selectionEditTime');
     return result;
+  }
+
+  async queryEditTimeCutoffs(filters: GlobalFilters): Promise<EditTimeCutoffs | null> {
+    while (this.cleanupSettled) await this.cleanupSettled;
+    if (!this.hasData || filters.media === 'videos' || !hasEditTimeCutoffs(this.rawColumns)) return null;
+    const [summary] = await this.chartRows<EditTimeCutoffsRow>(buildEditTimeCutoffsQuery(filters), 'editTimeCutoffs');
+    return collectEditTimeCutoffs(summary);
   }
 
   async queryGearKpis(filters: GlobalFilters): Promise<GearKpis> {

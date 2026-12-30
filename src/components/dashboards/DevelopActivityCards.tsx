@@ -88,24 +88,8 @@ function ToolUseTable({ activity, tools, includeBatches, empty }: {
   );
 }
 
-function EditTimeTables({ activity }: { activity: DevelopActivity }) {
-  const cutoffColumns: ChartColumn<DevelopActivity['timing'][number]>[] = [
-    {
-      id: 'cutoff', label: 'Maximum gap', shortLabel: 'Max gap', numeric: true, align: 'start', value: row => row.cutoff,
-      filterHint: 'Compare the maximum gap in seconds.',
-    },
-    {
-      id: 'total', label: 'Estimated total', numeric: true, value: row => row.total,
-      filterHint: 'Compare seconds, for example >= 60. Enter — for missing values.',
-    },
-    MEDIAN_TIME_COLUMN,
-    { id: 'measured', label: 'Photos with an estimate', shortLabel: 'With estimate', numeric: true, value: row => row.measured },
-    {
-      id: 'unmeasured', label: 'Photos without an estimate', shortLabel: 'Without estimate', numeric: true,
-      value: row => activity.matching - row.measured,
-    },
-  ];
-  const yearColumns: ChartColumn<DevelopActivity['years'][number]>[] = [
+function EditTimeByYearTable({ activity }: { activity: DevelopActivity }) {
+  const columns: ChartColumn<DevelopActivity['years'][number]>[] = [
     CAPTURE_YEAR_COLUMN,
     MEDIAN_TIME_COLUMN,
     {
@@ -115,31 +99,16 @@ function EditTimeTables({ activity }: { activity: DevelopActivity }) {
   ];
 
   return (
-    <>
-      <ChartTable label={TIME_TITLE} rows={activity.timing} columns={cutoffColumns}
-        renderRow={({ cutoff, total, median, measured }) => (
-          <tr key={cutoff}>
-            <th scope="row">{cutoff} s</th>
-            <td className="num">{formatEditDuration(total)}</td>
-            <td className="num">{formatEditDuration(median)}</td>
-            <td className="num">{measured.toLocaleString()}</td>
-            <td className="num">{(activity.matching - measured).toLocaleString()}</td>
-          </tr>
-        )}
-      />
-      {activity.years.length > 0 && (
-        <ChartTable label="Edit time by capture year" caption={`Edit time by capture year at ${STANDARD_EDIT_GAP_SECONDS} s`}
-          rows={activity.years} columns={yearColumns}
-          renderRow={({ year, median, measured, matching }) => (
-            <tr key={year}>
-              <th scope="row">{year}</th>
-              <td className="num">{formatEditTimeValue(median)}</td>
-              <td className="num">{measured.toLocaleString()} / {matching.toLocaleString()}</td>
-            </tr>
-          )}
-        />
+    <ChartTable label="Edit time by capture year" caption={`Edit time by capture year at ${STANDARD_EDIT_GAP_SECONDS} s`}
+      rows={activity.years} columns={columns} empty="No photos with a capture year."
+      renderRow={({ year, median, measured, matching }) => (
+        <tr key={year}>
+          <th scope="row">{year}</th>
+          <td className="num">{formatEditTimeValue(median)}</td>
+          <td className="num">{measured.toLocaleString()} / {matching.toLocaleString()}</td>
+        </tr>
       )}
-    </>
+    />
   );
 }
 
@@ -356,7 +325,7 @@ function EditTimeCard({ activity, theme, view, setView, photosOnly, onOpenInExpl
   return (
     <PanelCard {...card} actions={actions}>
       {view === 'Table' ? (
-        <EditTimeTables activity={activity} />
+        <EditTimeByYearTable activity={activity} />
       ) : (
         <EChartCard bare title={TIME_TITLE} fullscreen={fullscreen} option={option} height={300} emptyMessage={emptyMessage} />
       )}
