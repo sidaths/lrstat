@@ -880,6 +880,7 @@ test('Built-in chart save notices restart, pause for hover and focus, and respec
   const destination = toast.getByRole('link', { name: boardName, exact: true });
   const dismiss = button(toast, 'Dismiss notification');
   const ring = toast.locator('.info-toast-progress');
+  const footerLink = page.getByRole('contentinfo').getByRole('link').last();
   const save = async () => {
     await add();
     await button(dialog, 'Add card').click();
@@ -898,9 +899,12 @@ test('Built-in chart save notices restart, pause for hover and focus, and respec
   assert.equal(await countdown.evaluate(animation => animation.effect.getTiming().duration), 10_000);
 
   const readCountdown = () => countdown.evaluate(async animation => {
+    const cssState = getComputedStyle(animation.effect.target).animationPlayState;
     await animation.ready;
-    return { time: animation.currentTime, state: animation.playState };
+    return { time: animation.currentTime, state: animation.playState, cssState };
   });
+  const hoveredToast = toast.and(page.locator('[data-hovered]'));
+  const focusedToast = toast.and(page.locator(':focus-within'));
   // Seek the actual countdown so the test needn't wait for it to drain.
   await countdown.evaluate(animation => { animation.currentTime = 4000; });
   const closeIcon = dismiss.locator('.info-toast-close-icon');
@@ -910,26 +914,40 @@ test('Built-in chart save notices restart, pause for hover and focus, and respec
   await closeIcon.waitFor();
   assert.deepEqual(await buttonSize(), normalSize);
   await message.hover();
+  await hoveredToast.waitFor();
+  assert.equal(await focusedToast.count(), 0);
   const paused = await readCountdown();
   assert.equal(paused.state, 'paused');
+  assert.equal(paused.cssState, 'paused');
   const drain = await ring.evaluate(el => parseFloat(getComputedStyle(el).strokeDashoffset));
   assert.ok(drain > 0 && drain < 1, 'the circle should be partially drained');
 
   await closeIcon.waitFor({ state: 'hidden' });
-  await page.getByRole('contentinfo').getByRole('link').last().focus();
+  // Scrolling to the footer docks the filters and moves the toast out from
+  // under the pointer. Preserve the hover when moving focus to the footer.
+  await footerLink.evaluate(link => link.focus({ preventScroll: true }));
   await page.keyboard.press('Tab');
   assert.equal(await destination.evaluate(el => el.matches(':focus-visible')), true);
   await page.keyboard.press('Tab');
   assert.equal(await dismiss.evaluate(el => el.matches(':focus-visible')), true);
   assert.ok(await closeIcon.isVisible());
   assert.deepEqual(await buttonSize(), normalSize);
+  await hoveredToast.and(focusedToast).waitFor();
   await page.mouse.move(1, 1);
+  await hoveredToast.waitFor({ state: 'hidden' });
+  assert.ok(await focusedToast.isVisible());
   assert.deepEqual(await readCountdown(), paused);
+
   await message.hover();
+  await hoveredToast.and(focusedToast).waitFor();
   await page.keyboard.press('Shift+Tab');
-  await page.keyboard.press('Shift+Tab');
+  assert.equal(await destination.evaluate(el => el.matches(':focus-visible')), true);
+  await footerLink.evaluate(link => link.focus({ preventScroll: true }));
+  await focusedToast.waitFor({ state: 'hidden' });
+  assert.ok(await hoveredToast.isVisible());
   assert.deepEqual(await readCountdown(), paused);
   await page.mouse.move(1, 1);
+  await hoveredToast.waitFor({ state: 'hidden' });
   const resumed = await readCountdown();
   assert.equal(resumed.state, 'running');
   assert.ok(resumed.time >= paused.time && resumed.time < paused.time + 1000);
