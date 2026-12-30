@@ -157,6 +157,54 @@ test('the welcome menu switches theme by keyboard before a catalog opens', async
   await more.and(page.locator(':focus')).waitFor();
 });
 
+test('the welcome page introduces catalog actions and keeps capability tiles readable on phones', async t => {
+  const { page, button, blocked } = await localPage(t);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 1200, height: 900 });
+  await page.goto(origin);
+  await page.getByRole('heading', { name: 'From the first shot to the first export' }).waitFor();
+  await button('Import .lrcat or Open .lrstat').waitFor();
+  await button('Try Sample Catalog').waitFor();
+  const storage = page.getByRole('list', { name: 'Catalog processing and storage' });
+  const storageItems = storage.getByRole('listitem');
+  assert.deepEqual(await storageItems.allTextContents(), [
+    'Local & read-only', 'Multi-GB catalogs', 'MB-sized snapshots', 'Optional Google Drive saves',
+  ]);
+  const previews = page.getByRole('region', { name: 'Interactive chart previews' });
+  assert.equal(await previews.getByText(/OpenFreeMap/).count(), 0);
+  assert.equal(await page.getByRole('contentinfo').getByRole('link', { name: 'MIT License', exact: true }).count(), 0);
+  const features = page.getByRole('region', { name: 'Capabilities' });
+  assert.deepEqual(await features.getByRole('heading').allTextContents(), [
+    'Custom dashboards', 'Chart Explorer', 'Search & filter', 'Gear & picks',
+    'Develop & AI', 'Export history', 'Activity calendar', 'Maps & locations',
+    'Metadata cleanup', 'Privacy', 'Open source', 'Portable snapshots',
+  ]);
+  assert.ok(await features.getByText(/Search ten filter groups/).isVisible());
+  const snapshots = features.getByRole('article').filter({
+    has: page.getByRole('heading', { name: 'Portable snapshots' }),
+  });
+  assert.match(await snapshots.innerText(), /\.lrstat.*Google Drive\. Open it on your phone.*\.lrcat\./);
+  assert.equal(await features.getByRole('link').count(), 0);
+  assert.equal(await features.getByRole('button').count(), 0);
+  for (const colorScheme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme });
+    for (const [width, columns, trustRows] of [[1200, 4, 1], [800, 2, 1], [640, 2, 2], [390, 1, 2], [320, 1, 2]]) {
+      await page.setViewportSize({ width, height: 900 });
+      const cards = await features.getByRole('article').evaluateAll(elements =>
+        elements.map(el => ({ top: el.offsetTop, align: getComputedStyle(el).textAlign,
+          iconLeft: el.querySelector('.welcome-feature-icon').getBoundingClientRect().left,
+          headingLeft: el.querySelector('h3').getBoundingClientRect().left })));
+      assert.equal(new Set(cards.map(card => card.top)).size, 12 / columns);
+      assert.equal(await storageItems.evaluateAll(elements => new Set(elements.map(el => el.offsetTop)).size), trustRows);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+      if (width <= 390) {
+        assert.ok(cards.every(card => card.align === 'left' && card.headingLeft > card.iconLeft + 34));
+      }
+    }
+  }
+  assert.deepEqual(blocked, []);
+});
+
 test('the welcome page defers the catalog controls and analytics code until catalog open', async t => {
   const { page, button, count, paths, unavailable } = await localPage(t);
   await page.goto(origin);
