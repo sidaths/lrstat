@@ -2,6 +2,7 @@ import { tableFromIPC, tableToIPC } from 'apache-arrow';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeAll, expect, it } from 'vitest';
+import type { ExplorerChartConfig } from '../../types/photo';
 import { ExplorerTable } from '../../components/ExplorerTable';
 import { WorldPhotoCoverageCard } from '../../components/WorldPhotoCoverageCard';
 import { createPhotoArrowAccumulator } from '../../workers/photoArrow';
@@ -10,6 +11,7 @@ import type { DuckDbEngine } from '../duckdbEngine';
 import { explorerCsv } from '../explorerCsv';
 import { DEFAULT_EXPLORER_CONFIG } from '../explorerOptions';
 import { chartIssue } from '../explorerRules';
+import { formatTableMetricValue } from '../metricPresentation';
 import { createDefaultFilters } from '../sqlQueryBuilder';
 import { formatHash, parseUrlState } from '../urlState';
 import { createDefaultWorkspace, parseWorkspaceImport } from '../workspaceStore';
@@ -66,6 +68,52 @@ it('converts known positive seconds to minutes and preserves the active selectio
   const csv = explorerCsv(config, rows, 'all');
   expect(csv).toContain('"Canon EOS R5","Total",1.5,3,videos,2,,,total_video_minutes');
   expect(csv).toContain('"Unmeasured","Total",,1,videos,0,,,total_video_minutes');
+});
+
+it('filters default and custom duration columns by their displayed minutes', async () => {
+  const [photo] = createAnalyticsCatalog();
+  const clip = { ...photo, is_video: true, file_format: 'VIDEO', capture_time: '2024-03-01T12:00' };
+  const encoder = createPhotoArrowAccumulator();
+  const readings = [
+    ['Above boundary', 3.5100000000000002, '0.059'],
+    ['Below boundary', 3.51, '0.058'],
+    ['Lower reading', 3.48, '0.058'],
+    ['Rounded total', 823.8, '13.73'],
+    ['Unmeasured', null, '—'],
+  ] as const;
+  readings.forEach(([camera_raw, video_duration], index) => {
+    encoder.append({ ...clip, id: index + 1, camera_raw, video_duration });
+  });
+  const catalog = await openAnalyticsCatalog(encoder.finish());
+  const table = { ...config, chartType: 'table' } as const;
+  const primary: ExplorerChartConfig = { ...table, tableColumns: [config.metric, 'count'] };
+  const companion: ExplorerChartConfig = { ...primary, metric: 'count' };
+  try {
+    const rows = await catalog.engine.queryExplorer(table, allMedia);
+    expect(rows.map(row => [row.x_val, formatTableMetricValue(config.metric, row.metric_val)]))
+      .toEqual(readings.map(([group, seconds, label]) => [group, seconds === null ? label : Number(label).toLocaleString()]));
+    expect(rows.map(row => row.metric_val)).toEqual(readings.map(([, seconds]) => seconds === null ? null : seconds / 60));
+    const [belowBoundary, belowBoundarySeconds] = readings[1];
+    const csvRow = explorerCsv(config, rows, 'all').split('\n').find(line => line.startsWith(`"${belowBoundary}",`));
+    expect(Number(csvRow?.split(',')[2])).toBe(belowBoundarySeconds / 60);
+    for (const [view, column] of [[table, 'metric'], [primary, 'metric:total_video_minutes'],
+      [companion, 'metric:total_video_minutes']] as const) {
+      const matches = async (filter: string) => {
+        const result = await catalog.engine.queryExplorerPage(view, allMedia, 0, {
+          filters: { [column]: filter }, sort: { column, direction: 'ascending' },
+        });
+        return result.rows.map(row => row.x_val);
+      };
+      expect(await matches('0.058')).toEqual(['Lower reading', 'Below boundary']);
+      expect(await matches('=0.059')).toEqual(['Above boundary']);
+      expect(await matches('13.73')).toEqual(['Rounded total']);
+      expect(await matches('<13.73')).toContain('Rounded total');
+      expect(await matches('=0.0585')).toEqual(['Above boundary']);
+      expect(await matches('—')).toEqual(['Unmeasured']);
+    }
+  } finally {
+    catalog.close();
+  }
 });
 
 it('supports stacking and heatmap grouping with video-only coverage', async () => {

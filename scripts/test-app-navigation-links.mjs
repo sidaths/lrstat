@@ -528,6 +528,48 @@ test('Custom tables keep photos visible when video duration has no value', async
   await card.getByRole('table', { name: title }).locator('tbody tr').nth(6).waitFor();
 });
 
+test('Explorer matches displayed video minutes in underlying and standalone tables', async t => {
+  const view = '#/explorer?sample=1&media=v&e.x=camera&e.by=none&e.m=total_video_minutes';
+  const page = await start(t, view + '&e.type=bar');
+  const chart = previewChart(page);
+  const underlying = page.getByRole('table', { name: 'Underlying data', exact: true });
+  const durationLabel = 'Total Video Duration (min)';
+
+  await clickChartAction(chart, 'Show underlying data table');
+  await underlying.locator('tbody td.num').first().waitFor();
+  const rawDurations = new Map(await page.evaluate(async () => {
+    const { duckdbEngine } = await import('/src/lib/duckdbEngine.ts');
+    const { parseUrlState } = await import('/src/lib/urlState.ts');
+    const { state } = parseUrlState(location.hash);
+    return (await duckdbEngine.queryExplorer(state.explorer, state.filters)).map(row => [row.x_val, row.metric_val]);
+  }));
+  async function displayedRows(table) {
+    const column = await table.getByRole('columnheader', { name: durationLabel, exact: true }).evaluate(cell => cell.cellIndex);
+    return table.locator('tbody tr').evaluateAll((rows, column) => rows.map(row =>
+      [row.cells[0].textContent, row.cells[column].textContent]), column);
+  }
+  const readings = await displayedRows(underlying);
+  const target = readings.find(([group, shown]) => /^\d[\d,]*\.\d+$/.test(shown)
+    && rawDurations.has(group) && rawDurations.get(group) !== Number(shown.replaceAll(',', ''))
+    && readings.filter(([, value]) => value === shown).length === 1);
+  assert.ok(target, 'the sample should have a unique, rounded value with a fractional part');
+
+  async function checkDuration(table, prefix = '') {
+    const [group, shown] = target;
+    await table.getByRole('row').filter({ hasText: group }).getByRole('cell', { name: shown, exact: true }).waitFor();
+    const totalRows = await table.locator('tbody tr').count();
+    await button(table, `Filter ${durationLabel}`).click();
+    const input = page.getByRole('searchbox', { name: `Filter ${durationLabel}`, exact: true });
+    await input.fill(prefix + shown);
+    await input.press('Enter');
+    await page.getByText(`1 of ${totalRows} rows`, { exact: true }).waitFor();
+    assert.deepEqual(await displayedRows(table), [target]);
+  }
+  await checkDuration(underlying);
+  await page.evaluate(fragment => { location.hash = fragment; }, view + '&e.type=table');
+  await checkDuration(chart.getByRole('table', { name: 'Underlying data', exact: true }), '=');
+});
+
 test('Video Duration fixes Media for both views without changing the global selection', async t => {
   const page = await start(t, '#/explorer?sample=1');
   const title = 'Video Duration';

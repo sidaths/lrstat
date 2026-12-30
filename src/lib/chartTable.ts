@@ -70,6 +70,14 @@ export function parseChartNumber(query: string, unit?: string) {
       return { operator, value, bounds: [Math.max(1, tenths - 0.5), tenths + 0.5], boundsScale: 10 };
     }
   }
+  if (unit === 'min' && operator === '=' && value >= 0) {
+    const thousandths = Math.round(value * 1000);
+    if (Number.isSafeInteger(2 * thousandths + 1) && thousandths / 1000 === value) {
+      // The table shows up to three decimals. Compare against bounds
+      // derived before rounding the raw minutes, including near a tie.
+      return { operator, value, bounds: [(thousandths - 0.5) / 1000, (thousandths + 0.5) / 1000] };
+    }
+  }
   return size ? { operator, value, size: true, bounds: operator === '=' ? displayedSizeBounds(value) : undefined }
     : { operator, value };
 }

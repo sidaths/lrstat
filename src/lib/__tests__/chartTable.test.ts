@@ -94,3 +94,22 @@ it('matches the displayed duration to the tenth and keeps comparisons and sortin
   }
   expect(parseChartNumber('1m 29.3s', 'MB')).toBeUndefined();
 });
+
+it('matches displayed video minutes without rounding the raw comparison boundaries', () => {
+  const justBelow = 3.51 / 60;
+  const atBoundary = 0.0585;
+  const duration = 823.8 / 60;
+  const rows = [0.058, justBelow, atBoundary, duration, null];
+  const columns: ChartColumn<number | null>[] = [{
+    id: 'duration', label: 'Video Duration', numeric: true, unit: 'min', value: minutes => minutes,
+  }];
+  const matches = (filter: string) => selectChartTableRows(rows, columns, {
+    filters: { duration: filter }, sort: { column: 'duration', direction: 'descending' },
+  });
+  expect(matches('0.058')).toEqual([justBelow, 0.058]);
+  expect(matches('=0.059')).toEqual([atBoundary]);
+  expect(matches('13.73')).toEqual([duration]);
+  expect(matches('<13.73')).toContain(duration);
+  expect(matches('=0.0585')).toEqual([atBoundary]);
+  expect(matches('—')).toEqual([null]);
+});
