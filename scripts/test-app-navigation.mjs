@@ -996,22 +996,22 @@ test('Explorer Calendar offers the bar chart breakdowns and drills into focal le
 });
 
 test('Explorer Calendar stacks Develop actions by tool and keeps the same totals without a breakdown', async t => {
-  const page = await start(t, '#/explorer?sample=1&e.type=calendar&e.activity=develop&e.period=2019-06-22');
+  const page = await start(t, '#/explorer?sample=1&e.type=calendar&e.activity=develop&e.period=2019-06-26');
   const card = page.getByRole('region', { name: 'Activity Calendar', exact: true });
   const { hours, series, legend } = await readCalendarBars(card);
   assert.deepEqual(hours, Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0') + ':00'));
   assert.ok(series.every(s => s.type === 'bar' && s.stack === 'total'));
   assert.deepEqual(legend, series.map(s => s.name));
-  assert.deepEqual(legend.sort(), ['Contrast', 'Crop', 'Exposure', 'Local Exposure', 'Retouch']);
+  assert.deepEqual(legend.sort(), ['Contrast', 'Exposure', 'Highlights', 'Sharpening', 'Texture', 'White Balance']);
   const totals = hours.map((_, hour) => series.reduce((sum, s) => sum + s.data[hour], 0));
-  assert.deepEqual(totals, hours.map((_, h) => ({ 5: 2, 6: 3, 22: 5 })[h] ?? 0));
+  assert.deepEqual(totals, hours.map((_, h) => ({ 18: 2, 19: 9 })[h] ?? 0));
   await card.locator('.activity-calendar-hours .chart-host').evaluate(async host => {
     const { echarts } = await import('/src/lib/echartsCore.ts');
-    echarts.getInstanceByDom(host).dispatchAction({ type: 'showTip', seriesIndex: 0, dataIndex: 22 });
+    echarts.getInstanceByDom(host).dispatchAction({ type: 'showTip', seriesIndex: 0, dataIndex: 19 });
   });
   const tooltip = card.locator('.chart-axis-tooltip');
-  await tooltip.getByText('22:00', { exact: true }).waitFor();
-  assert.match(await tooltip.innerText(), /Total\s*5/);
+  await tooltip.getByText('19:00', { exact: true }).waitFor();
+  assert.match(await tooltip.innerText(), /Total\s*9/);
   await button(page, 'Develop breakdown').click();
   await page.getByRole('option', { name: 'None (Single Series)', exact: true }).click();
   const plain = await readCalendarBars(card);
@@ -1024,12 +1024,12 @@ test('Explorer Calendar uses the default breakdown for each activity', async t =
   const page = await start(t, '#/explorer?sample=1&e.type=calendar&e.period=2019-06');
   const card = page.getByRole('region', { name: 'Activity Calendar', exact: true });
   await button(card, 'Edits').click();
-  const day = card.getByRole('button', { name: /June 22, 2019, 10 Develop actions/ });
+  const day = card.getByRole('button', { name: /June 26, 2019, 11 Develop actions/ });
   await day.hover();
   const tooltip = page.getByRole('tooltip');
   await tooltip.getByText('Develop Tool', { exact: true }).waitFor();
-  await tooltip.getByText('Contrast', { exact: true }).waitFor();
-  for (const [tool, count] of [['Contrast', '3'], ['Crop', '1']]) {
+  await tooltip.getByText('Exposure', { exact: true }).waitFor();
+  for (const [tool, count] of [['Exposure', '4'], ['Texture', '2']]) {
     const row = tooltip.locator('dl > div').filter({ has: page.getByText(tool, { exact: true }) });
     assert.equal(await row.locator('dd').textContent(), count);
   }
@@ -1128,11 +1128,11 @@ test('Explorer Exports by Year counts repeat exports and switches between subjec
   assert.equal(params().get('e.type'), 'bar');
   assert.equal(params().get('e.m'), 'export_events');
 
-  // The sample has 104 events in 2019, 106 for items captured that year,
-  // and just 79 items whose most recent export occurred in 2019.
+  // The 113 exports in 2019 use the year of each event. The 146 exports
+  // associated with 2019 captures include later archive deliveries.
   const { years, series } = await readExplorerYearSeries(page, 1);
   assert.deepEqual(years, ['2019', '2020', '2021', '2022', '2023', '2024', '2025', '2026']);
-  assert.deepEqual(series[0].data, [104, 71, 133, 184, 214, 271, 198, 151]);
+  assert.deepEqual(series[0].data, [113, 104, 139, 193, 238, 288, 268, 174]);
   await clickChartAction(previewChart(page), 'Show underlying data table');
   const table = page.getByRole('region', { name: 'Underlying data' }).getByRole('table');
   await table.getByRole('columnheader', { name: 'Export Year (UTC)', exact: true }).waitFor();
@@ -1177,8 +1177,8 @@ test('Explorer Develop Tools by Edit Year isolates one tool by its UTC edit year
   const params = () => new URLSearchParams(hash(page).split('?')[1]);
   assert.equal(params().get('e.by'), 'develop_tool');
   assert.equal(params().get('e.m'), 'develop_actions');
-  const breakdown = await readExplorerYearSeries(page, 5);
-  const exposure = [154, 141, 194, 229, 289, 310, 317, 200];
+  const breakdown = await readExplorerYearSeries(page, 11);
+  const exposure = [212, 204, 249, 308, 468, 462, 587, 314];
   assert.deepEqual(breakdown.years, ['2019', '2020', '2021', '2022', '2023', '2024', '2025', '2026']);
   assert.deepEqual(breakdown.series.find(series => series.name === 'Exposure')?.data, exposure);
 
@@ -1194,22 +1194,22 @@ test('Explorer Develop Tools by Edit Year isolates one tool by its UTC edit year
   await heading.waitFor();
   assert.deepEqual(await readExplorerYearSeries(page, 1), singleTool);
 
-  // One Exposure action on a 2020 capture occurred in 2021.
+  // The 2020 captures have new sessions in several later years.
   await page.locator('[data-filter-id="years"] .sfd-trigger').click();
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('group', { name: 'Years' }).getByRole('button', { name: '2020', exact: true }).click();
   await button(dialog, 'Apply').click();
   assert.equal(params().get('y'), '2020');
   const captures2020 = await readExplorerYearSeries(page, 1);
-  assert.deepEqual(captures2020.years, ['2020', '2021']);
-  assert.deepEqual(captures2020.series[0].data, [141, 1]);
+  assert.deepEqual(captures2020.years, ['2020', '2023', '2024', '2025', '2026']);
+  assert.deepEqual(captures2020.series[0].data, [204, 8, 18, 21, 12]);
 
   await chooseTools(page);
   await page.getByRole('heading', { name: 'Develop Actions by Edit Year (UTC)', exact: true }).waitFor();
   assert.equal(params().has('e.tool'), false);
   const allTools = await readExplorerYearSeries(page, 1);
   assert.deepEqual(allTools.years, captures2020.years);
-  assert.deepEqual(allTools.series[0].data, [420, 3]);
+  assert.deepEqual(allTools.series[0].data, [939, 43, 73, 106, 51]);
 });
 
 test('Explorer ranks shoots by total edit time from a preset or custom setup and saves the chart', async t => {
@@ -1354,7 +1354,7 @@ test('Explorer compares selected Develop tools in bars and lines and restores th
   assert.equal(await page.getByRole('group', { name: 'Series limit mode' }).count(), 0);
   const plot = await readExplorerYearSeries(page, 3);
   assert.deepEqual(plot.series.map(series => series.name).sort(), ['Contrast', 'Exposure', 'Local Exposure']);
-  assert.deepEqual(plot.series.find(series => series.name === 'Exposure').data, [154, 141, 194, 229, 289, 310, 317, 200]);
+  assert.deepEqual(plot.series.find(series => series.name === 'Exposure').data, [212, 204, 249, 308, 468, 462, 587, 314]);
 
   await button(page, 'Chart Type').click();
   await page.getByRole('listbox', { name: 'Chart Type' }).getByRole('option', { name: 'Line', exact: true }).click();
@@ -1381,8 +1381,8 @@ test('Compare Develop Tools finds recorded names from Captures and exports a med
     page.waitForEvent('download'), clickChartAction(previewChart(page), 'Download underlying data as CSV'),
   ]);
   const csv = await readFile(await file.path(), 'utf8');
-  assert.match(csv, /"Exposure",.*,"exposure,retouch",2023-09-16$/m);
-  assert.match(csv, /"Retouch",.*,"exposure,retouch",2023-12-09$/m);
+  assert.match(csv, /"Exposure",.*,"exposure,retouch",2023-12-01$/m);
+  assert.match(csv, /"Retouch",.*,"exposure,retouch",2024-06-12$/m);
 
   await button(page, 'Breakdown').click();
   await page.getByRole('option', { name: 'Camera Model', exact: true }).click();
@@ -1705,13 +1705,13 @@ test('Overview values and captions reflect the selection and fit each grid layou
     'Total Shots', 'Shooting Days', 'Camera Models', 'Lenses', 'Countries', 'Picked', 'Edited %', 'Edit time',
   ]);
   assert.deepEqual(await page.locator('.kpi-value').allTextContents(), [
-    '3,415', '1,913', '7', '19', '22', '817', '56.7%', '34h 53m',
+    '3,415', '1,913', '7', '19', '22', '817', '56.7%', '128h 30m',
   ]);
   const captions = page.locator('.kpi-sub');
   assert.deepEqual((await captions.allTextContents()).slice(1, -1), [
     '1.8 shots/day', '7 brands', '9 brands', '26 city names', '23.9% pick rate', '1,938 edited',
   ]);
-  const exactDates = ['1 Jan 2019 – 27 Dec 2026', '4 Jan 2019 – 28 Dec 2026'];
+  const exactDates = ['1 Jan 2019 – 27 Dec 2026', '2 Jan 2019 – 27 Dec 2026'];
   await page.setViewportSize({ width: 1600, height: 900 });
   assert.deepEqual(await captions.locator('.kpi-date-exact').allTextContents(), exactDates);
   assert.equal(await captions.locator('.kpi-date-compact:visible').count(), 0);
@@ -1724,10 +1724,10 @@ test('Overview values and captions reflect the selection and fit each grid layou
   await page.goto(app.origin + '/#/overview?sample=1&d=2026-08-04..2026-10-24');
   await total(page, '81');
   await ready();
-  assert.equal(await page.locator('.kpi-value').last().innerText(), '54m 2s');
+  assert.equal(await page.locator('.kpi-value').last().innerText(), '2h 53m');
   assert.equal(await compact.count(), 0);
   assert.deepEqual(await page.locator('.kpi-date-range').allTextContents(), [
-    '4 Aug – 23 Oct 2026', '5 Aug – 25 Oct 2026',
+    '4 Aug – 23 Oct 2026', '4 Aug – 26 Oct 2026',
   ]);
   await checkKpiGrid(page);
 
@@ -1754,7 +1754,7 @@ test('Develop shows supporting counts in plain KPI captions', async t => {
   assert.equal(await merges.locator('.kpi-value').innerText(), '282');
   assert.equal(await merges.locator('.kpi-sub').innerText(), '9 HDR panos');
   assert.equal(await card('Masks').locator('.kpi-sub').innerText(), '435 with AI');
-  assert.equal(await card('AI Denoise').locator('.kpi-sub:visible').innerText(), '0 SR · 0 Raw Details');
+  assert.equal(await card('AI Denoise').locator('.kpi-sub:visible').innerText(), '32 SR · 52 Raw Details');
   assert.equal(await card('HDR Edit Mode').locator('.kpi-sub:visible').innerText(), '187 B&W · 331 Point Color');
   const external = card('External / PS Edits');
   const share = external.locator('.kpi-sub');

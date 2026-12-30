@@ -95,7 +95,10 @@ describe('welcome previews', () => {
     const denoise = chart('denoise');
     expect(denoise.yAxis).toMatchObject({ max: 100 });
     expect(denoise.series).toMatchObject([
-      { name: 'No Denoise', stack: 'total' }, { name: 'AI Denoise', stack: 'total' },
+      { name: 'No Denoise', stack: 'total' },
+      { name: 'AI Denoise', stack: 'total' },
+      { name: 'Raw Details', stack: 'total' },
+      { name: 'Super Resolution', stack: 'total' },
     ]);
     const cameras = ['Canon EOS 5D Mark IV', 'Sony α7R III'];
     const years = Array.from({ length: 8 }, (_, i) => String(2019 + i));

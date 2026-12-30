@@ -91,7 +91,7 @@ describe('bundled sample snapshot', () => {
       camerasCount: 7, lensesCount: 19, cameraBrandsCount: 7, lensBrandsCount: 9,
       countriesCount: 22, citiesCount: 26, shootingDays: 1913, datedCount: 3415,
       isoCount: 3415, editedCount: 1938, editedPct: 56.7, firstCaptureDate: '2019-01-01', lastCaptureDate: '2026-12-27',
-      clockCount: 3415, gpsCount: 3008, exposureBiasCount: 2887, stillCount: 3415, timedEditCount: 1665,
+      clockCount: 3415, gpsCount: 3008, exposureBiasCount: 2887, stillCount: 3415, timedEditCount: 1821,
       cameraModelCount: 3415, lensLabelCount: 3415, focalLengthCount: 3415, focalLength35mmCount: 3415,
       apertureCount: 3415, shutterCount: 3415,
     });
@@ -119,7 +119,7 @@ describe('bundled sample snapshot', () => {
   it('separates GPS coverage from the source of location names', async () => {
     expect(await engine.queryLocationStats(allEntries)).toMatchObject({
       total: 3600, withGps: 3175, withoutGps: 425,
-      lightroomLocations: 2645, offlineGpsFilled: 530, noLocationName: 425,
+      lightroomLocations: 2644, offlineGpsFilled: 531, noLocationName: 425,
     });
   });
 

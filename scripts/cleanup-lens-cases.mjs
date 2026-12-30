@@ -8,6 +8,7 @@ const reported = 'Sigma 85mm F1.4 DG HSM Art';
 const camera = 'ILCE-7RM3';
 const review = /^Review Sigma 85mm F1\.4 DG HSM Art · ILCE-7RM3$/;
 const rename = /^Rename Sigma 85mm F1\.4 DG HSM Art · ILCE-7RM3$/;
+const sampleReportItemCount = 90;
 const allGroups = /^All groups \(19\)$/;
 const button = (scope, name) => scope.getByRole('button', { name });
 
@@ -664,7 +665,7 @@ export function registerLensTests({
     assert.equal(saved.lensProfiles.length, 1);
     const [profile] = saved.lensProfiles;
     assert.match(profile.snapshotId, /^[a-f0-9]{64}$/);
-    assert.equal(profile.scanAt, '2026-12-13T12:00:00.000Z');
+    assert.equal(profile.scanAt, '2026-12-30T20:00:00.000Z');
     assert.ok(profile.itemCount > 0);
     assert.equal(profile.decisions.length, 1);
     const [choice] = profile.decisions;
@@ -679,7 +680,7 @@ export function registerLensTests({
     await button(panel, /^Lens rules$/).click();
     await button(panel, /^Edit$/).click();
     assert.equal(await input.inputValue(), model);
-    await panel.getByText(/^86 items of 86$/).waitFor();
+    await panel.getByText(`${sampleReportItemCount} items of ${sampleReportItemCount}`, { exact: true }).waitFor();
     assert.ok(await save.isDisabled());
     await panel.getByLabel(/^Lens brand$/).fill('Unknown');
     assert.ok(await save.isDisabled());
@@ -960,7 +961,7 @@ export function registerLensTests({
     const model = 'Studio 85mm';
     await button(panel, rename).click();
     await panel.getByLabel(/^Display name$/).fill(model);
-    await panel.getByText(/86 items would change/).waitFor();
+    await panel.getByText(new RegExp(`^${sampleReportItemCount} items would change`)).waitFor();
     assert.deepEqual(await readWorkspace(page), before);
     await button(panel, /^Save global rename$/).click();
     const changed = panel.getByRole('row').filter({ hasText: model });

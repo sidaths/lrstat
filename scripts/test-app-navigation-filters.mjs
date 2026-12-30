@@ -4236,7 +4236,7 @@ test('Explorer limits edits by UTC dates independently of capture dates and save
   const page = await start(t, '#/explorer?sample=1&y=2020&e.type=bar&e.by=none&e.m=develop_actions&e.tool=exposure');
   const params = () => new URLSearchParams(hash(page).split('?')[1]);
   const exposure = async () => (await readExplorerYearSeries(page, 1)).series[0].data;
-  assert.deepEqual(await exposure(), [141, 1]);
+  assert.deepEqual(await exposure(), [204, 8, 18, 21, 12]);
   await page.setViewportSize({ width: 320, height: 640 });
   await button(page, 'Edit dates, All dates').click();
   const dialog = page.getByRole('dialog', { name: 'Edit dates (UTC)' });
@@ -4244,37 +4244,37 @@ test('Explorer limits edits by UTC dates independently of capture dates and save
   assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
   await button(dialog, 'Type a date or range').click();
   const entry = dialog.getByRole('textbox', { name: 'Date or range' });
-  await entry.fill('2021-01-01..2020-12-31');
+  await entry.fill('2025-01-01..2020-12-31');
   assert.ok(await button(dialog, 'Apply').isDisabled());
-  await entry.fill('2021-01-01..2021-12-31');
+  await entry.fill('2025-01-01..2025-12-31');
   await button(dialog, 'Apply').click();
   assert.equal(params().get('y'), '2020');
-  assert.equal(params().get('e.from'), '2021-01-01');
-  assert.equal(params().get('e.to'), '2021-12-31');
-  assert.deepEqual(await exposure(), [1]);
+  assert.equal(params().get('e.from'), '2025-01-01');
+  assert.equal(params().get('e.to'), '2025-12-31');
+  assert.deepEqual(await exposure(), [21]);
   const [file] = await Promise.all([
     page.waitForEvent('download'), clickChartAction(page.locator('.explorer-preview'), 'Download underlying data as CSV'),
   ]);
-  assert.match(await readFile(await file.path(), 'utf8'), /exposure,2021-01-01,2021-12-31$/);
+  assert.match(await readFile(await file.path(), 'utf8'), /exposure,2025-01-01,2025-12-31$/);
   await page.reload();
-  await button(page, 'Edit dates, 2021').waitFor();
-  assert.deepEqual(await exposure(), [1]);
+  await button(page, 'Edit dates, 2025').waitFor();
+  assert.deepEqual(await exposure(), [21]);
   await saveFirstChart(page, 'Exposure Actions by Edit Year (UTC)');
   await openDashboard(page, 'My charts');
   const saved = page.locator('.custom-board-slot').filter({ hasText: 'Exposure Actions by Edit Year' });
-  await saved.getByText(/Edit dates: 2021 · Capture dates: 2020/).waitFor();
+  await saved.getByText(/Edit dates: 2025 · Capture dates: 2020/).waitFor();
   await page.goBack();
-  await button(page, 'Edit dates, 2021').click();
+  await button(page, 'Edit dates, 2025').click();
   await button(dialog, 'Clear').click();
   assert.equal(params().get('y'), '2020');
   assert.equal(params().has('e.from'), false);
-  assert.deepEqual(await exposure(), [141, 1]);
+  assert.deepEqual(await exposure(), [204, 8, 18, 21, 12]);
 });
 
 test('Explorer Calendar limits both the visible days and the export to the activity range', async t => {
-  const page = await start(t, '#/explorer?sample=1&e.type=calendar&e.activity=develop&e.period=2019-06&e.from=2019-06-22&e.to=2019-06-22');
+  const page = await start(t, '#/explorer?sample=1&e.type=calendar&e.activity=develop&e.period=2019-06&e.from=2019-06-26&e.to=2019-06-26');
   const card = page.getByRole('region', { name: 'Activity Calendar', exact: true });
-  await card.getByRole('button', { name: /June 22, 2019, 10 Develop actions/ }).waitFor();
+  await card.getByRole('button', { name: /June 26, 2019, 11 Develop actions/ }).waitFor();
   assert.equal(await card.locator('.activity-calendar-days button:enabled').count(), 1);
   const [file] = await Promise.all([
     page.waitForEvent('download'), clickChartAction(card, 'Download calendar totals as CSV'),
@@ -4282,10 +4282,10 @@ test('Explorer Calendar limits both the visible days and the export to the activ
   const csv = (await readFile(await file.path(), 'utf8')).trim().split(/\r?\n/);
   assert.deepEqual(csv, [
     'Period,Measure,Count,Granularity,Clock,activity_from_utc,activity_to_utc',
-    '2019-06-22,Develop Actions,10,day,UTC,2019-06-22,2019-06-22',
+    '2019-06-26,Develop Actions,11,day,UTC,2019-06-26,2019-06-26',
   ]);
   await button(card, 'Exports').click();
-  await button(page, 'Export dates, 22 Jun 2019').waitFor();
+  await button(page, 'Export dates, 26 Jun 2019').waitFor();
   await button(card, 'Captures').click();
   assert.doesNotMatch(hash(page), /e\.(from|to)=/);
   await button(card, 'Edits').click();
@@ -4311,14 +4311,18 @@ test('Explorer remembers Develop tools per view when switching subjects', async 
 });
 
 test('Explorer Calendar names the export clock and explains an empty video selection', async t => {
-  const route = '#/explorer?sample=1&e.type=calendar&e.activity=exports&e.period=2026-12-22';
+  const route = '#/explorer?sample=1&e.type=calendar&e.activity=exports&e.period=2025-11-22';
   const page = await start(t, route);
   const card = page.getByRole('region', { name: 'Activity Calendar', exact: true });
   const [file] = await Promise.all([page.waitForEvent('download'), clickChartAction(card, 'Download calendar totals as CSV')]);
   const lines = (await readFile(await file.path(), 'utf8')).trim().split(/\r?\n/);
   assert.equal(lines[0], 'Period,Measure,Count,Granularity,Clock');
   const occupied = lines.slice(1).filter(line => !line.includes(',0,hour,UTC'));
-  assert.deepEqual(occupied, ['07', '11', '20'].map(hour => `2026-12-22T${hour}:00:00Z,Exports,1,hour,UTC`));
+  assert.deepEqual(occupied, [
+    '2025-11-22T18:00:00Z,Exports,1,hour,UTC',
+    '2025-11-22T20:00:00Z,Exports,1,hour,UTC',
+    '2025-11-22T23:00:00Z,Exports,22,hour,UTC',
+  ]);
   await page.evaluate(hash => { location.hash = hash; }, `${route}&media=v`);
   await card.getByText(/The Export Calendar counts recorded still-photo exports/).waitFor();
   assert.equal(await card.getByRole('button', { name: /Filter to/ }).count(), 0);

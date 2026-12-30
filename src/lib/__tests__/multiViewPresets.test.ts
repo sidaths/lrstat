@@ -160,7 +160,7 @@ describe('multi-view presets on the bundled sample', () => {
       const { cells } = await engine.queryExplorerHeatmap(view, filters);
       totals.push(cells.reduce((sum, cell) => sum + (cell.metric_val ?? 0), 0));
     }
-    expect(totals).toEqual([3415, 5480, 1326]);
+    expect(totals).toEqual([3415, 14470, 1517]);
   });
 
   it('ranks keyword assignments and picks independently', async () => {
@@ -195,7 +195,7 @@ describe('multi-view presets on the bundled sample', () => {
     for (const view of presetViews('Recorded Storage')) {
       const rows = await engine.queryExplorer(view, filters);
       const mb = rows.reduce((sum, row) => sum + (row.metric_val ?? 0), 0);
-      expect(Math.round(mb * 1_000_000)).toBe(105_245_767_503);
+      expect(Math.round(mb * 1_000_000)).toBe(105_346_733_034);
     }
   });
 });

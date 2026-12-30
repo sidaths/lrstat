@@ -1441,7 +1441,7 @@ test('Changing a UTC date filter refits a drilled Edits Calendar to matching act
   await button(dates, 'Type a date or range').click();
   await dates.getByRole('textbox', { name: 'Date or range' }).fill('2019-06-01..2019-06-30');
   await button(dates, 'Apply').click();
-  await calendar.getByRole('heading', { name: 'Saturday, June 22, 2019', exact: true }).waitFor();
+  await calendar.getByRole('heading', { name: 'Friday, June 21, 2019', exact: true }).waitFor();
   assert.equal(hashParams(page).get('d'), '2019-06-20');
   assert.equal(hashParams(page).has('e.period'), false);
 });
@@ -1450,7 +1450,7 @@ test('Calendar Auto opens the selected Edits day on the UTC clock', async t => {
   const page = await openSample(t,
     'explorer?e.type=calendar&e.activity=develop&d=2019-06-20&e.from=2019-05-01&e.to=2019-07-01');
   const calendar = card(page, 'Activity Calendar');
-  await calendar.getByRole('heading', { name: 'Saturday, June 22, 2019', exact: true }).waitFor();
+  await calendar.getByRole('heading', { name: 'Friday, June 21, 2019', exact: true }).waitFor();
   await waitForPressed(button(calendar, 'Edits'));
   const colorScaling = page.getByRole('group', { name: 'Color scaling mode', exact: true });
   await colorScaling.waitFor({ state: 'hidden' });
@@ -1458,7 +1458,7 @@ test('Calendar Auto opens the selected Edits day on the UTC clock', async t => {
     page.waitForEvent('download'), button(calendar, 'Download calendar totals as CSV').click(),
   ]);
   assert.match(await readFile(await file.path(), 'utf8'),
-    /^2019-06-22T05:00:00Z,Develop Actions,2,hour,UTC,2019-05-01,2019-07-01$/m);
+    /^2019-06-21T22:00:00Z,Develop Actions,6,hour,UTC,2019-05-01,2019-07-01$/m);
   await button(calendar, 'Captures').click();
   await calendar.getByRole('heading', { name: 'Thursday, June 20, 2019', exact: true }).waitFor();
   assert.equal(hashParams(page).has('e.period'), false);
