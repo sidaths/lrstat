@@ -185,10 +185,7 @@ The indicators suggest edits for inspection. They never modify metadata.
   maker. A saved identification can still need a rating. A single fixed
   lens report needs review for an incomplete rating, even if its name
   is consistent. Omit placeholders and deliberate unresolved decisions.
-- **Countries** flags recorded names that can be renamed and whose final
-  label has no matching region for shading. The small country index is
-  checked against the tile names in `worldMapTiles.test.ts`. Refresh it
-  from the sorted unique tile names if the atlas or normalization changes.
+- **Countries** flags editable names whose final label has no matching region for shading. [Country preview](../src/lib/countryPreview.ts) uses the same region lookup for findings, the **Maps to** detail and the automatic **Map regions** step. Look up the displayed name after replacements and exact aliases. List each recorded name separately even when several names shade one region. Automatic matches leave global rules, edit timestamps, Undo and GPS coordinates untouched. **Country rules → Map regions** lists all supported regions and alternate names, including those absent from the snapshot.
 
 Build the sets from the resolved lookups and distinct country labels.
 Publish them together with the brand index after the transaction commits.
@@ -220,7 +217,7 @@ The footer discloses selections hidden by filters before a copy.
 | Camera Brands | Recorded camera | Match the final camera name. A shared name targets multiple rows. |
 | Crop Factors | Recorded camera | Start with the recorded name. The user can choose the displayed name. The first valid enabled override matching either spelling wins. |
 | Lenses | Reported lens, recorded camera and active decision | Rename the spelling after initial replacements across all cameras. Preview formatting, brand resolution, personal decisions and chart labels. |
-| Lens Brands | Reported lens, recorded camera and active decision | Follow the resolver's actual key. Keep assigned brands and deliberate unresolved decisions in the snapshot profile. |
+| Lens Brands | Reported lens, recorded camera and active decision | Follow the resolver's actual key. Keep assigned brands and deliberate unresolved decisions in the catalog profile. |
 
 The exact editor and the **Add** action in the rule form update the first
 enabled alias for the key in place. If all matches are disabled, reactivate
@@ -296,19 +293,23 @@ Focal reports such as `XCD 20-35E@20` and `XCD 20-35E@35` share an expandable fa
 
 **Save and next** finishes the current decision and opens the next reviewable report in the filtered queue after the save commits. Search and the Skip queue stay in place. Back, Cancel and Edit existing ask before discarding changes. Visiting another category keeps the decision draft for the current catalog revision. Reloading, changing the active catalog or committing another cleanup revision retires it. The active body and date preview must still match before the draft can be saved.
 
-[Reuse](../src/lib/lensReuse.ts) compares active scopes against the new
-snapshot and keeps incompatible rows visible. Compatibility means a
-positive match count with no conflicting decision. The photographer must
-select what to copy. Generate fresh IDs and save the batch in one edit so
-Undo restores the destination and the source stays unchanged.
+## Reusing decisions across scans
+
+Each recognized Lightroom catalog shares a lens profile across scans. Apply its decisions against the raw reports each time. A decision with no current matches has no effect. Without a catalog ID, use the exact snapshot fingerprint. [Reuse decisions](../src/lib/lensReuse.ts) lets the photographer compare a separate profile with the open catalog. Only a matching scope without conflicts can be copied. Give each copy a fresh ID and save the batch as one reversible edit.
+
+[Compaction](../src/lib/compactLensProfiles.ts) combines validated profiles with the same catalog ID when restoring, importing, saving or exporting the workspace. Keep distinct scopes and collapse equivalent copies. For conflicting choices on identical scopes, a strictly later edit wins if both are dated. Drop ambiguous active assignments, including partial overlaps. A disabled choice stays disabled unless a later edit clearly supersedes it. Scan dates determine display details only. Leave unrelated profiles and recovery downloads intact.
+
+Save the UTC edit time in `updatedAt` for individual aliases, replacement and formatting patterns, lens decisions and lens specification overrides. Preserve it through import, automatic reuse, Undo and Redo. Leave older entries and built-in defaults undated until edited. Recomputing findings from the current rows never changes these timestamps.
+
+### Bringing an older workspace forward
+
+[Migration](../src/lib/catalogCleanup.ts) needs a recognized, non-sample catalog. Accept an exact snapshot match even after a profile rename. While the catalog has no linked profile, also check legacy profiles whose name matches the original `.lrcat` filename. Skip this inference when another linked catalog uses that name. Preview each saved scope against all rows, including the original body and date bounds. Require matches on at least two distinct, non-placeholder body serials per inferred profile. A photographer could still have used the same bodies in two identically named catalogs. Keep weaker matches available for manual reuse.
+
+Merge matching scopes from inferred profiles, drop unmatched rows from those profiles and keep all scopes from exact matches. Use the same merge for a workspace replacement preview when the catalog is already open. On catalog import the session stages the new tables, checks for concurrent cleanup edits and saves under the workspace lock. Roll back the workspace if saving the cache fails. If migration cannot be saved during a cache restore, open the cached data with the original settings. Temporary recovery keeps migration in memory until the user saves.
 
 ## Sharing lens specifications
 
-An identification answers which lens was used on this camera in this
-snapshot. A [specification](analytics-semantics.md#optical-specifications)
-describes that model across the workspace. Store the latter separately
-in `lensSpecs` so changing bodies, splitting dates or opening another
-catalog does not duplicate or lose the definition.
+An identification answers which lens was used on this camera in this catalog. A [specification](analytics-semantics.md#optical-specifications) describes that model across the workspace. Store the latter separately in `lensSpecs` so changing bodies, splitting dates or opening another catalog does not duplicate or lose the definition.
 
 The editor counts all groups with the same resolved identity, including
 rows hidden by search and filters. Save only the supplied fields. Keep
@@ -360,7 +361,7 @@ lists the categories that differ from the defaults, ignoring generated
 IDs and treating absent and empty rule lists equally. Cancel has initial
 focus. Dismissing the prompt or failing to save leaves the rules and
 the previous action intact. Confirmation restores every global
-category and keeps snapshot lens decisions.
+category and keeps personal lens decisions.
 
 The save and the editors share a DuckDB connection. During a save,
 `commitCleanup` and `materializeCleanup` use `executeRows` for the schema,

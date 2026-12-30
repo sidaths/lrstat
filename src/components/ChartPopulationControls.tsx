@@ -1,28 +1,55 @@
 import type { ReactNode } from 'react';
 import { supportsGroupSize, supportsUnratedExclusion } from '../lib/explorerRules';
 import type { ExplorerViewConfig } from '../types/photo';
-import { ExcludeUnratedToggle } from './ExcludeUnratedToggle';
-import { ThresholdSelect } from './ThresholdSelect';
+import { EXCLUDE_UNRATED_SHORT_LABEL, ExcludeUnratedToggle } from './ExcludeUnratedToggle';
+import { thresholdChoices, ThresholdSelect } from './ThresholdSelect';
+import { DevelopToolBatchToggle, INCLUDE_LIKELY_BATCHES_LABEL } from './DevelopToolTable';
 
-export type ChartPopulationPatch = Partial<Pick<ExplorerViewConfig, 'minGroupSize' | 'excludeUnrated'>>;
+export type ChartPopulationPatch = Partial<Pick<ExplorerViewConfig, 'minGroupSize' | 'excludeUnrated' | 'includeLikelyBatches'>>;
+
+function populationOptions(config: ExplorerViewConfig) {
+  return {
+    threshold: config.showThreshold && supportsGroupSize(config),
+    unrated: config.showExcludeUnrated && supportsUnratedExclusion(config),
+    toolBatches: config.chartType === 'develop-tool-table',
+  };
+}
+
+export function ChartPopulationControlWidths({ config }: { config: ExplorerViewConfig }) {
+  const { threshold, unrated, toolBatches } = populationOptions(config);
+  return (
+    <>
+      {threshold && (
+        <span className="chart-minimum-width">
+          {thresholdChoices(config.minGroupSize).map(({ value, label }) => <span key={value}>Min: {label}</span>)}
+        </span>
+      )}
+      {unrated && <span className="chart-unrated-width">{EXCLUDE_UNRATED_SHORT_LABEL}</span>}
+      {toolBatches && <span className="develop-activity-checkbox chart-batches-width">{INCLUDE_LIKELY_BATCHES_LABEL}</span>}
+    </>
+  );
+}
 
 export function ChartPopulationControls({ config, onChange, disabled }: {
   config: ExplorerViewConfig;
   disabled?: boolean;
   onChange: (patch: ChartPopulationPatch) => void;
 }) {
-  const threshold = config.showThreshold && supportsGroupSize(config);
-  const unrated = config.showExcludeUnrated && supportsUnratedExclusion(config);
-  if (!threshold && !unrated) return null;
+  const { threshold, unrated, toolBatches } = populationOptions(config);
+  if (!threshold && !unrated && !toolBatches) return null;
   return (
     <fieldset className="chart-population-controls" disabled={disabled}>
       {threshold && (
-        <ThresholdSelect minimum={config.minGroupSize} scatter={config.chartType === 'scatter'}
+        <ThresholdSelect onChart minimum={config.minGroupSize} scatter={config.chartType === 'scatter'}
           onChange={minGroupSize => onChange({ minGroupSize })} />
       )}
       {unrated && (
         <ExcludeUnratedToggle checked={!!config.excludeUnrated}
           onChange={checked => onChange({ excludeUnrated: checked || undefined })} />
+      )}
+      {toolBatches && (
+        <DevelopToolBatchToggle checked={!!config.includeLikelyBatches}
+          onChange={checked => onChange({ includeLikelyBatches: checked || undefined })} />
       )}
     </fieldset>
   );

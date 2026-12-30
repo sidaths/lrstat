@@ -1,16 +1,19 @@
 import { useEffect, useMemo, useState } from 'react';
 import { DEFAULT_TABLE_QUERY, type ChartTableQuery } from '../lib/chartTable';
+import type { DevelopToolUse } from '../lib/developActivity';
 import { duckdbEngine, type ExplorerRow, type HeatmapGrid } from '../lib/duckdbEngine';
+import { EDIT_YEAR_UNAVAILABLE } from '../lib/editYearQuery';
 import { canLimitExplorerCategories, chartIssue, stackScales, usesSeparateExplorerCategoryLimit } from '../lib/explorerRules';
 import { displayMetricConfig, stackShareRows } from '../lib/metricPresentation';
-import { isActivityMetric } from '../lib/metrics';
-import type { ExplorerChartConfig, GlobalFilters } from '../types/photo';
+import { isCountMetric } from '../lib/metrics';
+import type { ExplorerChartConfig, GlobalFilters, MetricKey } from '../types/photo';
 
 interface Result {
   config: ExplorerChartConfig;
   filters: GlobalFilters;
   rows?: ExplorerRow[];
   heatmap?: HeatmapGrid;
+  developToolUse?: DevelopToolUse | null;
   error?: string;
   pageIndex?: number;
   totalRows?: number;
@@ -29,21 +32,27 @@ function useQueryConfig(view: ExplorerChartConfig): ExplorerChartConfig {
     xDim, yDim, breakdownDim, metric, median, topN, topMode, topPercentile,
     xTopN, xTopMode, xTopPercentile, sortOrder, hideUnknown, showUnknownBreakdown,
     heatmapXLimit, heatmapYLimit, heatmapXOrder, heatmapYOrder,
-    pieRemainder, excludeUnrated,
+    pieRemainder, excludeUnrated, tableColumns, roundExposureAverages,
   } = view;
-  const chartType = metric === 'count' || isActivityMetric(metric) ? stackScales(view)?.count ?? view.chartType : view.chartType;
+  const chartType = isCountMetric(metric) ? stackScales(view)?.count ?? view.chartType : view.chartType;
+  // Display order belongs to the table. Reordering the same measures should
+  // keep the current SQL result, filters and page.
+  const tableMetricKey = chartType === 'table' && tableColumns ? tableColumns.toSorted().join(',') : undefined;
+  const roundExposure = chartType === 'table' && roundExposureAverages;
   return useMemo(() => ({
     yMetric, minGroupSize, scatterRank, developTool, developTools, activityRange,
     chartType, xDim, yDim, breakdownDim, metric, median, topN, topMode, topPercentile,
     xTopN, xTopMode, xTopPercentile, sortOrder, hideUnknown, showUnknownBreakdown,
     heatmapXLimit, heatmapYLimit, heatmapXOrder, heatmapYOrder,
     pieRemainder, excludeUnrated,
+    ...(tableMetricKey !== undefined && { tableColumns: tableMetricKey.split(',') as MetricKey[] }),
+    ...(roundExposure && { roundExposureAverages: true as const }),
   }), [
     yMetric, minGroupSize, scatterRank, developTool, developTools, activityRange,
     chartType, xDim, yDim, breakdownDim, metric, median, topN, topMode, topPercentile,
     xTopN, xTopMode, xTopPercentile, sortOrder, hideUnknown, showUnknownBreakdown,
     heatmapXLimit, heatmapYLimit, heatmapXOrder, heatmapYOrder,
-    pieRemainder, excludeUnrated,
+    pieRemainder, excludeUnrated, tableMetricKey, roundExposure,
   ]);
 }
 
@@ -85,6 +94,11 @@ export function useExplorerData(view: ExplorerChartConfig, filters: GlobalFilter
         if (config.chartType === 'heatmap') {
           const heatmap = await duckdbEngine.queryExplorerHeatmap(config, filters);
           if (!cancelled) setResult({ config, filters, heatmap });
+        } else if (config.chartType === 'develop-tool-table') {
+          // Both batch modes share one result. The checkbox changes only the display.
+          const developToolUse = filters.media === 'videos' ? null
+            : await duckdbEngine.queryDevelopToolUse(filters, config.xDim, config.hideUnknown);
+          if (!cancelled) setResult({ config, filters, developToolUse });
         } else if (config.chartType === 'table') {
           const data = await duckdbEngine.queryExplorerPage(config, filters, pageIndex, tableQuery);
           if (!cancelled) setResult(previous => ({
@@ -97,7 +111,9 @@ export function useExplorerData(view: ExplorerChartConfig, filters: GlobalFilter
           if (!cancelled) setResult({ config, filters, rows });
         }
       } catch (err) {
-        const error = failureMessage ?? (err instanceof Error && err.message ? err.message : 'Unable to load chart data');
+        const message = err instanceof Error ? err.message : '';
+        const error = config.xDim === 'edit_year' && message.includes(EDIT_YEAR_UNAVAILABLE)
+          ? EDIT_YEAR_UNAVAILABLE : failureMessage ?? (message || 'Unable to load chart data');
         if (!cancelled) setResult({ config, filters, error });
       }
     }
@@ -110,9 +126,8 @@ export function useExplorerData(view: ExplorerChartConfig, filters: GlobalFilter
   const current = result?.config === config && result.filters === filters ? result : null;
   const rawRows = current?.rows ?? noRows;
   const displayConfig = useMemo(() => displayMetricConfig(view), [view]);
-  const showShares = (config.metric === 'count' || isActivityMetric(config.metric))
-    && view.chartType === stackScales(view)?.share;
-  const rows = useMemo(() => showShares ? stackShareRows(rawRows) : rawRows, [rawRows, showShares]);
+  const showShares = isCountMetric(config.metric) && view.chartType === stackScales(view)?.share;
+  const rows = useMemo(() => showShares ? stackShareRows(rawRows, config.metric) : rawRows, [rawRows, showShares, config.metric]);
   const limit = categoryLimit(config, rows);
   return {
     queryConfig: config,
@@ -122,6 +137,7 @@ export function useExplorerData(view: ExplorerChartConfig, filters: GlobalFilter
     topLimitReached: limit?.top ?? false,
     heatCells: current?.heatmap?.cells ?? noCells,
     heatmap: current?.heatmap,
+    developToolUse: current?.developToolUse,
     issue: invalid ?? current?.error,
     loading: enabled && config.chartType !== 'gps_clusters' && !invalid && !current,
     pagination: {

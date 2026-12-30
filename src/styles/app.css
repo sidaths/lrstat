@@ -445,8 +445,18 @@ html:has(.filter-pin[aria-pressed='true']) {
 }
 
 .filter-surface {
+  --filter-slide-duration: 190;
+  --filter-slide-time: calc(var(--filter-slide-duration) * 1ms);
+  --filter-slide-easing: cubic-bezier(.3,0,.2,1);
   display: flex;
   flex-direction: column;
+}
+
+/* Cancel transitions when the editor moves between inline and pinned layout. */
+.filter-surface,
+.filter-editor,
+.filter-controls {
+  transition: none;
 }
 
 /* Give each visible row its gap before the summary. When every row is
@@ -461,12 +471,34 @@ html:has(.filter-pin[aria-pressed='true']) {
   margin-block-end: 8px;
 }
 
+/* Only the picker track retracts inline. Warnings keep their own rows. */
+.filter-editor[data-location='inline'] {
+  grid-template-rows: 1fr;
+}
+
+.filter-editor[data-location='inline']:has(> .filter-controls[data-mode='collapsed']) {
+  grid-template-rows: 0fr;
+}
+
+.filter-editor[data-location='inline'] > .filter-controls[data-mode='collapsed'] {
+  margin-block-end: 0;
+}
+
 .filter-controls {
   --filter-cols: 5;
   --filter-col-gap: 12px;
   display: grid;
   grid-template-columns: repeat(var(--filter-cols), minmax(0, 1fr));
   gap: 10px var(--filter-col-gap);
+}
+
+@media (width > 760px) {
+  .filter-editor[data-location='inline'] > .filter-controls {
+    min-block-size: 0;
+    grid-auto-rows: max-content;
+    overflow: clip;
+    overflow-clip-margin: 4px;
+  }
 }
 
 .filter-controls .sfd-field {
@@ -480,11 +512,15 @@ html:has(.filter-pin[aria-pressed='true']) {
   }
 }
 
-/* Collapsed desktop keeps the applied values in the summary. Catalog
-   warnings still need to be visible even when their pickers are hidden. */
-.filter-controls[data-mode='collapsed'],
 .filter-bar-heading {
   display: none;
+}
+
+/* Keep the pickers available for the closing fade and let the summary and
+   catalog warnings remain visible when their track is closed. */
+.filter-controls[data-mode='collapsed'] {
+  visibility: hidden;
+  opacity: 0;
 }
 
 /* Keep the disclosure first in tab order while the inline grid sits above it. */
@@ -641,7 +677,7 @@ html:has(.filter-pin[aria-pressed='true']) {
   color: var(--text-primary);
 }
 
-.filter-summary-count span {
+.filter-summary-percent {
   color: var(--text-muted);
 }
 
@@ -673,12 +709,22 @@ html:has(.filter-pin[aria-pressed='true']) {
     transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
   }
 
-  .filter-surface[data-docked='true'][data-animate='true'] {
-    transition: grid-template-rows 190ms cubic-bezier(.3,0,.2,1);
+  .filter-surface[data-docked='true'][data-animate='true'],
+  .filter-surface[data-docked='false'][data-animate='true'] .filter-editor {
+    transition: grid-template-rows var(--filter-slide-time) var(--filter-slide-easing);
   }
 
-  .filter-surface[data-docked='true'][data-animate='true'] .filter-editor {
-    transition: opacity 160ms ease, visibility 190ms;
+  /* The first Tab after Show must reach the pickers immediately. Only
+     delay hiding them on the way out, when they are already inert. */
+  .filter-editor[inert],
+  .filter-controls[inert] {
+    --filter-hide-delay: var(--filter-slide-time);
+  }
+
+  .filter-surface[data-docked='true'][data-animate='true'] .filter-editor,
+  .filter-surface[data-docked='false'][data-animate='true'] .filter-controls {
+    transition: opacity 160ms ease, visibility 0s var(--filter-hide-delay, 0s),
+      margin-block-end var(--filter-slide-time) var(--filter-slide-easing);
   }
 
   .filter-bar-actions button {
@@ -970,11 +1016,11 @@ html:has(.filter-pin[aria-pressed='true']) {
     gap: 2px;
   }
 
-  .filter-selection-btn[data-selection-dialog='compare'] {
+  .filter-selection-btn:is([data-selection-dialog='search'], [data-selection-dialog='compare']) {
     inline-size: var(--filter-action-size);
   }
 
-  .filter-selection-btn[data-selection-dialog='compare'] span {
+  .filter-selection-btn:is([data-selection-dialog='search'], [data-selection-dialog='compare']) span {
     display: none;
   }
 }
@@ -990,9 +1036,23 @@ html:has(.filter-pin[aria-pressed='true']) {
   }
 
   .filter-summary > strong,
-  .filter-summary-values,
-  .filter-summary-count {
+  .filter-summary-values {
     display: none;
+  }
+
+  .filter-summary-count {
+    flex-shrink: 0;
+    max-inline-size: 34%;
+    font-size: 11px;
+  }
+
+  .filter-summary-eligible,
+  .filter-summary-percent {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
   }
 
   .filter-bar-heading {
@@ -1038,13 +1098,39 @@ html:has(.filter-pin[aria-pressed='true']) {
     inline-size: max-content;
   }
 
-  /* Keep the heading and all five actions on one row, even with a classic scrollbar. */
-  @container (max-width: 320px) {
-    .filter-summary,
+  /* Keep the active-group count beside its heading and put the matching
+     media below it when sharing the row with the phone-sized actions. */
+  @container (max-width: 460px) {
+    .filter-summary {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 0 4px;
+    }
+
     .filter-bar-heading {
       column-gap: 4px;
     }
 
+    .filter-bar-heading,
+    .filter-summary-values {
+      grid-area: 1 / 1;
+      align-self: end;
+    }
+
+    .filter-summary-count {
+      grid-area: 2 / 1;
+      align-self: start;
+      max-inline-size: 100%;
+      line-height: 1.2;
+    }
+
+    .filter-bar-actions {
+      grid-area: 1 / 2 / span 2;
+    }
+  }
+
+  /* Keep the actions in one row when the disclosure label would crowd the count. */
+  @container (max-width: 334px) {
     .filter-bar-actions {
       gap: 0;
     }
@@ -1070,6 +1156,28 @@ html:has(.filter-pin[aria-pressed='true']) {
     inline-size: clamp(var(--filter-action-size), 12cqi, 44px);
     padding-inline: 0;
     -webkit-tap-highlight-color: transparent;
+  }
+
+  /* Keep touch targets at least 32px while reserving space for both counts. */
+  @container (max-width: 370px) {
+    .filter-bar-actions .filter-selection-btn {
+      inline-size: var(--filter-action-size);
+    }
+  }
+
+  /* Use the side gutters before shrinking any of the six touch targets. */
+  @container (max-width: 285px) {
+    .filter-summary {
+      column-gap: 2px;
+    }
+
+    .filter-summary[data-docked='false'] {
+      margin-inline: -6px;
+    }
+
+    .filter-surface[data-docked='true'] > .filter-summary {
+      padding-inline: calc(var(--filter-float-padding) - 6px);
+    }
   }
 
   .filter-selection-btn:active {
@@ -1111,6 +1219,13 @@ html:has(.filter-pin[aria-pressed='true']) {
   }
 }
 
+@media (max-width: 340px) {
+  /* Leave space for a classic scrollbar and a six-digit match count. */
+  .filter-bar {
+    margin-inline: -6px;
+  }
+}
+
 .sfd-sheet-backdrop {
   position: fixed;
   inset: 0;
@@ -1139,6 +1254,7 @@ html:has(.filter-pin[aria-pressed='true']) {
   box-shadow: var(--shadow-lg);
   color: var(--text-primary);
   overflow: hidden;
+  overscroll-behavior: contain;
 }
 
 /* Keep the selection and month action in view while the calendar is open. */
@@ -2050,7 +2166,7 @@ html:has(.filter-pin[aria-pressed='true']) {
   gap: 6px 12px;
 }
 
-.card-header.has-toolbar {
+.card-header.has-toolbar:not(.chart-card-header) {
   grid-template-columns: minmax(0, 1fr) auto auto;
 }
 
@@ -2140,9 +2256,27 @@ html:has(.filter-pin[aria-pressed='true']) {
 }
 
 .map-viewport-filter {
+  display: grid;
+  align-items: center;
+}
+
+.map-viewport-filter-actions,
+.map-viewport-filter-size {
+  grid-area: 1 / 1;
+}
+
+.map-viewport-filter-actions {
   display: flex;
   align-items: center;
   gap: 4px;
+}
+
+/* Budget the text button's padding, two 30px icon buttons and two gaps. */
+.map-viewport-filter-size {
+  visibility: hidden;
+  padding-inline-end: 86px;
+  font-size: 12px;
+  white-space: nowrap;
 }
 
 .map-viewport-filter .btn:is([aria-pressed='true'], .map-viewport-filter-clear) {
@@ -2168,29 +2302,27 @@ html:has(.filter-pin[aria-pressed='true']) {
 }
 
 @container (max-width: 280px) {
-  /* Keep map controls and three short view labels together on narrow phones. */
-  .map-controls .segmented button,
-  .dashboard-grid .card-header .chart-view-switch button {
+  .map-controls .segmented button {
     padding-inline: 5px;
   }
 }
 
 @container (max-width: 540px) {
-  .card-header.has-toolbar {
+  .card-header.has-toolbar:not(.chart-card-header) {
     grid-template-columns: minmax(0, 1fr) auto;
   }
 
-  .card-header.has-toolbar .card-actions {
+  .card-header.has-toolbar:not(.chart-card-header) .card-actions {
     grid-column: 2;
     grid-row: 1;
   }
 
-  .card-header.has-toolbar .card-subtitle {
+  .card-header.has-toolbar:not(.chart-card-header) .card-subtitle {
     grid-column: 1 / -1;
     grid-row: 2;
   }
 
-  .card-header.has-toolbar .card-toolbar {
+  .card-header.has-toolbar:not(.chart-card-header) .card-toolbar {
     grid-column: 1 / -1;
     grid-row: 3;
     justify-self: start;
@@ -2262,63 +2394,6 @@ html:has(.filter-pin[aria-pressed='true']) {
   overflow-wrap: anywhere;
 }
 
-/* Keep the action icons together. Let the actual title and view labels
-   decide whether the controls fit on the first line. On phones, give the
-   controls the full card width, including the space below the icons. */
-.dashboard-grid .card-header:has(.chart-view-switch) {
-  grid-template-columns: minmax(0, 1fr) auto;
-}
-
-@container (min-width: 440px) {
-  .dashboard-grid .card-heading:has(.chart-view-switch) {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px 12px;
-  }
-
-  .dashboard-grid .card-header:has(.chart-view-switch) :is(.card-title, .card-actions) {
-    display: flex;
-    align-items: center;
-    min-block-size: 29px;
-  }
-
-  .dashboard-grid .card-heading .card-title {
-    flex-grow: 1;
-  }
-
-  .dashboard-grid .card-header:has(.chart-view-switch) .card-actions {
-    align-self: start;
-  }
-}
-
-@container (width < 440px) {
-  .dashboard-grid .card-header:has(.chart-view-switch) .card-toolbar {
-    grid-row: 2;
-  }
-
-  .dashboard-grid .card-header:has(.chart-view-switch) .card-subtitle {
-    grid-row: 3;
-  }
-}
-
-/* Long custom labels should wrap before the title turns into a column. */
-:where(.explorer-preview, .custom-board-slot) .card-header:has(.chart-view-switch) {
-  grid-template-columns: minmax(230px, 1fr) auto auto;
-}
-
-@container (max-width: 880px) {
-  :where(.explorer-preview, .custom-board-slot) .card-header:has(.chart-view-switch) {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-
-  :where(.explorer-preview, .custom-board-slot) .card-header:has(.chart-view-switch) .card-toolbar {
-    grid-column: 1 / -1;
-    grid-row: 3;
-    justify-self: start;
-  }
-}
-
 /* The underlined choice changes the current chart. Reserve the raised
    segmented treatment in this toolbar for switching between views. */
 .explorer-mode {
@@ -2350,19 +2425,6 @@ html:has(.filter-pin[aria-pressed='true']) {
   color: var(--accent-hover);
 }
 
-/* Anchor the views against the data tools. Keep room for the wider
-   Count / 100% control even when the active chart has no scale switch. */
-.explorer-preview .card-toolbar:has(.chart-view-switch) {
-  display: grid;
-  grid-template-columns: minmax(120px, max-content) minmax(0, max-content) auto auto;
-  justify-self: end;
-  align-self: start;
-}
-
-.explorer-preview .chart-view-switch {
-  grid-column: 2;
-}
-
 .chart-population-controls {
   border: 0;
   margin: 0;
@@ -2373,58 +2435,6 @@ html:has(.filter-pin[aria-pressed='true']) {
 .chart-population-controls:disabled .filter-toggle {
   opacity: 0.65;
   cursor: wait;
-}
-
-.explorer-preview .card-toolbar:has(.chart-view-switch) > .chart-population-controls {
-  grid-column: 1 / -1;
-  grid-row: 2;
-  justify-self: end;
-}
-
-@container (max-width: 460px) {
-  /* Place the views above the variable-height title. The scale and the
-     four actions can then share a single row below the subtitle. */
-  .explorer-preview .card-header:has(.chart-view-switch) {
-    grid-template-columns: minmax(0, 1fr) auto auto auto;
-    gap: 6px 3px;
-  }
-
-  .explorer-preview .card-toolbar:has(.chart-view-switch) {
-    display: contents;
-  }
-
-  .explorer-preview .chart-view-switch,
-  .explorer-preview .card-header:has(.chart-view-switch) :is(.card-title, .card-subtitle) {
-    grid-column: 1 / -1;
-    grid-row: auto;
-  }
-
-  .explorer-preview .chart-view-switch {
-    grid-row: 1;
-  }
-
-  .explorer-preview .card-header:has(.chart-view-switch) .card-actions,
-  .explorer-preview .card-toolbar:has(.chart-view-switch) > :not(.chart-view-switch) {
-    grid-row: 4;
-    justify-self: start;
-  }
-
-  .explorer-preview .card-header:has(.chart-view-switch) .card-actions {
-    grid-column: 4;
-  }
-
-  .explorer-preview .card-toolbar:has(.chart-view-switch) > button:first-of-type {
-    grid-column: 2;
-  }
-
-  .explorer-preview .card-toolbar:has(.chart-view-switch) > button:last-of-type {
-    grid-column: 3;
-  }
-
-  .explorer-preview .card-toolbar:has(.chart-view-switch) > .chart-population-controls {
-    grid-row: 5;
-    justify-self: start;
-  }
 }
 
 .chart-host {
@@ -2476,20 +2486,6 @@ html:has(.filter-pin[aria-pressed='true']) {
   max-block-size: none;
   overflow: auto;
   overscroll-behavior: contain;
-}
-
-/* The map's three control groups need their own row before the title
-   runs out of room. Keep card queries active in fullscreen too. */
-@container (max-width: 732px) {
-  .world-map-card .card-header.has-toolbar {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-
-  .world-map-card .card-toolbar {
-    grid-column: 1 / -1;
-    grid-row: 3;
-    justify-self: start;
-  }
 }
 
 @container (max-width: 520px) {
@@ -2628,18 +2624,22 @@ html:has(.filter-pin[aria-pressed='true']) {
   pointer-events: none;
 }
 
-.gps-map-host .maplibregl-ctrl-attrib {
+.gps-map-host .maplibregl-ctrl.maplibregl-ctrl-attrib {
   background: color-mix(in srgb, var(--bg-surface) 88%, transparent);
   color: var(--text-muted);
   border-radius: 12px;
   font-size: 11px;
 }
 
+.gps-map-host .maplibregl-ctrl.maplibregl-ctrl-attrib[open] {
+  background-color: var(--bg-surface);
+}
+
 .gps-map-host .maplibregl-ctrl-attrib a {
   color: var(--text-secondary);
 }
 
-.gps-map-host .maplibregl-ctrl-attrib-button {
+.gps-map-host .maplibregl-ctrl-attrib summary.maplibregl-ctrl-attrib-button {
   background-color: color-mix(in srgb, var(--bg-surface) 92%, transparent);
   color: var(--text-primary);
 }
@@ -4038,15 +4038,45 @@ html:has(.filter-pin[aria-pressed='true']) {
   gap: 16px;
 }
 
+.explorer-presets {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding-block: 10px;
+}
+
+.preset-content:not([hidden]) {
+  display: contents;
+}
+
 .explorer-layout:has(> .explorer-preview .activity-calendar-body[data-calendar-day]) .explorer-color-scaling {
   display: none;
 }
 
-/* Keep the chart visible while scrolling to its lower settings. */
+/* Keep a chart or standalone table in view beside its lower settings. */
 @media (min-width: 1021px) and (min-height: 720px) {
-  .explorer-preview:not(:has(.explorer-table, .is-fullscreen)) {
+  .explorer-preview:not(:has(.is-fullscreen), [data-standalone-table]:has(.card-filter-settings[open])):is(
+    [data-standalone-table], :not(:has(.explorer-table))
+  ) {
+    --explorer-preview-top: calc(var(--pinned-filter-height, 0px) + 16px);
     position: sticky;
-    inset-block-start: calc(var(--pinned-filter-height, 0px) + 16px);
+    inset-block-start: var(--explorer-preview-top);
+  }
+
+  /* Leave room for the footer when the sticky column reaches the grid end. */
+  .explorer-preview[data-standalone-table]:not(:has(.is-fullscreen, .card-filter-settings[open])) {
+    max-block-size: calc(100dvh - var(--explorer-preview-top) - 6rem);
+    overflow-y: auto;
+  }
+
+  .explorer-preview[data-standalone-table]:not(:has(.is-fullscreen, .card-filter-settings[open]))
+    > .card:first-child:has(.explorer-table) {
+    min-block-size: 16rem;
+  }
+
+  .explorer-preview[data-standalone-table] > .explorer-save {
+    flex: none;
   }
 }
 
@@ -4060,7 +4090,8 @@ html:has(.filter-pin[aria-pressed='true']) {
   gap: 6px;
 }
 
-.explorer-panel-header h3 {
+.explorer-panel-header h3,
+.explorer-presets h3 {
   margin: 0;
   font-size: 15px;
   font-weight: 600;
@@ -4121,11 +4152,18 @@ html:has(.filter-pin[aria-pressed='true']) {
 }
 
 .explorer-presets-toggle {
-  padding: 0;
+  min-block-size: 32px;
+  padding: 0 2px;
   background: transparent;
   border: 0;
   font: inherit;
   color: inherit;
+}
+
+.preset-view-chart {
+  grid-area: 1 / 2;
+  justify-self: end;
+  min-block-size: 32px;
 }
 
 .explorer-presets-toggle:is(:hover, :focus-visible) {
@@ -4219,6 +4257,22 @@ html:has(.filter-pin[aria-pressed='true']) {
 
 .explorer-setting-row > label {
   flex-basis: 82px;
+}
+
+.explorer-fixed-metric {
+  justify-content: start;
+  min-block-size: 34px;
+  margin: 0;
+}
+
+.explorer-fixed-metric dt {
+  flex: 0 0 82px;
+  font-weight: 600;
+}
+
+.explorer-fixed-metric dd {
+  margin: 0;
+  color: var(--text-primary);
 }
 
 #exp-view-name {
@@ -4355,15 +4409,25 @@ html:has(.filter-pin[aria-pressed='true']) {
     align-content: start;
   }
 
-  .explorer-fields:has(.explorer-y, .explorer-breakdown, .explorer-scatter) .explorer-primary,
-  .explorer-field-group:is(.explorer-y, .explorer-breakdown, .explorer-scatter) {
+  .explorer-fields:has(.explorer-y, .explorer-breakdown) .explorer-primary,
+  .explorer-field-group:is(.explorer-y, .explorer-breakdown) {
     grid-column: auto;
   }
 
-  .explorer-field-group:first-child:has(#exp-view-name),
   .explorer-missing:has(> label + label) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 20px;
+  }
+
+  .explorer-chart-fields:has(.explorer-metric),
+  .explorer-scatter {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 20px;
+  }
+
+  .explorer-chart-fields > :not(.explorer-chart-type, .explorer-metric),
+  .explorer-scatter > :last-child {
+    grid-column: 1 / -1;
   }
 }
 
@@ -4374,7 +4438,8 @@ html:has(.filter-pin[aria-pressed='true']) {
 }
 
 @container (max-width: 300px) {
-  .explorer-panel-header h3 {
+  .explorer-panel-header h3,
+  .explorer-presets h3 {
     font-size: 14px;
   }
 
@@ -4392,7 +4457,8 @@ html:has(.filter-pin[aria-pressed='true']) {
     padding-inline: 6px;
   }
 
-  .explorer-setting-row > label {
+  .explorer-setting-row > label,
+  .explorer-fixed-metric dt {
     flex-basis: 76px;
   }
 
@@ -4441,6 +4507,7 @@ html:has(.filter-pin[aria-pressed='true']) {
 }
 
 .preset-pager {
+  grid-area: 2 / 2;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -4449,15 +4516,27 @@ html:has(.filter-pin[aria-pressed='true']) {
   font-variant-numeric: tabular-nums;
 }
 
-.preset-pager .chart-legend-pager-label {
+.preset-pager-btn {
+  inline-size: 32px;
+  block-size: 32px;
+  padding: 0;
+}
+
+.preset-pager-label {
   min-inline-size: 32px;
+  text-align: center;
 }
 
 .preset-search {
+  grid-area: 2 / 1;
   position: relative;
   display: flex;
   align-items: center;
-  margin-block-end: 10px;
+  min-inline-size: 0;
+}
+
+.preset-search:not(:has(+ .preset-pager)) {
+  grid-column: 1 / -1;
 }
 
 .preset-search > svg {
@@ -4470,8 +4549,12 @@ html:has(.filter-pin[aria-pressed='true']) {
 .preset-search .input {
   inline-size: 100%;
   min-block-size: 36px;
-  padding-inline: 30px 40px;
+  padding-inline: 30px 8px;
   font-size: 14px;
+}
+
+.preset-search:has(.preset-search-clear) .input {
+  padding-inline-end: 40px;
 }
 
 .preset-search .input::-webkit-search-cancel-button {
@@ -4495,15 +4578,16 @@ html:has(.filter-pin[aria-pressed='true']) {
 }
 
 .preset-search-status {
-  margin: 0 0 8px;
+  grid-column: 1 / -1;
+  margin: 0;
   color: var(--text-secondary);
   font-size: 12px;
 }
 
 .preset-list {
+  grid-column: 1 / -1;
   display: flex;
   flex-wrap: wrap;
-  justify-content: center;
   gap: 6px;
 }
 
@@ -4516,6 +4600,8 @@ html:has(.filter-pin[aria-pressed='true']) {
   align-items: center;
   justify-content: center;
   gap: 5px;
+  min-inline-size: 0;
+  min-block-size: 32px;
   padding: 4px 10px;
   border-radius: 9999px;
   border: 1px solid var(--chip-border);
@@ -4529,6 +4615,29 @@ html:has(.filter-pin[aria-pressed='true']) {
     border-color 0.15s ease,
     box-shadow 0.15s ease,
     transform 0.12s ease;
+}
+
+.preset-chip svg {
+  flex-shrink: 0;
+}
+
+@container (max-width: 500px) {
+  .preset-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .preset-chip {
+    justify-content: start;
+    border-radius: var(--radius-sm);
+    padding-inline: 7px;
+    text-align: start;
+    overflow-wrap: anywhere;
+  }
+
+  .preset-views {
+    display: none;
+  }
 }
 
 .preset-chip:hover {
@@ -4545,7 +4654,8 @@ html:has(.filter-pin[aria-pressed='true']) {
 }
 
 .preset-chip.is-active {
-  box-shadow: 0 0 0 1px var(--chip-border), var(--shadow-sm);
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
 }
 
 .preset-chip[data-tone='stacked100'] {

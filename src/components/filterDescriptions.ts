@@ -156,7 +156,7 @@ export function selectionScope(filters: GlobalFilters) {
   ].join(' · ');
 }
 
-export function describeFilterGroup(group: CardFilterGroup, filters: GlobalFilters): string {
+export function describeFilterGroup(group: CardFilterGroup, filters: GlobalFilters, compact = false): string {
   switch (group) {
     case 'dates': return formatDateFilter(filters);
     case 'camera': return describeGear('camera', filters.cameraBrands, filters.cameras,
@@ -167,8 +167,8 @@ export function describeFilterGroup(group: CardFilterGroup, filters: GlobalFilte
     case 'lensSpecs': return describeLensSpecs(filters);
     case 'exposure': return exposureSummary(filters);
     case 'locations': return describeLocation(filters);
-    case 'ratings': return describeRating(filters);
+    case 'ratings': return describeRating(filters, compact);
     case 'edits': return editSummary(filters);
-    case 'media': return mediaSummary(filters);
+    case 'media': return mediaSummary(filters, compact);
   }
 }

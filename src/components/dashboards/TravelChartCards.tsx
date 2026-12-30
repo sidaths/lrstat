@@ -42,13 +42,13 @@ export function TravelGpsCoverageCard({
       emptyMessage={issue ?? (!loading && rows.length === 0 ? 'No matching items with capture years' : undefined)}
       option={option}
       headerRight={
-        <>
-          <DashboardScaleSwitch
-            label="GPS year scale" value={gpsYearMode} count="stacked_bar" share="stacked_bar_100"
-            onChange={onChangeGpsYearMode}
-          />
-          <ChartViewSwitch config={config} ariaLabel="Yearly GPS coverage view" onSelect={index => onSelectView?.('gps', index)} />
-        </>
+        <DashboardScaleSwitch
+          label="GPS year scale" value={gpsYearMode} count="stacked_bar" share="stacked_bar_100"
+          onChange={onChangeGpsYearMode}
+        />
+      }
+      viewControl={
+        <ChartViewSwitch config={config} ariaLabel="Yearly GPS coverage view" onSelect={index => onSelectView?.('gps', index)} />
       }
       onPointClick={({ name }) => {
         const year = Number(name);
@@ -77,7 +77,7 @@ export function TravelLocationBreakdownCard({
       loading={loading}
       emptyMessage={issue ?? (!loading && rows.length === 0 ? 'No matching items' : undefined)}
       option={option}
-      headerRight={
+      viewControl={
         <ChartViewSwitch
           config={config} ariaLabel="Breakdown mode" onSelect={index => onChangeBreakdownMode(index === 0 ? 'gps' : 'source')}
         />
@@ -110,7 +110,7 @@ function CountryRankChart({
   const { media } = filters;
   const option = useMemo(() => buildSeriesOption({ ...config, media }, rows, theme), [config, media, rows, theme]);
   const measure = config.metric === 'distinct_days' ? 'shooting days' : MEDIA_NOUNS[media].toLowerCase();
-  const clickLabel = selectedCountry ? 'click again to clear the country filter' : 'click a bar to filter by country';
+  const clickLabel = selectedCountry ? 'select again to clear the country filter' : 'select a bar or label to filter by country';
   return (
     <EChartCard
       title={COUNTRY_TITLE}
@@ -118,9 +118,9 @@ function CountryRankChart({
       option={option}
       loading={loading}
       emptyMessage={issue ?? (!loading && rows.length === 0 ? NO_COUNTRIES : undefined)}
-      headerRight={viewSwitch}
+      viewControl={viewSwitch}
       fullscreen={fullscreen}
-      onPointClick={({ name }) => onSelectCountry(name)}
+      barFilter={{ canSelect: name => Boolean(name) && name !== 'Unknown', select: onSelectCountry }}
       onOpenInExplorer={() => onOpenInExplorer(config)}
       onAddToDashboard={onAddToDashboard?.(config)}
     />
@@ -139,7 +139,8 @@ function CountryTableCard({
       fullscreen={fullscreen}
       title={COUNTRY_TITLE}
       subtitle={`All named countries by ${measure} · ${clickLabel}`}
-      headerRight={viewSwitch}
+      viewControl={viewSwitch}
+      actions={[]}
       onOpenInExplorer={() => onOpenInExplorer(config)}
       onAddToDashboard={onAddToDashboard?.(config)}
     >

@@ -1,13 +1,15 @@
-import { echarts } from '../lib/echartsCore';
+import { buildFullLegendExport } from '../lib/chartOptions';
+import { echarts, type EChartsOption } from '../lib/echartsCore';
 
 interface CalendarPng {
   title: string;
   subtitle: string;
   filename: string;
   colors: string[];
+  hourlyOption?: EChartsOption;
 }
 
-export function downloadCalendarPng(body: HTMLElement, { title, subtitle, filename, colors }: CalendarPng) {
+export function downloadCalendarPng(body: HTMLElement, { title, subtitle, filename, colors, hourlyOption }: CalendarPng) {
   // Export the plotted period at its current layout, without interactive controls
   // or a hover tooltip. ECharts draws the hourly stacks and their legend.
   const elements = Array.from(body.querySelectorAll<HTMLElement>(
@@ -17,12 +19,22 @@ export function downloadCalendarPng(body: HTMLElement, { title, subtitle, filena
 
   const bodyBounds = body.getBoundingClientRect();
   const bounds = elements.map(element => element.getBoundingClientRect());
+  const chartIndex = elements.findIndex(element => element.classList.contains('chart-host'));
+  const chartBounds = bounds[chartIndex];
+  const chart = chartBounds ? echarts.getInstanceByDom(elements[chartIndex]) : undefined;
+  const liveLegend = chart?.getOption().legend as EChartsOption['legend'];
+  const rows = Array.isArray(liveLegend) ? liveLegend : [liveLegend];
+  const selected = Object.fromEntries(rows.flatMap(row => Object.entries(row?.selected ?? {})));
+  const fullLegend = chart && hourlyOption
+    ? buildFullLegendExport(hourlyOption, chartBounds.width, chartBounds.height, selected, null)
+    : undefined;
+  const extra = fullLegend ? fullLegend.height - chartBounds.height : 0;
   const top = Math.min(...bounds.map(rect => rect.top));
   const bottom = Math.max(...bounds.map(rect => rect.bottom));
   const padding = 16;
   const headerHeight = 56;
   const width = Math.ceil(bodyBounds.width) + 2 * padding;
-  const height = Math.ceil(bottom - top) + headerHeight + padding;
+  const height = Math.ceil(bottom - top + extra) + headerHeight + padding;
   // Keep long all-decades views within the canvas size supported on phones.
   const scale = Math.min(2, 4096 / width, 4096 / height);
   const canvas = document.createElement('canvas');
@@ -33,7 +45,8 @@ export function downloadCalendarPng(body: HTMLElement, { title, subtitle, filena
 
   const bodyStyle = getComputedStyle(body);
   const xOf = (rect: DOMRect) => rect.left - bodyBounds.left + padding;
-  const yOf = (rect: DOMRect) => rect.top - top + headerHeight;
+  const yOf = (rect: DOMRect) => rect.top - top + headerHeight +
+    (extra && rect.top >= chartBounds.bottom ? extra : 0);
   context.scale(scale, scale);
   context.fillStyle = bodyStyle.getPropertyValue('--bg-surface').trim();
   context.fillRect(0, 0, width, height);
@@ -74,10 +87,22 @@ export function downloadCalendarPng(body: HTMLElement, { title, subtitle, filena
     if (!rect.width || !rect.height) return;
     const x = xOf(rect);
     const y = yOf(rect);
-    const chart = echarts.getInstanceByDom(element);
-    if (chart) {
-      if (Math.abs(rect.width - chart.getWidth()) > 1 || Math.abs(rect.height - chart.getHeight()) > 1) chart.resize();
-      context.drawImage(chart.renderToCanvas({ pixelRatio: scale }), x, y, rect.width, rect.height);
+    if (index === chartIndex && chart) {
+      if (fullLegend) {
+        // Give the extra rows space without changing the live chart or pager.
+        const exportChart = echarts.init(document.createElement('div'), undefined, {
+          width: rect.width, height: fullLegend.height, devicePixelRatio: scale,
+        });
+        try {
+          exportChart.setOption(fullLegend.option);
+          context.drawImage(exportChart.renderToCanvas({ pixelRatio: scale }), x, y, rect.width, fullLegend.height);
+        } finally {
+          exportChart.dispose();
+        }
+      } else {
+        if (Math.abs(rect.width - chart.getWidth()) > 1 || Math.abs(rect.height - chart.getHeight()) > 1) chart.resize();
+        context.drawImage(chart.renderToCanvas({ pixelRatio: scale }), x, y, rect.width, rect.height);
+      }
       return;
     }
 

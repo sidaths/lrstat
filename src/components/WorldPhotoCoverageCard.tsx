@@ -32,10 +32,12 @@ import {
   unprojectMercatorY,
 } from '../lib/gpsMapUtils';
 import { WORLD_PHOTO_MAP } from '../lib/mapConfig';
-import { EDIT_TIME_UNAVAILABLE, editTimeNote, metricLabel } from '../lib/metricPresentation';
+import { atlasCountry, mapCountrySelection } from '../lib/atlasCountry';
+import { captureMeasurementUnavailable, EDIT_TIME_UNAVAILABLE, editTimeNote, metricLabel } from '../lib/metricPresentation';
 import type { ExplorerChartConfig, GlobalFilters, ResolvedTheme } from '../types/photo';
 import { EChartCard } from './EChart';
-import { FullscreenButton, PanelHeader, usePanelFullscreen } from './PanelCard';
+import { PanelCard, usePanelFullscreen } from './PanelCard';
+import type { ChartAction } from './ChartActions';
 import { ResetArrowIcon } from './SearchableFilterDropdown';
 import { LazyWorldMapView } from './LazyWorldMapView';
 import { MapViewportFilter } from './MapViewportFilter';
@@ -57,8 +59,10 @@ interface WorldPhotoCoverageCardProps {
   countryIssue?: string;
   title?: string;
   headerRight?: ReactNode;
+  viewControl?: ReactNode;
+  optionReserve?: readonly ReactNode[];
   scope?: ReactNode;
-  cornerActions?: ReactNode;
+  actions?: readonly ChartAction[];
   fullscreen?: ReturnType<typeof usePanelFullscreen>;
   className?: string;
   height?: number;
@@ -110,8 +114,10 @@ export function WorldPhotoCoverageCard({
   countryIssue,
   title = 'World Photo Coverage',
   headerRight,
+  viewControl,
+  optionReserve,
   scope,
-  cornerActions,
+  actions = [],
   fullscreen,
   className = 'col-12',
   height = 450,
@@ -341,9 +347,13 @@ export function WorldPhotoCoverageCard({
   }, [filters, mapMode, useCanvas, activeMapBounds, gpsZoom]);
 
   const soleCountry = filters.countries.length === 1 ? filters.countries[0] : null;
+  const oneRegion = new Set(filters.countries.map(atlasCountry)).size === 1;
   const handleCountryClick = (country: string) => {
     if (!country || country === 'Unknown') return;
-    onCrossFilter?.({ countries: country === soleCountry ? [] : [country] });
+    const countries = mapMode === 'choropleth'
+      ? mapCountrySelection(country, filters.countries, duckdbEngine.catalogCountries)
+      : country === soleCountry ? [] : [country];
+    onCrossFilter?.({ countries });
   };
 
   const handleDownloadMapPng = async () => {
@@ -507,11 +517,13 @@ export function WorldPhotoCoverageCard({
   const countryMetric = countryConfig.metric === 'count' ? ''
     : `${metricLabel(countryConfig, filters.media, true)} · `;
   const timeNote = editTimeNote(countryConfig);
+  const regionCount = countryData.labelByCountry.size;
+  const unavailable = countryData.entries.length ? undefined
+    : captureMeasurementUnavailable(countryConfig.metric) ?? (timeNote ? EDIT_TIME_UNAVAILABLE : undefined);
   const countrySubtitle = countryIssue ?? (countryLoading ? 'Loading countries…'
     : countryRows.length === 0 ? 'No matching items with country names'
-    : timeNote && countryData.entries.length === 0 ? EDIT_TIME_UNAVAILABLE
-    : `${countryMetric}${countryRows.length.toLocaleString()} ${countryRows.length === 1 ? 'country' : 'countries'}` +
-      (onCrossFilter ? (soleCountry ? ' · click again to clear' : ' · click a country to filter') : '') +
+    : unavailable ?? `${countryMetric}${regionCount.toLocaleString()} ${regionCount === 1 ? 'country' : 'countries'}` +
+      (onCrossFilter ? (oneRegion ? ' · click again to clear' : ' · click a country to filter') : '') +
       (timeNote ? ` · ${timeNote}` : ''));
   const worldSubtitle: ReactNode =
     mapMode === 'choropleth' ? (
@@ -601,41 +613,26 @@ export function WorldPhotoCoverageCard({
   };
 
   const panel = (
-    <section
-      ref={worldCardFullscreen.panelRef}
-      className={`card world-map-card ${className} ${worldCardFullscreen.isFullscreen ? 'is-fullscreen' : ''}`.trim()}
-      role={worldCardFullscreen.isFullscreen ? 'dialog' : undefined}
-      aria-modal={worldCardFullscreen.isFullscreen || undefined}
-      aria-label={worldCardFullscreen.isFullscreen ? title : undefined}
+    <PanelCard
+      fullscreen={worldCardFullscreen}
+      className={`world-map-card ${className}`}
+      title={title}
+      subtitle={worldSubtitle}
+      scope={scope}
+      headerRight={worldHeaderRight}
+      viewControl={viewControl}
+      optionReserve={optionReserve}
+      onOpenInExplorer={onOpenInExplorer ? openInExplorer : undefined}
+      onAddToDashboard={onAddToDashboard}
+      actions={[
+        ...actions,
+        {
+          id: 'png', icon: Camera, label: 'Save map as PNG',
+          ariaLabel: `Save ${title} screenshot as PNG`, tooltip: 'Save map screenshot (PNG)',
+          disabled: mapPngDisabled, run: () => void handleDownloadMapPng(),
+        },
+      ]}
     >
-      <PanelHeader
-        title={title}
-        subtitle={worldSubtitle}
-        scope={scope}
-        toolbar={worldHeaderRight}
-        onOpenInExplorer={onOpenInExplorer && openInExplorer}
-        onAddToDashboard={onAddToDashboard}
-        cornerActions={
-          <>
-            {cornerActions}
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              disabled={mapPngDisabled}
-              onClick={() => void handleDownloadMapPng()}
-              title="Save map screenshot (PNG)"
-              aria-label={`Save ${title} screenshot as PNG`}
-            >
-              <Camera size={14} aria-hidden="true" />
-            </button>
-            <FullscreenButton
-              isFullscreen={worldCardFullscreen.isFullscreen}
-              onToggle={worldCardFullscreen.toggleFullscreen}
-              title={title}
-            />
-          </>
-        }
-      />
       <div
         ref={mapStageRef}
         onPointerDownCapture={() => { dragging.current = useCanvas; }}
@@ -699,7 +696,7 @@ export function WorldPhotoCoverageCard({
         </span>}
       </div>
       {worldCardFullscreen.isFullscreen && renderDataTable?.(true)}
-    </section>
+    </PanelCard>
   );
   return <>{panel}{!worldCardFullscreen.isFullscreen && renderDataTable?.(false)}</>;
 }

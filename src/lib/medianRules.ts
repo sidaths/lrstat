@@ -26,7 +26,7 @@ export const ORDERED_AREA_MEDIAN_DIMS: ReadonlySet<DimensionKey> = new Set<Dimen
 // A vertical median requires a distribution along an ordered axis.
 export function medianOption(config: MedianConfig): 'x' | 'y' | undefined {
   const { chartType, xDim, metric, sortOrder } = config;
-  if (chartType !== 'line' && chartType !== 'area') return;
+  if (metric === 'iso_percentile_range' || (chartType !== 'line' && chartType !== 'area')) return;
   if (!Object.hasOwn(METRIC_DEFINITIONS, metric)) return;
   if (METRIC_DEFINITIONS[metric].kind === 'measurement') return 'y';
   if (sortOrder && !sortOrder.startsWith('dim_')) return;

@@ -1,0 +1,52 @@
+[data-reordering] {
+  overflow-anchor: none;
+}
+
+.list-reorder[data-dragging] > li {
+  transition: transform 140ms ease-out;
+}
+
+.list-reorder > li[data-drag-source] {
+  visibility: hidden;
+}
+
+div.list-reorder-copy {
+  position: fixed;
+  inset: 0 auto auto 0;
+  z-index: 2;
+  margin: 0;
+  background: var(--bg-surface);
+  box-shadow: 0 5px 15px rgb(0 0 0 / 22%);
+  pointer-events: none;
+}
+
+html.list-reorder-grabbing,
+html.list-reorder-grabbing *,
+html.list-reorder-grabbing [data-reordering]::backdrop {
+  cursor: grabbing !important;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.list-reorder > li[data-reordered] {
+  animation: list-reordered 2s ease-out;
+}
+
+@keyframes list-reordered {
+  from {
+    border-color: var(--accent-border);
+    background: var(--accent-soft);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .list-reorder[data-dragging] > li {
+    transition: none;
+  }
+
+  .list-reorder > li[data-reordered] {
+    animation: none;
+    border-color: var(--accent-border);
+    background: var(--accent-soft);
+  }
+}

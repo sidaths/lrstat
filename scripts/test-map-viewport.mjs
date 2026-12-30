@@ -1,3 +1,4 @@
+import { chartCard, chooseChartView, clickChartAction, getChartAction, selectedChartView } from './browser/chart-toolbar.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { after, before, test } from 'node:test';
@@ -94,9 +95,8 @@ for (const renderer of ['MapLibre', 'ECharts']) {
     const { page, stage, button, errors } = await openMap(t, canvas, '/#/travel?sample=1');
     const scale = page.getByLabel('Country map color scaling');
     assert.equal(await scale.inputValue(), 'adaptive');
-    const png = button('Save World Photo Coverage screenshot as PNG');
     async function exportPng() {
-      const [download] = await Promise.all([page.waitForEvent('download'), png.click()]);
+      const [download] = await Promise.all([page.waitForEvent('download'), clickChartAction(chartCard(page, 'World Photo Coverage'), 'Save World Photo Coverage screenshot as PNG')]);
       const bytes = await readFile(await download.path());
       assert.equal(bytes.subarray(1, 4).toString(), 'PNG');
       return bytes;
@@ -136,7 +136,7 @@ for (const renderer of ['MapLibre', 'ECharts']) {
     await scale.waitFor({ state: 'hidden' });
     await button('Countries').click();
     assert.equal(await scale.inputValue(), 'log');
-    await button('Open World Photo Coverage in Chart Explorer').click();
+    await clickChartAction(chartCard(page, 'World Photo Coverage'), 'Open World Photo Coverage in Chart Explorer');
     const log = page.getByRole('button', { name: 'Log', exact: true });
     await log.waitFor();
     assert.equal(await log.getAttribute('aria-pressed'), 'true');
@@ -224,6 +224,24 @@ for (const hasTouch of [false, true]) {
     await credit.waitFor();
     await osm.waitFor();
     assert.equal(await attribution.evaluate(el => el.open), true);
+    assert.ok(await credit.evaluate(link => {
+      const context = new OffscreenCanvas(1, 1).getContext('2d');
+      const luminance = (color, underlying) => {
+        context.fillStyle = underlying;
+        context.fillRect(0, 0, 1, 1);
+        context.fillStyle = color;
+        context.fillRect(0, 0, 1, 1);
+        const [r, g, b] = [...context.getImageData(0, 0, 1, 1).data].map(byte => {
+          const s = byte / 255;
+          return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      };
+      const background = getComputedStyle(link.closest('details')).backgroundColor;
+      const dark = luminance(background, '#fff');
+      const text = luminance(getComputedStyle(link).color, background);
+      return (text + 0.05) / (dark + 0.05) >= 4.5;
+    }), 'expanded dark attribution links should meet 4.5:1 contrast');
     if (!hasTouch) {
       await page.keyboard.press('Tab');
       assert.equal(await credit.evaluate(el => el === document.activeElement), true);
@@ -343,10 +361,13 @@ for (const renderer of ['MapLibre', 'ECharts']) {
     assert.equal(wrapper.shadow, 'none');
     assert.equal(await group.evaluate(el => getComputedStyle(el).borderTopWidth), '0px');
 
-    const fullscreenBounds = await fullscreen.boundingBox();
+    const toolbar = page.locator('.world-map-card .card-toolbar');
+    const toolbarBounds = await toolbar.boundingBox();
     const filterBounds = await filter.boundingBox();
-    assert.equal(filterBounds.y, fullscreenBounds.y);
-    assert.equal(filterBounds.height, fullscreenBounds.height);
+    const groupBounds = await group.boundingBox();
+    // Map tools can take their own row while Full screen stays beside the title.
+    assert.ok(filterBounds.y >= toolbarBounds.y);
+    assert.ok(filterBounds.y + filterBounds.height <= toolbarBounds.y + toolbarBounds.height + 1);
     await fullscreen.hover();
     const hover = await frame(fullscreen);
     assert.notEqual(hover.background, transparent);
@@ -365,6 +386,8 @@ for (const renderer of ['MapLibre', 'ECharts']) {
     await page.keyboard.press('Enter');
     await clear.and(page.locator(':focus-visible')).waitFor();
     assert.equal(await clear.getAttribute('aria-pressed'), 'true');
+    assert.equal((await group.boundingBox()).width, groupBounds.width);
+    assert.equal((await toolbar.boundingBox()).y, toolbarBounds.y);
     assert.deepEqual(await frame(clear), rest);
     assert.equal(await clear.evaluate(el => getComputedStyle(el).color), focusColor);
     await clear.hover();
@@ -474,7 +497,7 @@ for (const renderer of ['MapLibre', 'ECharts']) {
     const pressed = name => button(name).getAttribute('aria-pressed');
     assert.equal(await pressed('Clusters'), 'true');
     assert.equal(await pressed('Count'), 'true');
-    assert.equal(await pressed('Location Names'), 'true');
+    await selectedChartView(chartCard(page, 'GPS & Location Breakdown'), 'Location Names').waitFor();
     await waitForItems(2);
     await button('View World Photo Coverage full screen').click();
     await button('Exit full screen for World Photo Coverage').click();
@@ -731,20 +754,22 @@ test('Travel explains empty charts and restores PNG export when filters are clea
     ['Countries Visited by Year', 'No matching items with capture years and country names'],
     ['Top Shoots / Trips', 'No matching items with shoot names'],
   ];
-  const png = title => button(`Save ${title} screenshot as PNG`);
+  const png = title => getChartAction(card(title), `Save ${title} screenshot as PNG`);
   const enabled = page.locator('button:enabled');
   const disabled = page.locator('button:disabled');
   const mapTitle = 'World Photo Coverage';
   const waitForCharts = async () => {
-    await png(mapTitle).and(enabled).waitFor();
+    await (await png(mapTitle)).and(enabled).waitFor();
     for (const [title] of titles) {
-      await png(title).and(enabled).waitFor();
+      await (await png(title)).and(enabled).waitFor();
       await card(title).locator('canvas').first().waitFor();
     }
   };
   await waitForCharts();
 
-  await page.locator('[data-filter-id="media"] .sfd-trigger').click();
+  const media = button('Media: Photos only');
+  if (!await media.isVisible()) await button('Show filters').click();
+  await media.click();
   const filter = page.getByRole('dialog', { name: 'Media filter' });
   await filter.getByRole('radio', { name: /^Videos only/ }).check();
   const formats = filter.getByRole('group', { name: 'File Formats' });
@@ -754,28 +779,28 @@ test('Travel explains empty charts and restores PNG export when filters are clea
 
   for (const [title, empty] of titles) {
     await card(title).getByText(empty, { exact: true }).waitFor();
-    await png(title).and(disabled).waitFor();
+    await (await png(title)).and(disabled).waitFor();
     assert.equal(await card(title).locator('canvas').count(), 0);
   }
   await card(mapTitle).getByText('No matching items with country names', { exact: true }).waitFor();
-  await png(mapTitle).and(disabled).waitFor();
-  await button('Location Names').click();
+  await (await png(mapTitle)).and(disabled).waitFor();
+  await chooseChartView(card('GPS & Location Breakdown'), 'Location Names');
   await card('GPS & Location Breakdown').getByText('No matching items', { exact: true }).waitFor();
   await button('Clusters').click();
   await card(mapTitle).getByText(/No matching items with GPS in this view/).waitFor();
-  await png(mapTitle).and(disabled).waitFor();
+  await (await png(mapTitle)).and(disabled).waitFor();
 
   await button('Countries').click();
   await button('Reset all filters').click();
   await waitForCharts();
   const download = async title => {
-    const [file] = await Promise.all([page.waitForEvent('download'), png(title).click()]);
+    const [file] = await Promise.all([page.waitForEvent('download'), clickChartAction(card(title), `Save ${title} screenshot as PNG`)]);
     return file.suggestedFilename();
   };
   assert.equal(await download('GPS Coverage by Year'), 'gps-coverage-by-year.png');
   assert.equal(await download(mapTitle), 'world-photo-coverage.png');
   await button('Clusters').click();
-  await png(mapTitle).and(enabled).waitFor();
+  await (await png(mapTitle)).and(enabled).waitFor();
   assert.equal(await download(mapTitle), 'world-photo-coverage.png');
   assert.deepEqual(errors, []);
 });
@@ -789,19 +814,19 @@ for (const renderer of ['MapLibre', 'ECharts']) {
     await selectPreset(page, 'World Photo Coverage');
 
     const mapCanvas = scope => scope.locator(canvas ? '.chart-host canvas' : '.maplibregl-canvas').first();
-    const mapMode = (scope, mode) => button(scope.getByRole('group', { name: 'Chart view' }), mode);
     const zoom = scope => scope.locator('.gps-map-stage').getAttribute('data-zoom');
     const readyCountries = scope => scope.locator('.card-subtitle').filter({ hasText: /1 country · click again/ }).waitFor();
     const readyClusters = scope => scope.locator('.card-subtitle').filter({ hasText: /\d items? in view/ }).waitFor();
     const checkHeader = async scope => {
       const header = scope.locator('.card-header');
+      await header.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       assert.ok(await header.evaluate(el => {
         const { left, right } = el.getBoundingClientRect();
         const title = el.querySelector('.card-title');
         if (el.scrollWidth > el.clientWidth + 1 || title.clientWidth < 60 || title.scrollWidth > title.clientWidth + 1) {
           return false;
         }
-        return Array.from(el.querySelectorAll('button')).every(button => {
+        return Array.from(el.querySelectorAll('button')).filter(button => button.getClientRects().length).every(button => {
           const box = button.getBoundingClientRect();
           return box.left >= left - 1 && box.right <= right + 1;
         });
@@ -810,9 +835,9 @@ for (const renderer of ['MapLibre', 'ECharts']) {
     const preview = page.locator('.explorer-preview .world-map-card');
     const switchMode = async (scope, to, ready) => {
       await mapCanvas(scope).evaluate(el => { el.dataset.keptMapCanvas = 'true'; });
-      await mapMode(scope, to).click();
+      await chooseChartView(scope, to);
       await ready(scope);
-      assert.equal(await mapMode(scope, to).getAttribute('aria-pressed'), 'true');
+      await selectedChartView(scope, to).waitFor();
       assert.equal(await mapCanvas(scope).getAttribute('data-kept-map-canvas'), 'true');
     };
 
@@ -915,7 +940,7 @@ for (const renderer of ['MapLibre', 'ECharts']) {
     await page.goto(origin + '/#/travel?sample=1&v.map=gps&v.view=49,56,-5,2');
     const ready = () => page.locator('.world-map-card .card-subtitle').filter({ hasText: /\d items? in view/ }).waitFor();
     await ready();
-    await button('Open World Photo Coverage in Chart Explorer').click();
+    await clickChartAction(chartCard(page, 'World Photo Coverage'), 'Open World Photo Coverage in Chart Explorer');
     const preview = page.locator('.explorer-preview .world-map-card');
     await preview.waitFor();
     await ready();
@@ -923,18 +948,20 @@ for (const renderer of ['MapLibre', 'ECharts']) {
     assert.equal(params.get('e.type'), 'gps_clusters');
     assert.equal(params.get('e.alt.type'), 'world_map');
     assert.equal(params.has('bbox') || params.has('v.view'), false);
-    assert.equal(await button('Clusters').getAttribute('aria-pressed'), 'true');
+    await selectedChartView(preview, 'Clusters').waitFor();
     assert.equal(await page.locator('#exp-metric, #exp-x-dim, #exp-sort, #exp-breakdown').count(), 0);
-    assert.equal(await button('Download underlying data as CSV').count(), 0);
+    assert.equal(await preview.getByRole('button', {
+      name: 'Download underlying data as CSV', exact: true, includeHidden: true,
+    }).count(), 0);
     const filter = button('Filter catalog to items in current map view');
     await filter.and(page.locator(':enabled')).waitFor();
     await filter.click();
     const [south, north, west, east] = new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('bbox').split(',').map(Number);
     assert.ok(south < 52 && north > 52 && west < -1 && east > -1 && east - west < 60, [south, north, west, east]);
     await button('Clear map viewport location filter').click();
-    await preview.getByRole('button', { name: 'Countries', exact: true }).click();
-    await button('Download underlying data as CSV').and(page.locator(':enabled')).waitFor();
-    await button('Show underlying data table').click();
+    await chooseChartView(preview, 'Countries');
+    await (await getChartAction(preview, 'Download underlying data as CSV')).and(page.locator(':enabled')).waitFor();
+    await clickChartAction(preview, 'Show underlying data table');
     await page.locator('.explorer-preview table tbody tr').first().waitFor();
     assert.deepEqual(errors, []);
   });

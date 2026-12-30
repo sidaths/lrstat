@@ -1,5 +1,6 @@
-import { registerCatalogFixture } from './browser/catalog-fixture.mjs';
+import { registerCatalogFixture, registerCatalogSnapshots } from './browser/catalog-fixture.mjs';
 import { registerChartVisualTests } from './chart-visual-cases.mjs';
 
 const { openApp } = registerCatalogFixture(import.meta.url);
-registerChartVisualTests(openApp);
+const { snapshot } = registerCatalogSnapshots();
+registerChartVisualTests(openApp, snapshot);

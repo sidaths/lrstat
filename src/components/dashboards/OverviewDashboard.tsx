@@ -10,20 +10,22 @@ import {
 import type { ChartColumn } from '../../lib/chartTable';
 import { heatmapAxisLabels } from '../../lib/chartOptions';
 import { dashboardViews } from '../../lib/chartViews';
-import { MEDIA_NOUNS } from '../../lib/metricPresentation';
+import { FOCAL_SOURCE_FILTER_HINT, formatFocal35Sources, formatTableMetricValue, MEDIA_NOUNS } from '../../lib/metricPresentation';
+import { PARAMETER_AVERAGES_CONFIG, PARAMETER_AVERAGES_TITLE } from '../../lib/parameterAverages';
 import {
   formatBytes,
   formatEditDuration,
   formatPercentSigFigs,
 } from '../../lib/snapshotMeta';
 import { ChartTable } from '../ChartTable';
-import { ChartViewSwitch } from '../ChartViewSwitch';
+import { ChartViewOptions, ChartViewSwitch } from '../ChartViewSwitch';
 import { EChartCard } from '../EChart';
 import { PanelCard, usePanelFullscreen } from '../PanelCard';
 import { perfMonitor } from '../../lib/perfMonitor';
 import { COLOR_LABEL_FILTER_HINT, toggleColorLabelFilter } from './colorLabelFilter';
 import { activityViews, yearViews } from './dashboardChartViews';
 import { DashboardScaleSwitch } from './DashboardScaleSwitch';
+import { EditTimeCutoffTable } from './EditTimeCutoffTable';
 import { countLabel } from './kpiText';
 import { RatingsDistributionCard, useRatingsDistribution, type RatingsDistributionSettings } from './RatingsDistributionCard';
 import type { DashboardProps } from './types';
@@ -35,10 +37,11 @@ const ActivityCalendarCard = lazy(() =>
   import('../ActivityCalendarCard').then(module => ({ default: module.ActivityCalendarCard }))
 );
 const ACTIVITY_CHART_HEIGHT = 340;
+const COMPLETENESS_VIEWS = ['Completeness', 'Edit Time'] as const;
 
 function ParameterAveragesTable({ rows, mediaLabel }: { rows: readonly ParameterAverageRow[]; mediaLabel: string }) {
   const columns: ChartColumn<ParameterAverageRow>[] = [
-    { id: 'year', label: 'Year', numeric: true, value: row => Number(row.year) },
+    { id: 'year', label: 'Year', numeric: true, align: 'start', value: row => Number(row.year) },
     { id: 'items', label: mediaLabel, numeric: true, value: row => row.photos },
     { id: 'aperture', label: 'Avg Aperture', numeric: true, value: row => row.avg_aperture },
     { id: 'iso', label: 'Avg ISO', numeric: true, value: row => row.avg_iso },
@@ -46,22 +49,19 @@ function ParameterAveragesTable({ rows, mediaLabel }: { rows: readonly Parameter
     {
       id: 'sources', label: '35mm sources (EXIF / Database / Override)', shortLabel: 'EXIF / Database / Override', numeric: true,
       value: row => row.focal35Native + row.focal35Database + row.focal35Override,
-      filterHint: 'Compare the total across EXIF, Database and Override.',
+      filterHint: FOCAL_SOURCE_FILTER_HINT,
     },
   ];
   return (
-    <ChartTable key={mediaLabel} rows={rows} columns={columns} label="Parameter Averages by Year"
+    <ChartTable key={mediaLabel} rows={rows} columns={columns} label={PARAMETER_AVERAGES_TITLE}
       renderRow={row => (
         <tr key={row.year}>
           <td>{row.year}</td>
           <td className="num">{row.photos.toLocaleString()}</td>
-          <td className="num">{row.avg_aperture !== null ? `f/${row.avg_aperture.toFixed(1)}` : '—'}</td>
-          <td className="num">{row.avg_iso !== null ? row.avg_iso.toLocaleString() : '—'}</td>
-          <td className="num">{row.avg_focal_length_35mm !== null ? `${row.avg_focal_length_35mm.toFixed(1)} mm` : '—'}</td>
-          <td className="num">
-            {row.focal35Native.toLocaleString()} / {row.focal35Database.toLocaleString()} /{' '}
-            {row.focal35Override.toLocaleString()}
-          </td>
+          <td className="num">{formatTableMetricValue('avg_aperture', row.avg_aperture)}</td>
+          <td className="num">{formatTableMetricValue('avg_iso', row.avg_iso)}</td>
+          <td className="num">{formatTableMetricValue('avg_focal_length_35mm', row.avg_focal_length_35mm)}</td>
+          <td className="num">{formatFocal35Sources(row, 'table')}</td>
         </tr>
       )}
     />
@@ -178,11 +178,13 @@ export function OverviewDashboard({
   const picks = useDashboardChart(PICK_CONFIG, filters, theme);
   const colors = useDashboardChart(COLOR_LABEL_CONFIG, filters, theme);
   const parameters = useDashboardQuery(filters, loadParameters);
+  const completenessActive = viewSelections?.completeness ?? 0;
+  const showEditTime = completenessActive === 1;
   const coverageRef = useRef<HTMLDivElement>(null);
   const [sizeSelection, setSizeSelection] = useState<DashboardProps['filters']>();
   const hasItems = kpis.totalShots > 0;
   useEffect(() => {
-    if (!hasItems || sizeSelection === filters || !coverageRef.current) return;
+    if (showEditTime || !hasItems || sizeSelection === filters || !coverageRef.current) return;
     if (typeof IntersectionObserver === 'undefined') {
       setSizeSelection(filters);
       return;
@@ -200,7 +202,7 @@ export function OverviewDashboard({
       current = false;
       observer.disconnect();
     };
-  }, [filters, hasItems, sizeSelection]);
+  }, [filters, hasItems, showEditTime, sizeSelection]);
   const sizes = useDashboardQuery(filters, loadSourceSizes, sizeSelection === filters);
   const editTime = useDashboardQuery(filters, loadEditTime);
   const paramRows = parameters.data ?? [];
@@ -220,8 +222,10 @@ export function OverviewDashboard({
 
   const unit = filters.media === 'photos' ? 'shot' : filters.media === 'videos' ? 'video' : 'item';
   const perDay = kpis.shootingDays ? Math.round(10 * kpis.datedCount / kpis.shootingDays) / 10 : null;
-  const selectionLabel = summary.data && kpis.totalShots > 0
-    ? countLabel(kpis.totalShots, `selected ${filters.media === 'photos' ? 'photo' : unit}`)
+  const stillsScope = showEditTime && filters.media !== 'videos';
+  const selectedCount = stillsScope ? kpis.stillCount : kpis.totalShots;
+  const selectionLabel = summary.data && selectedCount > 0
+    ? countLabel(selectedCount, `selected ${stillsScope || filters.media === 'photos' ? 'photo' : unit}`)
     : 'Current selection';
   const timedPhotos = kpis.timedEditCount === null || kpis.stillCount === 0 ? undefined
     : kpis.stillCount === kpis.totalShots ? countLabel(kpis.timedEditCount, 'photo')
@@ -322,15 +326,15 @@ export function OverviewDashboard({
           emptyMessage={yearChart.issue ??
             (!yearChart.loading && yearChart.rows.length === 0 ? `No matching ${mediaLabel.toLowerCase()}` : undefined)}
           headerRight={
-            <>
-              <DashboardScaleSwitch
-                label="Chart scale" value={yearCameraMode} count="stacked_bar" share="stacked_bar_100"
-                onChange={onChangeYearCameraMode}
-              />
-              <ChartViewSwitch
-                config={yearConfig} ariaLabel="Yearly breakdown" onSelect={index => onSelectView?.('years', index)}
-              />
-            </>
+            <DashboardScaleSwitch
+              label="Chart scale" value={yearCameraMode} count="stacked_bar" share="stacked_bar_100"
+              onChange={onChangeYearCameraMode}
+            />
+          }
+          viewControl={
+            <ChartViewSwitch
+              config={yearConfig} ariaLabel="Yearly breakdown" onSelect={index => onSelectView?.('years', index)}
+            />
           }
           onPointClick={handleYearClick}
           onOpenInExplorer={() => onOpenInExplorer(yearConfig)}
@@ -339,13 +343,13 @@ export function OverviewDashboard({
 
         <div className="col-6 overview-activity-chart" data-chart-view-owner>
           <Suspense fallback={
-            <EChartCard title={activityTitle} fullscreen={activityFullscreen} headerRight={activitySwitch}
+            <EChartCard title={activityTitle} fullscreen={activityFullscreen} viewControl={activitySwitch}
               height={ACTIVITY_CHART_HEIGHT} option={{}} emptyMessage="Loading activity…" />
           }>
             {isCalendar ? (
               <ActivityCalendarCard
                 title={activityTitle} config={activityConfig} filters={filters} theme={theme}
-                fullscreen={activityFullscreen} headerRight={activitySwitch} height={ACTIVITY_CHART_HEIGHT}
+                fullscreen={activityFullscreen} viewControl={activitySwitch} height={ACTIVITY_CHART_HEIGHT}
                 onCrossFilter={onCrossFilter}
                 onOpenInExplorer={change => onOpenInExplorer({ ...activityConfig, ...change })}
                 onAddToDashboard={onAddToDashboard && ((change, title, trigger) =>
@@ -362,7 +366,7 @@ export function OverviewDashboard({
                 loading={activityChart.loading}
                 emptyMessage={activityChart.issue ??
                   (!activityChart.loading && activityChart.heatCells.length === 0 ? `No dated ${mediaLabel.toLowerCase()}` : undefined)}
-                headerRight={activitySwitch}
+                viewControl={activitySwitch}
                 onPointClick={handleHeatmapClick}
                 onOpenInExplorer={() => onOpenInExplorer(activityConfig)}
                 onAddToDashboard={onAddToDashboard?.(activityConfig)}
@@ -418,8 +422,9 @@ export function OverviewDashboard({
 
         <PanelCard
           className="col-12"
-          title="Parameter Averages by Year"
+          title={PARAMETER_AVERAGES_TITLE}
           subtitle="35mm equivalents use native EXIF where available, then a user crop factor or camera database estimate. Missing measurements are excluded."
+          onOpenInExplorer={() => onOpenInExplorer(PARAMETER_AVERAGES_CONFIG)}
         >
           {parameters.loading || parameters.failed || !paramRows.length ? (
             <div role="status" style={{ padding: '24px 0', textAlign: 'center', color: 'var(--text-muted)' }}>
@@ -432,10 +437,13 @@ export function OverviewDashboard({
         </PanelCard>
 
         <PanelCard
-          className="col-12 completeness-panel"
+          className={`col-12 completeness-panel${showEditTime ? ' edit-time-cutoff-panel' : ''}`}
           title="Data completeness"
           subtitle={metadata ? `${selectionLabel} · ${metadata.sourceFileName}` : selectionLabel}
           ariaLabel="Data completeness"
+          viewControl={<ChartViewOptions ariaLabel="Data completeness view"
+            views={{ labels: COMPLETENESS_VIEWS, active: completenessActive }}
+            onSelect={index => onSelectView?.('completeness', index)} />}
           headerRight={
             metadata && (
               <button type="button" className="btn btn-sm" aria-haspopup="dialog" onClick={onOpenCatalogInfo}>
@@ -444,70 +452,72 @@ export function OverviewDashboard({
             )
           }
         >
-          <div ref={coverageRef} className="completeness-results" aria-busy={summary.loading}>
-            {summary.failed ? (
-              <p className="card-subtitle">Coverage unavailable.</p>
-            ) : summary.loading ? (
-              <p className="card-subtitle">Loading selection coverage…</p>
-            ) : kpis.totalShots === 0 ? (
-              <p className="card-subtitle">No matching items.</p>
-            ) : (
-              <dl className="catalog-summary-grid">
-                <CoverageItem
-                  label="Capture day and time"
-                  onClick={() => onOpenInExplorer(HOUR_CONFIG)}
-                  available={kpis.clockCount}
-                  total={kpis.totalShots}
-                  sub={kpis.clockCount === kpis.datedCount
-                    ? `${kpis.clockCount.toLocaleString()} dated and timed`
-                    : `${kpis.clockCount.toLocaleString()} timed · ${kpis.datedCount.toLocaleString()} dated`}
-                />
-                <CoverageItem
-                  label="GPS coordinates"
-                  href={tabHref('travel')}
-                  available={kpis.gpsCount}
-                  total={kpis.totalShots}
-                />
-                {([
-                  ['Camera model', kpis.cameraModelCount],
-                  ['Lens', kpis.lensLabelCount],
-                  ['Focal length', kpis.focalLengthCount],
-                  ['35 mm equivalent', kpis.focalLength35mmCount],
-                  ['Aperture', kpis.apertureCount],
-                  ['Shutter speed', kpis.shutterCount],
-                  ['ISO', kpis.isoCount],
-                  ['Exposure compensation', kpis.exposureBiasCount],
-                ] as const).map(([label, available]) => (
+          {showEditTime ? <EditTimeCutoffTable filters={filters} /> : (
+            <div ref={coverageRef} className="completeness-results" aria-busy={summary.loading}>
+              {summary.failed ? (
+                <p className="card-subtitle">Coverage unavailable.</p>
+              ) : summary.loading ? (
+                <p className="card-subtitle">Loading selection coverage…</p>
+              ) : kpis.totalShots === 0 ? (
+                <p className="card-subtitle">No matching items.</p>
+              ) : (
+                <dl className="catalog-summary-grid">
                   <CoverageItem
-                    key={label}
-                    label={label}
-                    href={tabHref('gear')}
-                    available={available}
+                    label="Capture day and time"
+                    onClick={() => onOpenInExplorer(HOUR_CONFIG)}
+                    available={kpis.clockCount}
+                    total={kpis.totalShots}
+                    sub={kpis.clockCount === kpis.datedCount
+                      ? `${kpis.clockCount.toLocaleString()} dated and timed`
+                      : `${kpis.clockCount.toLocaleString()} timed · ${kpis.datedCount.toLocaleString()} dated`}
+                  />
+                  <CoverageItem
+                    label="GPS coordinates"
+                    href={tabHref('travel')}
+                    available={kpis.gpsCount}
                     total={kpis.totalShots}
                   />
-                ))}
-                <CoverageItem
-                  label="Estimated edit time"
-                  href={tabHref('develop')}
-                  available={kpis.timedEditCount}
-                  total={kpis.stillCount}
-                  unavailable={kpis.stillCount ? undefined : 'Photos only'}
-                  sub={timedPhotos && `${timedPhotos} · ≤2 min gaps`}
-                />
-                <CoverageItem
-                  label="Recorded source size"
-                  href={tabHref('culling')}
-                  available={sourceSizes?.measuredFiles ?? null}
-                  total={sourceSizes?.knownFiles ?? 0}
-                  unavailable={sizes.failed ? 'Unable to load' : sizes.loading ? 'Loading…'
-                    : sizes.data === undefined ? 'Calculated when visible' : sourceSizes
-                    ? 'No identified source files' : 'Unavailable'}
-                  sub={sizedFiles && (sourceSizes?.bytes == null
-                    ? sizedFiles : `${sizedFiles} · ${formatBytes(sourceSizes.bytes)}`)}
-                />
-              </dl>
-            )}
-          </div>
+                  {([
+                    ['Camera model', kpis.cameraModelCount],
+                    ['Lens', kpis.lensLabelCount],
+                    ['Focal length', kpis.focalLengthCount],
+                    ['35 mm equivalent', kpis.focalLength35mmCount],
+                    ['Aperture', kpis.apertureCount],
+                    ['Shutter speed', kpis.shutterCount],
+                    ['ISO', kpis.isoCount],
+                    ['Exposure compensation', kpis.exposureBiasCount],
+                  ] as const).map(([label, available]) => (
+                    <CoverageItem
+                      key={label}
+                      label={label}
+                      href={tabHref('gear')}
+                      available={available}
+                      total={kpis.totalShots}
+                    />
+                  ))}
+                  <CoverageItem
+                    label="Estimated edit time"
+                    href={tabHref('develop')}
+                    available={kpis.timedEditCount}
+                    total={kpis.stillCount}
+                    unavailable={kpis.stillCount ? undefined : 'Photos only'}
+                    sub={timedPhotos && `${timedPhotos} · ≤2 min gaps`}
+                  />
+                  <CoverageItem
+                    label="Recorded source size"
+                    href={tabHref('culling')}
+                    available={sourceSizes?.measuredFiles ?? null}
+                    total={sourceSizes?.knownFiles ?? 0}
+                    unavailable={sizes.failed ? 'Unable to load' : sizes.loading ? 'Loading…'
+                      : sizes.data === undefined ? 'Calculated when visible' : sourceSizes
+                      ? 'No identified source files' : 'Unavailable'}
+                    sub={sizedFiles && (sourceSizes?.bytes == null
+                      ? sizedFiles : `${sizedFiles} · ${formatBytes(sourceSizes.bytes)}`)}
+                  />
+                </dl>
+              )}
+            </div>
+          )}
         </PanelCard>
       </div>
     </>

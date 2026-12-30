@@ -53,7 +53,7 @@ export function ReviewHistory({ label, action, disabled, reverse, history, perso
   return <div ref={history} className="camera-history" role="group" aria-label={label + ' edit history'}>
     {historyActions.map(({ action: kind, label: command, Icon }) => {
       const available = action === kind;
-      const scope = personal ? 'in this snapshot' : 'across all catalogs';
+      const scope = personal ? 'in this lens profile' : 'across all catalogs';
       return <button key={kind} type="button" className={available ? 'btn btn-primary' : 'btn'}
         disabled={!available || disabled} onClick={reverse}
         title={available ? `${command} the last ${label.toLowerCase()} edit ${scope}` : `No ${label.toLowerCase()} edit to ${kind}`}>

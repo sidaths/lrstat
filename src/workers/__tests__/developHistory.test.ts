@@ -37,6 +37,7 @@ it('retains per-photo counts and threshold sensitivity from consecutive tool act
     develop_history_seconds_60: 10,
     develop_history_seconds_120: 90,
     develop_history_seconds_300: 300,
+    develop_history_edit_years: [{ edit_year: 2001, seconds: 90 }],
     activity_hours: [{ epoch_hour: 271752, develop_actions: 5, export_events: 0 }],
     develop_tool_hours: [
       { epoch_hour: 271752, tool: 'crop', actions: 1 },
@@ -59,14 +60,41 @@ it('retains per-photo counts and threshold sensitivity from consecutive tool act
     develop_history_sessions: null,
     develop_history_intervals: 0,
     develop_history_seconds_120: null,
+    develop_history_edit_years: [],
   });
   expect(read(99)).toMatchObject({
     develop_history_steps: 0,
     develop_history_sessions: null,
     develop_history_tool_counts: [],
+    develop_history_edit_years: [],
     activity_hours: [],
     develop_tool_hours: [],
   });
+});
+
+it('attributes each qualifying gap to the UTC year of its later action', () => {
+  const newYear = (Date.UTC(2024, 0, 1) - Date.UTC(2001, 0, 1)) / 1000;
+  const fraction = 2 ** -23;
+  const read = summarize([
+    [1, newYear - 100.5, 'Exposure'],
+    [1, newYear - 20.5, 'Contrast'],
+    [1, newYear - fraction, 'Exposure'],
+    [1, newYear, 'Dehaze'],
+    [1, newYear + 120, 'Texture'],
+    [1, newYear + 240.125, 'Crop Rectangle'],
+    [2, newYear + 240.25, 'Exposure'],
+    [1, newYear + 240.375, 'Shadows'],
+    [1, newYear + 241.125, 'Blacks'],
+  ]);
+
+  expect(read(1)).toMatchObject({
+    develop_history_seconds_120: 221.25,
+    develop_history_edit_years: [
+      { edit_year: 2023, seconds: 100.5 - fraction },
+      { edit_year: 2024, seconds: 120.75 + fraction },
+    ],
+  });
+  expect(read(2).develop_history_edit_years).toEqual([]);
 });
 
 it('counts occupied UTC hours per still, including repeat exports without retaining labels', () => {

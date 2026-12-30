@@ -15,11 +15,7 @@ choice of when to publish a change in the session.
 | Clear a real catalog | Remove the active cache entry | Release the worker and clear the view. |
 | Edit cleanup, change a lens assignment or specification, or import a workspace | Validate the settings and complete the [cleanup transaction](cleanup-safety.md) | Re-evaluate gear membership using the committed rules. |
 
-[Source readers](../src/lib/catalogSources.ts) populate a candidate. An
-existing snapshot has a fingerprint before loading. A Lightroom import
-gets one only after creating the Parquet bytes. Both use the same lookup
-for personal lens decisions. See [snapshot storage](snapshot-storage.md)
-for the worker handoff and the cost of staging.
+[Source readers](../src/lib/catalogSources.ts) populate a candidate. Match the [lens profile](../src/lib/lensProfiles.ts) using the catalog ID from the reader or embedded snapshot. A Lightroom import gets its exact fingerprint after creating the Parquet bytes. An existing snapshot already has one before loading. Both support an exact match for an unlinked profile. See [snapshot storage](snapshot-storage.md) for the worker handoff and the cost of staging.
 
 Advance the revision after success. A failed edit must leave the existing
 results usable. Filters, charts and the cleanup audit use the revision to

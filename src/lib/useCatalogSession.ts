@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CleanupRules, FieldCleanupRules, GlobalFilters, LensProfile, SnapshotMetadata, WorkspaceConfig } from '../types/photo';
+import { migrateCatalogCleanup } from './catalogCleanup';
 import { decisionsFor, prepareCatalog, type Catalog, type CatalogSource } from './catalogSources';
 import {
   applyActiveFilterRepair, applySavedFilterRepairs, StaleRenameFilterCheck, type FilterGain, type FilterRepair,
@@ -11,18 +12,21 @@ import { InvalidCleanupRules, needsCleanupPreflight } from './cleanupValidation'
 import type { DuckDbEngine, ParquetLoadStage } from './duckdbEngine';
 import { loadCatalogEngine } from './catalogAnalytics';
 import { recordCardRemoval, type RemovedDashboardCard } from './customBoardLayout';
-import { lensSpecKey, normalizeLensSpecOverrides, type LensSpecOverride } from './lensSpecOverrides';
-import { normalizeLensProfiles } from './lensProfiles';
+import { lensSpecKey, updateLensSpecOverride, type LensSpecOverride } from './lensSpecOverrides';
+import { lensProfileFor, normalizeLensProfiles } from './lensProfiles';
+import { stampLensDecisions } from './lensReuse';
+import { stampCleanupEdit } from './cleanupTimestamps';
 import { perfMonitor } from './perfMonitor';
 import { localSnapshotStore, type PublicationGuard, type SnapshotLoadProgress } from './snapshotStore';
 import { parseThemePreference, WORKSPACE_STORAGE_KEY } from './theme';
 import type { useNavigationState } from './useNavigationState';
 import {
-  mergeWorkspaceEdit, preferencePatch, STALE_REPLACEMENT, syncPreferences, withWorkspaceLock, workspaceWrite,
+  mergeWorkspaceEdit, preferencePatch, sameCleanupInputs, STALE_REPLACEMENT, syncPreferences, withWorkspaceLock, workspaceWrite,
   type PreferenceUpdate,
 } from './workspacePublication';
 import {
   loadWorkspace, parseWorkspaceImport, parseWorkspaceJson, recoverySource, restoreWorkspace, saveWorkspace,
+  workspaceForSave, workspaceSourceVersion, WORKSPACE_VERSION,
 } from './workspaceStore';
 
 export interface BootLoadState {
@@ -65,11 +69,6 @@ export interface LensReceipt extends HistoryStep, LensEdit {
 }
 
 type PendingReceipt = Omit<CleanupReceipt, 'revision'> | Omit<LensReceipt, 'revision'>;
-
-function sameCleanupInputs(before: WorkspaceConfig, after: WorkspaceConfig) {
-  const inputs = (workspace: WorkspaceConfig) => [workspace.cleanupRules, workspace.lensProfiles, workspace.lensSpecs];
-  return JSON.stringify(inputs(before)) === JSON.stringify(inputs(after));
-}
 
 function syncSessionPreferences(previous: WorkspaceConfig, latest: WorkspaceConfig) {
   if (sameCleanupInputs(restoreWorkspace(previous), latest)) return syncPreferences(previous, latest);
@@ -116,6 +115,8 @@ export interface WorkspaceImportPreview {
   next: WorkspaceConfig;
   original: string;
   temporary: boolean;
+  migratedFrom?: number;
+  blocked?: string;
 }
 
 // One session owns the live DuckDB worker, cache publication, workspace and
@@ -139,6 +140,7 @@ export function useCatalogSession(
   const [recovery, setRecovery] = useState<WorkspaceRecovery>();
   const hasTemporaryWorkspace = Boolean(recovery);
   const [catalog, setCatalog] = useState<Catalog | null>(null);
+  const [workspaceGeneration, setWorkspaceGeneration] = useState(0);
   const [revision, setRevision] = useState(0);
   // A global lens rename and a personal assignment both change the lens
   // list. Only the latest successful edit can offer a reversal.
@@ -197,7 +199,7 @@ export function useCatalogSession(
         throw error;
       });
     signal?.throwIfAborted();
-    const next = await duckdbEngine.replaceCatalog(async candidate => {
+    const { next, migrated } = await duckdbEngine.replaceCatalog(async candidate => {
       // Avoid repeating a long Lightroom scan for an inherited invalid
       // pattern. Keep DuckDB deferred during normal first-time imports.
       if (source.kind === 'lightroom' && !catalog && settings === workspace &&
@@ -207,7 +209,14 @@ export function useCatalogSession(
       }
       const prepared = await prepareCatalog(candidate, source, settings);
       signal?.throwIfAborted();
-      if (importing) {
+      const migrated = await migrateCatalogCleanup(candidate, prepared, settings);
+      if (migrated !== settings) {
+        await candidate.applyCleanupRules(settings.cleanupRules, decisionsFor(prepared, migrated.lensProfiles),
+          undefined, settings.lensSpecs);
+      }
+      async function publish() {
+        signal?.throwIfAborted();
+        if (!importing) return;
         const { totalRows, photoCount, videoCount, withGpsCount } = prepared.metadata;
         source.progress({
           stage: 'saving_snapshot', percent: null, message: 'Saving the snapshot to this browser…',
@@ -215,13 +224,46 @@ export function useCatalogSession(
         });
         await localSnapshotStore.saveSnapshot(prepared.bytes, prepared.metadata, guard);
       }
-      return prepared;
+      if (migrated === settings || recovery) {
+        await publish();
+      } else {
+        // Publish the migrated workspace and snapshot together. Temporary
+        // recovery keeps its original bytes until the user explicitly saves.
+        try {
+          await withWorkspaceLock(async () => {
+            signal?.throwIfAborted();
+            guard?.check();
+            const write = workspaceWrite();
+            write.saveMigratedProfiles(settings, migrated);
+            try {
+              await publish();
+            } catch (error) {
+              try {
+                write.rollback();
+              } catch {
+                throw new Error('Could not restore the previous workspace in browser storage. Export it before reloading.', { cause: error });
+              }
+              throw error;
+            }
+          });
+        } catch (error) {
+          if (source.kind !== 'restore' || signal?.aborted) throw error;
+          // A failed workspace upgrade must not strand a readable cache.
+          await candidate.applyCleanupRules(settings.cleanupRules, decisionsFor(prepared, settings.lensProfiles),
+            undefined, settings.lensSpecs);
+          return { next: prepared, migrated: settings };
+        }
+      }
+      return { next: prepared, migrated };
     });
+    if (migrated !== settings) setWorkspace(current => ({ ...current, lensProfiles: migrated.lensProfiles }));
     if (importing) source.progress({ stage: 'done', percent: 100, message: 'Ready' });
     setCatalog(next);
+    setWorkspaceGeneration(previous => previous + 1);
     advanceRevision();
     setSampleError(null);
     bindCatalog(next.id, importing ? (catalog ? 'replace' : 'first') : source.kind);
+    return migrated;
   }
 
   async function requestOpen(source: CatalogSource, signal?: AbortSignal, guard?: PublicationGuard) {
@@ -250,14 +292,14 @@ export function useCatalogSession(
   }, [recoveryGuard]);
 
   async function openTemporarily() {
-    if (!recovery?.source) return;
+    if (!recovery?.source || pending.current) return;
     const { source, original, invalid, guard } = recovery;
     await run('workspace', async () => {
       const temporary = { ...workspace, cleanupRules: invalid.disableInvalid(workspace.cleanupRules) };
       try {
         guard?.check();
-        await open(source, temporary, guard?.signal, guard);
-        setWorkspace(temporary);
+        const opened = await open(source, temporary, guard?.signal, guard);
+        setWorkspace(opened);
         setRecovery({ original, invalid });
       } catch (error) {
         if (guard?.signal.aborted) return;
@@ -279,11 +321,10 @@ export function useCatalogSession(
         workspaceWrite().save(workspace);
         setRecovery(undefined);
       }));
-      return;
-    } catch {
-      // Access to browser storage may have changed since opening.
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : 'Check available browser storage and try again.';
+      setRecovery({ ...recovery, error: detail });
     }
-    setRecovery({ ...recovery, error: 'Could not save the workspace. Check available browser storage and try again.' });
   }
 
   async function openSample(signal?: AbortSignal) {
@@ -338,15 +379,31 @@ export function useCatalogSession(
     return run('workspace', async () => {
       const json = await file.text();
       guard?.check();
+      const parsed = parseWorkspaceJson(json);
+      const version = workspaceSourceVersion(parsed);
       const temporary = Boolean(recovery && !recovery.source);
-      const { current, original } = temporary
-        ? { current: workspace, original: JSON.stringify(workspace) }
-        : await withWorkspaceLock(() => workspaceWrite());
-      const next = parseWorkspaceImport(json, current);
-      const engine = await loadCatalogEngine();
-      await engine.validateWorkspaceRules(next.cleanupRules, decisionsFor(catalog?.id ?? '', next.lensProfiles));
+      const write = temporary ? undefined : await withWorkspaceLock(() => workspaceWrite());
+      const current = write?.current ?? workspace;
+      const original = write?.original ?? JSON.stringify(workspace);
+      let next = parseWorkspaceImport(parsed, current);
+      if (catalog && parsed.lensProfiles !== undefined) {
+        next = await migrateCatalogCleanup(await loadCatalogEngine(), catalog, next);
+      }
       guard?.check();
-      return { current, next, original, temporary };
+      const preview = {
+        current, next, original, temporary,
+        migratedFrom: Array.isArray(parsed.savedCharts) && parsed.savedCharts.length > 0 &&
+          version > 0 && version < WORKSPACE_VERSION ? version : undefined,
+      };
+      try {
+        write?.checkSave(next);
+      } catch (error) {
+        return { ...preview, blocked: error instanceof Error ? error.message : String(error) };
+      }
+      const engine = await loadCatalogEngine();
+      await engine.validateWorkspaceRules(next.cleanupRules, decisionsFor(catalog, next.lensProfiles));
+      guard?.check();
+      return preview;
     });
   }
 
@@ -382,11 +439,11 @@ export function useCatalogSession(
     });
 
     async function commit(duckdbEngine: DuckDbEngine, next: WorkspaceConfig, write?: ReturnType<typeof workspaceWrite>) {
-      const catalogId = catalog?.id ?? '';
+      const snapshotId = catalog?.id ?? '';
       if (edit && revision !== committedRevision.current) {
         throw new Error('This cleanup change is no longer available.');
       }
-      if (edit && 'snapshotId' in edit && ((!catalogId && !edit.specKey) || edit.snapshotId !== catalogId)) {
+      if (edit && 'snapshotId' in edit && ((!snapshotId && !edit.specKey) || edit.snapshotId !== snapshotId)) {
         throw new Error('The active snapshot has changed.');
       }
       guard?.check();
@@ -433,7 +490,7 @@ export function useCatalogSession(
         ? ('snapshotId' in edit ? 'lens' : edit.field) : undefined;
       const beforeRows = edit && !('snapshotId' in edit) && editField
         ? await queryReviewValues(
-          duckdbEngine, editField, workspace.cleanupRules, decisionsFor(catalogId, workspace.lensProfiles),
+          duckdbEngine, editField, workspace.cleanupRules, decisionsFor(catalog, workspace.lensProfiles),
         )
         : undefined;
       const receipt: PendingReceipt | undefined = edit && ('snapshotId' in edit ? {
@@ -445,7 +502,7 @@ export function useCatalogSession(
         edit, action, previous: workspace.cleanupRules[edit.field],
         rows: beforeRows!,
       });
-      const decisions = decisionsFor(catalogId, next.lensProfiles);
+      const decisions = decisionsFor(catalog, next.lensProfiles);
       const apply = () => duckdbEngine.applyCleanupRules(next.cleanupRules, decisions, () => {
         guard?.check();
         repairedActive(getFilters());
@@ -491,7 +548,10 @@ export function useCatalogSession(
       setWorkspace(next);
       setFilterUrlUpdateFailed(urlUpdateFailed);
       setExternalWorkspace(undefined);
-      if (replacement) setRemovedCards([]);
+      if (replacement) {
+        setRemovedCards([]);
+        setWorkspaceGeneration(previous => previous + 1);
+      }
       // A valid, explicitly imported JSON can replace broken settings
       // before the user chooses to open a temporary session.
       if (recovery?.source) setRecovery(undefined);
@@ -524,7 +584,7 @@ export function useCatalogSession(
     if (pending.current || revision !== committedRevision.current || !catalog) {
       throw new Error('Cleanup changed. Open the editor again to check the filter matches.');
     }
-    const update = engine.checkRenameFilterMatches(rules, decisionsFor(catalog.id, workspace.lensProfiles),
+    const update = engine.checkRenameFilterMatches(rules, decisionsFor(catalog, workspace.lensProfiles),
       workspace.lensSpecs ?? [], plan);
     pendingFilterCheck.current = update;
     try {
@@ -542,19 +602,22 @@ export function useCatalogSession(
       return Promise.reject(new Error('Choose an identified lens before editing specifications.'));
     }
     return changeWorkspace(() => {
-      const others = (workspace.lensSpecs ?? []).filter(spec => lensSpecKey(spec) !== specKey);
-      return { ...workspace, lensSpecs: normalizeLensSpecOverrides(value ? [...others, value] : others) };
+      return { ...workspace, lensSpecs: updateLensSpecOverride(workspace.lensSpecs, specKey, value) };
     }, { specKey, snapshotId: catalog?.id ?? '', label: 'Lens specifications · ' + model });
   }
 
   function changeLensProfile(profile: LensProfile, label = 'Lens decision') {
-    return changeWorkspace(() => ({
-      ...workspace,
-      lensProfiles: normalizeLensProfiles([
-        ...(workspace.lensProfiles ?? []).filter(p => p.snapshotId !== profile.snapshotId),
-        ...(profile.decisions.length ? [profile] : []),
-      ]),
-    }), { snapshotId: profile.snapshotId, label });
+    return changeWorkspace(() => {
+      const current = lensProfileFor(workspace.lensProfiles, profile.snapshotId, profile.catalogId);
+      const decisions = stampLensDecisions(current?.decisions ?? [], profile.decisions);
+      return {
+        ...workspace,
+        lensProfiles: normalizeLensProfiles([
+          ...(workspace.lensProfiles ?? []).filter(p => p !== current),
+          ...(decisions.length ? [{ ...profile, decisions }] : []),
+        ]),
+      };
+    }, { snapshotId: profile.snapshotId, label });
   }
 
   useEffect(() => {
@@ -596,18 +659,24 @@ export function useCatalogSession(
       if (board && card) setRemovedCards(previous => recordCardRemoval(previous, boardId, board.charts, card));
     }
     try {
-      if (recovery) {
+      if (recovery && !recovery.source) {
         const patch = preferencePatch(update, workspace, workspace);
         setWorkspace(prev => syncPreferences(prev, { ...prev, ...patch }));
         rememberRemoval(workspace);
         return true;
       }
-      await withWorkspaceLock(() => {
+      const persist = () => withWorkspaceLock(() => {
         const write = workspaceWrite();
         try {
           const patch = preferencePatch(update, workspace, write.current);
           const next = { ...write.current, ...patch };
-          if (Object.keys(patch).length) write.save(next);
+          if (Object.keys(patch).length) {
+            const saved = write.save(next);
+            // Edits made here still belong to the saved workspace. Advance
+            // the recovery base for our own write while detecting other tabs.
+            setRecovery(current => current?.source && current.original === write.original
+              ? { ...current, original: saved } : current);
+          }
           rememberRemoval(write.current);
           setWorkspace(prev => syncSessionPreferences(prev, next));
         } catch (error) {
@@ -615,6 +684,10 @@ export function useCatalogSession(
           throw error;
         }
       });
+      // A durable preference edit can advance the original recovery bytes.
+      // Finish that edit before allowing the temporary catalog to capture them.
+      if (recovery?.source) await run('workspace', persist);
+      else await persist();
       return true;
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Could not save the workspace.';
@@ -625,7 +698,7 @@ export function useCatalogSession(
   }
 
   async function readWorkspaceForExport(): Promise<WorkspaceConfig> {
-    return recovery && !recovery.source ? workspace : withWorkspaceLock(() => workspaceWrite().exportConfig());
+    return recovery && !recovery.source ? workspaceForSave(workspace) : withWorkspaceLock(() => workspaceWrite().exportConfig());
   }
 
   const cleanupMergeImpact = history?.impact && history.impact.selection === filterKey(state.filters)
@@ -636,7 +709,7 @@ export function useCatalogSession(
     incomingFilterKeys.has(selection.id) && incomingFilterKeys.get(selection.id) !== selection.filterKey);
 
   return {
-    workspace, catalog, revision, operation, bootState, sampleError, clear, removedCards,
+    workspace, catalog, revision, workspaceGeneration, operation, bootState, sampleError, clear, removedCards,
     recovery, openTemporarily, saveRecoveredWorkspace, readWorkspaceForExport, prepareWorkspaceImport,
     importFile: (source: FileSource, guard?: PublicationGuard) =>
       run('import', () => requestOpen(source, guard?.signal, guard)),
@@ -644,7 +717,9 @@ export function useCatalogSession(
     importWorkspace: (preview: WorkspaceImportPreview, guard?: PublicationGuard) =>
       changeWorkspace(() => preview.next, undefined, 'undo', guard, preview),
     changeRules: (cleanupRules: CleanupRules, edit?: CleanupEdit, repair?: FilterRepair) =>
-      changeWorkspace(() => ({ ...workspace, cleanupRules }), edit, 'undo', undefined, undefined, repair),
+      changeWorkspace(() => ({
+        ...workspace, cleanupRules: edit ? stampCleanupEdit(workspace.cleanupRules, cleanupRules, edit.field, edit.kind) : cleanupRules,
+      }), edit, 'undo', undefined, undefined, repair),
     checkFilterMatches, staleSavedFilters, filterUrlUpdateFailed,
     dismissFilterUrlNotice: () => setFilterUrlUpdateFailed(false),
     cleanupReceipt, lensReceipt, cleanupMergeImpact, reverseCleanupEdit,

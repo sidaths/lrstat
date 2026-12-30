@@ -5,7 +5,8 @@ import { TOP_CAMERAS_CONFIG, TOP_LENSES_CONFIG } from '../../components/dashboar
 import { createPhotoArrowAccumulator } from '../../workers/photoArrow';
 import { createDefaultCleanupRules } from '../defaultCleanupRules';
 import { buildSeriesOption } from '../chartOptions';
-import { stackShareRows } from '../metricPresentation';
+import { explorerCsv } from '../explorerCsv';
+import { metricLabel, stackShareRows } from '../metricPresentation';
 import { perfMonitor } from '../perfMonitor';
 import { deriveMediaCounts } from '../mediaFacets';
 import { deriveExposureFacets } from '../exposureFacets';
@@ -334,20 +335,53 @@ describe('analytics on a small catalog', () => {
       expect(await db.querySummaryKpis({ ...defaults, ratings: [0] })).toMatchObject({
         totalShots: 1, pickedCount: 1, rated3PlusCount: 0,
       });
-      for (const [metric, rate, rejectedRate] of [
+      for (const [metric, value, rejectedValue] of [
+        ['pick_count', 2, 0], ['reject_count', 1, 1],
         ['pick_rate', 40, 0], ['rated_3_plus_rate', 60, 100],
       ] as const) {
         expect(await db.queryExplorer({ ...annual, metric }, defaults))
-          .toMatchObject([{ metric_val: rate, row_count: 5 }]);
+          .toMatchObject([{ metric_val: value, row_count: 5 }]);
         const flags = await db.queryExplorer({ ...annual, metric, breakdownDim: 'pick_label' }, defaults);
         expect(flags.find(row => row.series_val === 'Rejected'))
-          .toMatchObject({ metric_val: rejectedRate, row_count: 1 });
+          .toMatchObject({ metric_val: rejectedValue, row_count: 1 });
         const heatmap = await db.queryHeatmap('year', 'month', metric, defaults);
-        expect(heatmap).toMatchObject([{ metric_val: rate, row_count: 5 }]);
+        expect(heatmap).toMatchObject([{ metric_val: value, row_count: 5 }]);
       }
     } finally {
       catalog.close();
     }
+  });
+
+  it('distinguishes Top N by flag count from frequency and rolls up the other slices', async () => {
+    const chart = { ...annual, xDim: 'camera', metric: 'reject_count', sortOrder: 'metric_desc', topN: 1 } as const;
+    expect(await engine.queryExplorer(chart, defaults)).toMatchObject([
+      { x_val: 'Nikon Z 6', row_count: 5, metric_val: 2 },
+    ]);
+    expect(await engine.queryExplorer({ ...chart, sortOrder: 'frequency_desc' }, defaults)).toMatchObject([
+      { x_val: 'Canon EOS R5', row_count: 6, metric_val: 0 },
+    ]);
+    expect(await engine.queryExplorer({ ...chart, chartType: 'pie', pieRemainder: true }, defaults)).toMatchObject([
+      { x_val: 'Nikon Z 6', row_count: 5, metric_val: 2 },
+      { series_is_remainder: true, row_count: 6, metric_val: 0 },
+    ]);
+  });
+
+  it('keeps group size separate from flag totals, including zero and 100% stacks', async () => {
+    const config = { ...annual, metric: 'pick_count', chartType: 'stacked_bar_100', breakdownDim: 'camera' } as const;
+    const counts = await engine.queryExplorer(config, defaults);
+    const rows = stackShareRows(counts, config.metric);
+    expect(metricLabel(config, 'photos')).toBe('Share of Picks (%)');
+    expect(rows.map(r => [r.x_val, r.row_count, r.eligible_count, r.denominator_count, r.metric_val])).toEqual([
+      ['2022', 3, 2, 2, 100], ['2022', 2, 0, 2, 0],
+      ['2023', 2, 0, 2, 0], ['2023', 2, 2, 2, 100],
+      ['2024', 1, 0, 0, 0], ['2024', 1, 0, 0, 0],
+    ]);
+    expect(explorerCsv(config, rows, 'photos')).toContain('100,3,photos,2,2,within_year');
+    const option = buildSeriesOption(config, rows, 'dark');
+    expect(option.series).toMatchObject([{ data: [100, 0, 0] }, { data: [0, 100, 0] }]);
+    expect(buildSeriesOption(config, counts, 'dark').series).toEqual(option.series);
+    const filtered = await engine.queryExplorer({ ...annual, metric: 'reject_count' }, { ...defaults, picks: ['picked'] });
+    expect(filtered).toEqual(['2022', '2023'].map(x_val => ({ x_val, series_val: 'Total', row_count: 2, metric_val: 0 })));
   });
 
   it('stacks up to twenty years of culling rates over the full gear population', async () => {
@@ -484,6 +518,75 @@ describe('analytics on a small catalog', () => {
       const withCopies = await catalog.engine.queryTagOptions({ ...filters, excludeVirtualCopies: false });
       expect(withCopies.keywords).toContainEqual({ value: 'Copy Only', count: 1 });
     } finally {
+      catalog.close();
+    }
+  });
+
+  it('loads distinct search names on demand and reuses them for the same population', async () => {
+    const encoder = createPhotoArrowAccumulator();
+    const [photo] = createAnalyticsCatalog();
+    encoder.append({
+      ...photo, city: 'Zürich', keywords: ['Travel', 'Landscape', 'Travel', ''], collections: ['Print', 'Print', ''],
+    });
+    encoder.append({ ...photo, id: 2, city: 'Berlin', keywords: ['Unused'], collections: ['Draft'], rating: 0 });
+    encoder.append({ ...photo, id: 3, city: '', keywords: [], collections: [] });
+    encoder.append({
+      ...photo, id: 4, city: 'Copy Only', keywords: ['Copy Only'], collections: ['Copy Only'], is_virtual_copy: true,
+    });
+    encoder.append({
+      ...photo, id: 5, city: 'Undated', keywords: ['Undated'], collections: ['Undated'], capture_time: null,
+    });
+    encoder.append({
+      ...photo, id: 6, city: 'Clock Reset', keywords: ['Clock Reset'], collections: ['Clock Reset'],
+      is_video: true, file_format: 'VIDEO', capture_time: '1970-01-01T00:00:00',
+    });
+    const catalog = await openAnalyticsCatalog(encoder.finish());
+    const db = catalog.engine;
+    const wasEnabled = perfMonitor.isEnabled();
+    perfMonitor.setEnabled(true);
+    try {
+      perfMonitor.reset();
+      await db.queryFilterOptions(defaults);
+      expect(perfMonitor.getReport().queries.some(query => query.name.startsWith('filterSearch:'))).toBe(false);
+
+      const withOtherSelections = {
+        ...defaults, cities: ['Missing'], keywords: ['Missing'], collection: 'Missing', ratings: [5],
+        media: 'videos' as const, yearFrom: 2025,
+      };
+      for (const [field, names] of [
+        ['cities', ['Berlin', 'Zürich']],
+        ['keywords', ['Landscape', 'Travel', 'Unused']],
+        ['collections', ['Draft', 'Print']],
+      ] as const) {
+        perfMonitor.reset();
+        const [values, concurrent] = await Promise.all([
+          db.queryFilterSearchValues(defaults, field), db.queryFilterSearchValues(withOtherSelections, field),
+        ]);
+        expect(values).toEqual(names.map(value => ({ value })));
+        expect(concurrent).toBe(values);
+        expect(perfMonitor.getReport().queries.map(query => query.name)).toEqual([`filterSearch:${field}`]);
+
+        const withCopies = await db.queryFilterSearchValues({ ...defaults, excludeVirtualCopies: false }, field);
+        expect(withCopies).toContainEqual({ value: 'Copy Only' });
+        const withClockResets = await db.queryFilterSearchValues({
+          ...withOtherSelections, includeSuspectedClockResets: true,
+        }, field);
+        expect(withClockResets).toContainEqual({ value: 'Clock Reset' });
+        expect(withClockResets).not.toContainEqual({ value: 'Undated' });
+        const withInvalidDates = await db.queryFilterSearchValues({ ...defaults, excludeInvalidDates: false }, field);
+        expect(withInvalidDates).toContainEqual({ value: 'Undated' });
+      }
+
+      const beforeCleanup = await db.queryFilterSearchValues(defaults, 'cities');
+      await db.applyCleanupRules(createDefaultCleanupRules());
+      const afterCleanup = await db.queryFilterSearchValues(defaults, 'cities');
+      expect(afterCleanup).toEqual(beforeCleanup);
+      expect(afterCleanup).not.toBe(beforeCleanup);
+      db.clear();
+      expect(await db.queryFilterSearchValues(defaults, 'cities')).toEqual([]);
+    } finally {
+      perfMonitor.reset();
+      perfMonitor.setEnabled(wasEnabled);
       catalog.close();
     }
   });

@@ -100,6 +100,7 @@ it('round-trips every normalized field including missing values and lists', () =
     source_file_id: 9223372036854775807n, last_export_time: '2025-02-03T04:05:06.789Z',
     develop_history_tool_steps: 9,
     develop_history_tool_counts: [{ tool: 'exposure', individual_count: 9, batch_count: 2 }],
+    develop_history_edit_years: [{ edit_year: 2024, seconds: 62.5 }, { edit_year: 2025, seconds: 15 }],
     develop_tool_hours: [{ epoch_hour: 482959, tool: 'exposure', actions: 9 }],
     activity_hours: [
       { epoch_hour: 482959, develop_actions: 9, export_events: 0 },
@@ -107,6 +108,7 @@ it('round-trips every normalized field including missing values and lists', () =
     ],
   });
   rows[0].develop_history_tool_counts = [];
+  rows[0].develop_history_edit_years = [];
   rows[0].activity_hours = [];
   rows[0].develop_tool_hours = [];
   const encoder = createPhotoArrowAccumulator();
@@ -129,6 +131,9 @@ it('round-trips every normalized field including missing values and lists', () =
       develop_history_tool_counts: actual.develop_history_tool_counts === null
         ? null
         : Array.from(actual.develop_history_tool_counts, (count: { toJSON(): unknown }) => count.toJSON()),
+      develop_history_edit_years: actual.develop_history_edit_years === null
+        ? null
+        : Array.from(actual.develop_history_edit_years, (year: { toJSON(): unknown }) => year.toJSON()),
     }).toStrictEqual(row);
   });
 });
@@ -144,6 +149,9 @@ it('matches the bundled snapshot column order and types', async () => {
   expect(encoded.schema.fields.map(f => [f.name, String(f.type)])).toEqual(
     sample.schema.fields.map(f => [f.name, String(f.type)])
   );
+  expect(Array.from(sample).some(row => Array.from(
+    row.develop_history_edit_years ?? [], (entry: { edit_year: number }) => entry.edit_year,
+  ).some(editYear => editYear !== row.year))).toBe(true);
 });
 
 it('preserves distinct SQLite image IDs across the signed 32-bit boundary', () => {

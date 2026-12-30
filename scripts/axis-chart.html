@@ -11,7 +11,7 @@
   import { buildSeriesOption } from '/src/lib/chartOptions';
 
   const root = createRoot(document.querySelector('main'));
-  window.renderChart = (type, count, reverse = false) => {
+  window.renderChart = (type, count, reverse = false, hideSymbols = false) => {
     const rows = [];
     for (let i = 1; i <= count; ++i) {
       const n = reverse ? 50 - count + i : 51 - i;
@@ -22,6 +22,11 @@
     const option = buildSeriesOption({
       chartType: type, xDim: 'year', breakdownDim: 'camera', metric: 'count',
     }, rows, 'light');
+    if (hideSymbols) {
+      for (const series of option.series) {
+        if (series.type === 'line') series.showSymbol = false;
+      }
+    }
     option.animation = false;
     root.render(createElement(EChartCard, {
       title: 'Camera', option, bare: true, height: 400,

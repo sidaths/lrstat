@@ -4,7 +4,7 @@ export async function selectPreset(page, label) {
   await page.locator('.preset-chip').first().waitFor();
   if (await chip.count()) return chip.click();
   const pager = page.getByRole('navigation', { name: 'Preset pages' });
-  const [currentPage, pageCount] = (await pager.locator('.chart-legend-pager-label').innerText()).split('/').map(Number);
+  const [currentPage, pageCount] = (await pager.locator('.preset-pager-label').innerText()).split('/').map(Number);
   const previous = pager.getByRole('button', { name: 'Previous preset page' });
   const next = pager.getByRole('button', { name: 'Next preset page' });
   for (let i = currentPage - 1; i >= 1; i--) {

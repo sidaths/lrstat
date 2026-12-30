@@ -1,3 +1,4 @@
+import { CleanupUpdated } from './CleanupUpdated';
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import type { LensReviewRow } from '../lib/lensReview';
 import { validateLensSpecOverride, type LensSpecOverride } from '../lib/lensSpecOverrides';
@@ -161,6 +162,7 @@ export function LensSpecEditor({ row, current, affectedCount, cameraCount, busy,
       <div className="lens-spec-heading">
         <h4>{model}</h4>
         <small>{maker}</small>
+        <CleanupUpdated at={current?.updatedAt} />
       </div>
       <div className="lens-spec-scope" id={scopeHint}>
         <strong>All camera bodies and catalogs</strong>

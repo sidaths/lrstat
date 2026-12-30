@@ -178,6 +178,22 @@ it('discloses the sample size behind a perfect pick rate on a trip', () => {
   }
 });
 
+it('puts short pick counts before each percentage in a lens pick rate stack', () => {
+  const config = { chartType: 'stacked_hbar', xDim: 'lens', breakdownDim: 'year', metric: 'pick_rate' } as const;
+  const lens = '50 mm';
+  const rows = [
+    { x_val: lens, series_val: '2023', row_count: 30, eligible_count: 8, denominator_count: 80, metric_val: 10 },
+    { x_val: lens, series_val: '2024', row_count: 50, eligible_count: 12, denominator_count: 80, metric_val: 15 },
+  ];
+  const option = buildSeriesOption(config, rows, 'light');
+  const html = tooltip(option, rows.map(row => ({
+    axisValue: lens, seriesName: row.series_val, value: row.metric_val,
+  })));
+  const text = html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  expect(text).toContain('2023 8 of 80 picked 10% 2024 12 of 80 picked 15%');
+  expect(text).toContain('25% (20 of 80 photos)');
+});
+
 it.each([
   [9, 4, '4 s'], [240, 120, '2 min'], [14_500, 7200, '2 h'],
 ] as const)('chooses the unit for a duration axis with an extent of %s seconds', (extent, tick, label) => {

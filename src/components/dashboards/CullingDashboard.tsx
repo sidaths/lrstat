@@ -113,7 +113,7 @@ function CullingRateChart({
           <CullingRateSwitch
             className="explorer-mode" label={`${label} rate`} metric={metric} onChange={onChangeMetric}
           />
-          <ThresholdSelect label={`${label} threshold`} minimum={minimum} onChange={onChangeMinimum} />
+          <ThresholdSelect onChart label={`${label} threshold`} minimum={minimum} onChange={onChangeMinimum} />
         </>
       }
       onPointClick={p => onSelect(p.name)}
@@ -141,7 +141,7 @@ function CullingTagChart({
       loading={loading}
       emptyMessage={issue ?? (!loading && rows.length === 0 ? `No ${dimension} data` : undefined)}
       option={option}
-      headerRight={
+      viewControl={
         <ChartViewSwitch config={config} ariaLabel={`${title} breakdown`} onSelect={index => onSelectView?.(viewKey, index)} />
       }
       barFilter={{

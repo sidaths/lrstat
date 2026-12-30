@@ -73,7 +73,7 @@ export function ScatterControls({ config, media, onChange }: Props & { media: Me
         const label = horizontal ? 'X metric' : 'Y metric';
         const id = horizontal ? 'exp-metric' : 'exp-y-metric';
         return (
-          <div key={axis} className="form-group">
+          <div key={axis} className="form-group explorer-setting-row">
             <label htmlFor={id}>{label}</label>
             <SearchableSelectDropdown
               id={id} ariaLabel={label} groups={groups} value={config[axis] ?? 'count'}

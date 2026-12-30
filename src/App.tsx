@@ -128,7 +128,7 @@ export function App() {
   const [dashboardCardDraft, setDashboardCardDraft] = useState<{
     title: string; config: ExplorerChartConfig; trigger: HTMLElement;
   } | null>(null);
-  const [dashboardNotice, setDashboardNotice] = useState<{ boardName: string; panel: Element | null }>();
+  const [dashboardNotice, setDashboardNotice] = useState<{ boardId: string; boardName: string; panel: Element | null }>();
   useEffect(() => {
     const panel = dashboardNotice?.panel;
     if (!panel) return;
@@ -336,9 +336,10 @@ export function App() {
     return board;
   }
 
-  function reportDashboardSave(boardName: string) {
+  function reportDashboardSave(board: Pick<Dashboard, 'id' | 'name'>) {
     setDashboardNotice({
-      boardName,
+      boardId: board.id,
+      boardName: board.name,
       panel: dashboardCardDraft?.trigger?.closest('.card.is-fullscreen') ?? null,
     });
   }
@@ -443,66 +444,78 @@ export function App() {
   const cleanupPending = !!metadata && !!controls &&
     Object.values(controls.duckdbEngine.cleanupNeeds).some(ids => ids.size > 0);
 
+  const savedDashboard = dashboards.find(board => board.id === dashboardNotice?.boardId);
+  const savedDashboardTab = savedDashboard?.id as ActiveTab | undefined;
   const dashboardToast = dashboardNotice && (
     <InfoToast onDismiss={() => setDashboardNotice(undefined)}>
       <span className="dashboard-save-message" title={dashboardNotice.boardName}>
-        Saved to {dashboardNotice.boardName}.
+        Saved to {savedDashboardTab && savedDashboard ? (
+          <a href={tabHref(savedDashboardTab)} onClick={event => {
+            if (event.button || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+            event.preventDefault();
+            setDashboardNotice(undefined);
+            selectDashboard(savedDashboardTab);
+          }}>{savedDashboard.name}</a>
+        ) : dashboardNotice.boardName}.
       </span>
     </InfoToast>
   );
 
   return (
     <div className="app-shell">
-      <Header
-        cleanupPending={cleanupPending}
-        busy={operation !== null}
-        activeTab={activeTab}
-        tabHref={tabHref}
-        onSelectTab={selectDashboard}
-        pages={visiblePages}
-        onOpenDashboardManager={() => setDashboardManager(true)}
-        metadata={metadata}
-        isSampleCatalog={isSampleCatalog}
-        themePreference={workspace.theme}
-        systemTheme={systemTheme}
-        onChangeTheme={theme => updatePreferences({ theme })}
-        onOpenImport={showImport}
-        onCopyViewLink={() => {
-          setDashboardNotice(undefined);
-          setViewLinkOpen(true);
-        }}
-        onOpenCatalogInfo={() => setCatalogInfoOpen(true)}
-        onDownloadParquet={() => void handleDownloadParquet()}
-        onClearSnapshot={() => void handleClearCachedCatalog()}
-        onExportWorkspace={() => void handleExportWorkspace()}
-        onImportWorkspace={file => void requestWorkspaceImport(file)}
-        onDownloadWorkspaceBackup={hasWorkspaceBackup ? downloadWorkspaceBackup : undefined}
-        cloudConfigured={cloud.isConfigured}
-        cloudDisconnecting={cloud.disconnecting}
-        cloudStatus={cloud.status}
-        cloudAccount={cloud.account}
-        cloudProviderLabel={cloud.providerLabel}
-        onCloudSignIn={() => void cloud.signIn()}
-        onCloudSignOut={cloud.signOut}
-        onCloudDisconnect={() => {
-          if (window.confirm('Disconnect Google Drive? This removes LRStat’s access in Google. Your Drive files will remain.')) {
-            void cloud.disconnect();
-          }
-        }}
-        onOpenCloudDialog={async (mode) => {
-          cloud.clearMessage();
-          // A missing optional chunk must leave the local catalog usable.
-          try {
-            const { CloudStorageDialog } = await import('./components/CloudStorageDialog');
-            cloud.connection.check();
-            setCloudDialog({ mode, Dialog: CloudStorageDialog });
-          } catch {
-            if (!cloud.connection.signal.aborted) {
-              cloud.reportError('Could not load Google Drive. Check your connection and reload LRStat.');
+      {/* The fullscreen panel can make this slot inert independently of the busy header. */}
+      <div>
+        <Header
+          cleanupPending={cleanupPending}
+          busy={operation !== null}
+          activeTab={activeTab}
+          tabHref={tabHref}
+          onSelectTab={selectDashboard}
+          pages={visiblePages}
+          onOpenDashboardManager={() => setDashboardManager(true)}
+          metadata={metadata}
+          isSampleCatalog={isSampleCatalog}
+          themePreference={workspace.theme}
+          systemTheme={systemTheme}
+          onChangeTheme={theme => updatePreferences({ theme })}
+          onOpenImport={showImport}
+          onCopyViewLink={() => {
+            setDashboardNotice(undefined);
+            setViewLinkOpen(true);
+          }}
+          onOpenCatalogInfo={() => setCatalogInfoOpen(true)}
+          onDownloadParquet={() => void handleDownloadParquet()}
+          onClearSnapshot={() => void handleClearCachedCatalog()}
+          onExportWorkspace={() => void handleExportWorkspace()}
+          onImportWorkspace={file => void requestWorkspaceImport(file)}
+          onDownloadWorkspaceBackup={hasWorkspaceBackup ? downloadWorkspaceBackup : undefined}
+          cloudConfigured={cloud.isConfigured}
+          cloudDisconnecting={cloud.disconnecting}
+          cloudStatus={cloud.status}
+          cloudAccount={cloud.account}
+          cloudProviderLabel={cloud.providerLabel}
+          onCloudSignIn={() => void cloud.signIn()}
+          onCloudSignOut={cloud.signOut}
+          onCloudDisconnect={() => {
+            if (window.confirm('Disconnect Google Drive? This removes LRStat’s access in Google. Your Drive files will remain.')) {
+              void cloud.disconnect();
             }
-          }
-        }}
-      />
+          }}
+          onOpenCloudDialog={async (mode) => {
+            cloud.clearMessage();
+            // A missing optional chunk must leave the local catalog usable.
+            try {
+              const { CloudStorageDialog } = await import('./components/CloudStorageDialog');
+              cloud.connection.check();
+              setCloudDialog({ mode, Dialog: CloudStorageDialog });
+            } catch {
+              if (!cloud.connection.signal.aborted) {
+                cloud.reportError('Could not load Google Drive. Check your connection and reload LRStat.');
+              }
+            }
+          }}
+        />
+      </div>
 
       <main ref={main} className="app-main" inert={operation === 'clear' || operation === 'workspace'}>
         {cloud.message && !cloudDialog && (
@@ -676,6 +689,7 @@ export function App() {
                   <ExplorerView
                     key={navigation.explorerSource?.sessionId ?? (navigation.explorerSource
                       ? navigation.explorerSource.boardId + ':' + navigation.explorerSource.card.id : 'new')}
+                    revision={revision}
                     camera={navigation.explorerCamera}
                     filterScope={explorerFilterScope}
                     onCrossFilter={handleCrossFilter}
@@ -753,11 +767,11 @@ export function App() {
                     selectionFilters={{ active: filters, saved: workspace.savedSelections ?? [] }}
                     field={navigation.cleanup}
                     onChangeField={cleanup => navigate({ cleanup })}
-                    key={snapshotId}
+                    key={session.workspaceGeneration}
                     rules={workspace.cleanupRules}
                     cleanupVersion={revision}
                     lensReview={{
-                      snapshotId, profiles: workspace.lensProfiles ?? [], lensReceipt: session.lensReceipt,
+                      snapshotId, catalogId: metadata.catalogId, profiles: workspace.lensProfiles ?? [], lensReceipt: session.lensReceipt,
                       specifications: workspace.lensSpecs ?? [], onChangeSpecs: session.changeLensSpecs,
                       defaultName: metadata.sourceFileName || 'My lenses', onChange: session.changeLensProfile,
                       scanAt: catalog?.scanAt, itemCount: metadata.totalRows,
@@ -805,11 +819,11 @@ export function App() {
             dashboards={dashboards} preferredBoardId={preferredBoardId}
             onSaveChart={async (destination, chart) => {
               const saved = await saveDashboardChart(destination, chart);
-              if (saved) reportDashboardSave(saved.name);
+              if (saved) reportDashboardSave(saved);
               return Boolean(saved);
             }}
             onCreateDashboard={(chart, trigger, onSaved) => createDashboardForChart(chart, trigger, board => {
-              reportDashboardSave(board.name);
+              reportDashboardSave(board);
               onSaved(board);
             })}
             onDismiss={() => setDashboardCardDraft(null)}

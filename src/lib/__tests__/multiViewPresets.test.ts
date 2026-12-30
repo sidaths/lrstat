@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import type { ExplorerChartConfig } from '../../types/photo';
 import { MAX_CHART_VIEWS, selectChartView, validViewLabels } from '../chartViews';
 import type { DuckDbEngine } from '../duckdbEngine';
+import { explorerCsv } from '../explorerCsv';
 import { DEFAULT_EXPLORER_CONFIG } from '../explorerOptions';
 import { EXPLORER_PRESETS } from '../explorerPresets';
 import { chartIssue, explorerLimitTarget } from '../explorerRules';
@@ -61,6 +62,46 @@ describe('multi-view presets on the bundled sample', () => {
     return sample.close;
   });
 
+  it('compares the same shoots with different denominators and both rates on one plot', async () => {
+    const [, coverage, picks, scatter] = presetViews('Flag Coverage');
+    const [flagged, picked, points] = await Promise.all(
+      [coverage, picks, scatter].map(view => engine.queryExplorer(view, filters)),
+    );
+    expect(countsByCategory(flagged)).toEqual(countsByCategory(picked));
+    const shoot = '2022.02 London';
+    expect(flagged.find(row => row.x_val === shoot)).toMatchObject({
+      metric_val: 54.55, eligible_count: 6, denominator_count: 11,
+    });
+    expect(picked.find(row => row.x_val === shoot)).toMatchObject({
+      metric_val: 83.33, eligible_count: 5, denominator_count: 6,
+    });
+    expect(points.find(row => row.x_val === shoot)).toMatchObject({ metric_val: 54.55, metric_y_val: 83.33 });
+  });
+
+  it.each([['Lens History', 'lens', 19], ['Camera History', 'camera', 7]] as const)(
+    'compares ordered use dates and shooting days in %s', async (name, dimension, groups) => {
+      const [dates, days, picks] = presetViews(name);
+      expect(dates.viewSwitch!.labels).toEqual(['Use Dates', 'Active Days', 'Pick Rate']);
+      expect(dates).toMatchObject({
+        metric: 'most_recent_use', sortOrder: 'metric_desc', tableColumns: ['first_use', 'most_recent_use'],
+      });
+      const [dateRows, dayRows] = await Promise.all([dates, days].map(view => engine.queryExplorer(view, filters)));
+      expect(dateRows).toHaveLength(groups);
+      const latest = dateRows.map(row => row.tableValues?.most_recent_use);
+      expect(latest).toEqual(latest.toSorted((left, right) => Number(right) - Number(left)));
+      expect(dateRows.every(row => Number(row.tableValues?.first_use) <= Number(row.tableValues?.most_recent_use))).toBe(true);
+      const [header, first] = explorerCsv(dates, dateRows, 'photos').split('\n');
+      expect(header).toBe(`${dimension},first_use,most_recent_use`);
+      expect(first).toMatch(/,20\d\d-\d\d-\d\d,2026-12-27$/);
+      expect(days).toMatchObject({
+        metric: 'distinct_days', tableColumns: ['distinct_days', 'photos_per_shooting_day'],
+      });
+      expect(dayRows).toHaveLength(groups);
+      expect(dayRows.every(row => Number(row.tableValues?.photos_per_shooting_day) >= 1)).toBe(true);
+      expect(picks.metric).toBe('pick_rate');
+    },
+  );
+
   it('compares different gear breakdowns over the same years', async () => {
     const [models, brands, sensors] = await Promise.all(
       presetViews('Camera Use over Time').map(view => engine.queryExplorer(view, filters)),
@@ -112,4 +153,69 @@ describe('multi-view presets on the bundled sample', () => {
     expect(countsByCategory(rates)).toEqual(new Map([...hourTotals].filter(([, count]) => count >= 50)));
     expect(new Set(rates.map(row => row.metric_val)).size).toBeGreaterThan(1);
   });
+
+  it('keeps the camera clock and each recorded activity population separate', async () => {
+    const totals = [];
+    for (const view of presetViews('Shoot, Edit and Export')) {
+      const { cells } = await engine.queryExplorerHeatmap(view, filters);
+      totals.push(cells.reduce((sum, cell) => sum + (cell.metric_val ?? 0), 0));
+    }
+    expect(totals).toEqual([3415, 14470, 1517]);
+  });
+
+  it('ranks keyword assignments and picks independently', async () => {
+    const [total, picks] = await Promise.all(
+      presetViews('Top Keywords').map(view => engine.queryExplorer(view, filters)),
+    );
+    expect(total.slice(0, 3).map(row => row.x_val)).toEqual(['golden hour', 'mountains', 'coast']);
+    expect(picks[0]).toMatchObject({ x_val: 'golden hour', metric_val: 88, row_count: 342 });
+    expect(picks.slice(1, 3).map(row => row.x_val).sort()).toEqual(['architecture', 'mountains']);
+  });
+
+  it('retains the same camera populations when switching between exposure and metering', async () => {
+    const [exposure, metering] = await Promise.all(
+      presetViews('Modes by Camera Type').map(view => engine.queryExplorer(view, filters)),
+    );
+    expect(countsByCategory(exposure)).toEqual(countsByCategory(metering));
+    for (const rows of [exposure, metering]) {
+      expect(rows.some(row => row.series_val === 'Unknown' && row.row_count > 0)).toBe(true);
+    }
+  });
+
+  it('compares yearly averages against the photo median in each focal length unit', async () => {
+    const [equivalent, actual] = await Promise.all(
+      presetViews('Focal Length over Time').map(view => engine.queryExplorer(view, filters)),
+    );
+    const drone = { series_val: 'Drone / Action' };
+    expect(equivalent).toContainEqual(expect.objectContaining({ ...drone, y_median: 28 }));
+    expect(actual).toContainEqual(expect.objectContaining({ ...drone, y_median: 10.3 }));
+  });
+
+  it('accounts for the same recorded source sizes by extension, camera and year', async () => {
+    for (const view of presetViews('Recorded Storage')) {
+      const rows = await engine.queryExplorer(view, filters);
+      const mb = rows.reduce((sum, row) => sum + (row.metric_val ?? 0), 0);
+      expect(Math.round(mb * 1_000_000)).toBe(105_346_733_034);
+    }
+  });
+});
+
+it('exports only configured table columns in display order, and keeps the old schema for default tables', () => {
+  const config: ExplorerChartConfig = {
+    ...DEFAULT_EXPLORER_CONFIG, chartType: 'table', xDim: 'camera', breakdownDim: 'country',
+    metric: 'most_recent_use', tableColumns: ['photos_per_shooting_day', 'most_recent_use'],
+  };
+  const rows = [
+    { x_val: 'Camera "A"', series_val: 'Japan', metric_val: 20089, row_count: 5,
+      tableValues: { photos_per_shooting_day: 1.25, most_recent_use: 20089 } },
+    { x_val: 'Camera B', series_val: 'United States', metric_val: null, row_count: 2,
+      tableValues: { photos_per_shooting_day: null, most_recent_use: null } },
+  ];
+  expect(explorerCsv(config, rows, 'photos').split('\n')).toEqual([
+    'camera,country,photos_per_shooting_day,most_recent_use',
+    '"Camera ""A""","Japan",1.25,2025-01-01',
+    '"Camera B","United States",,',
+  ]);
+  expect(explorerCsv({ ...config, tableColumns: undefined }, rows, 'photos').split('\n')[0])
+    .toMatch(/^x_value,series,metric_value,row_count,/);
 });

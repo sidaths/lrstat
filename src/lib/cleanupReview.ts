@@ -1,6 +1,6 @@
 import type { CleanupRules, LensDecision } from '../types/photo';
 import { cameraValuesChanged, projectCameraAttributes, type CameraValue } from './cameraPreview';
-import { canRenameCountry, projectCountryAliases, type CountryValue } from './countryPreview';
+import { canRenameCountry, countryMapRegion, projectCountryAliases, type CountryValue } from './countryPreview';
 import { parseCropFactorValue, withExactMapping } from './defaultCleanupRules';
 import type { DuckDbEngine, LensReviewInput } from './duckdbEngine';
 import { projectLensBrands, type LensBrandValue } from './lensBrandPreview';
@@ -16,9 +16,10 @@ export interface ReviewRow {
   key: string;
   name: string;
   count: number;
+  mapRegion?: string;
   camera?: CameraValue;
   lens?: LensBrandValue;
-  /** The global rule stages before lens identification and snapshot decisions. */
+  /** The global rule stages before lens identification and personal decisions. */
   lensName?: LensReviewInput;
 }
 
@@ -35,7 +36,7 @@ function cameraRow(field: ReviewField, camera: CameraValue): ReviewRow {
 }
 
 function countryRow({ raw, key, name, count }: CountryValue): ReviewRow {
-  return { id: raw, raw, key, name, count };
+  return { id: raw, raw, key, name, count, mapRegion: countryMapRegion(name) };
 }
 
 async function lensRows(

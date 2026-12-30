@@ -1,35 +1,91 @@
+.chart-table {
+  container-type: inline-size;
+  --chart-table-action-width: 28px;
+  --chart-table-action-height: 28px;
+  --chart-table-cell-inset: 12px;
+}
+
+.chart-table .data-table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.chart-table .data-table :is(th, td):not(:last-child) {
+  border-inline-end: 1px solid color-mix(in srgb, var(--border-subtle) 65%, transparent);
+}
+
 .chart-table .data-table thead th {
-  padding-block: 2px;
-  padding-inline: 8px;
+  padding-block: 2px calc(var(--chart-table-action-height) + 2px);
+  vertical-align: top;
   z-index: 1;
   line-height: 1.25;
 }
 
-.chart-table-header,
+.chart-table-sticky-group {
+  --chart-table-group-width: min(9rem, 36cqi);
+  scroll-padding-inline-start: var(--chart-table-group-width);
+}
+
+.chart-table-sticky-group td.num {
+  white-space: nowrap;
+}
+
+.chart-table-sticky-group .data-table :is(tbody th[scope="row"], thead th:first-child) {
+  position: sticky;
+  inset-inline-start: 0;
+  max-inline-size: var(--chart-table-group-width);
+  overflow-wrap: anywhere;
+}
+
+.chart-table-sticky-group .data-table thead th:first-child {
+  z-index: 2;
+}
+
+.chart-table-sticky-group tbody th[scope="row"] {
+  background: var(--bg-surface);
+  inset-block-start: auto;
+  z-index: 1;
+}
+
+.chart-table-header-actions,
 .chart-table-header button {
   display: flex;
   align-items: center;
 }
 
+.chart-table-header {
+  min-inline-size: calc(2 * var(--chart-table-action-width));
+}
+
+.chart-table-label {
+  overflow-wrap: break-word;
+  cursor: pointer;
+}
+
+.chart-table-label:hover {
+  color: var(--accent);
+}
+
+.chart-table-header-actions {
+  position: absolute;
+  inset-block-end: 2px;
+  inset-inline-start: var(--chart-table-cell-inset);
+}
+
+.chart-table .num .chart-table-header-actions {
+  inset-inline-start: auto;
+  inset-inline-end: var(--chart-table-cell-inset-end, var(--chart-table-cell-inset));
+}
+
 .chart-table-header button {
-  gap: 4px;
-  padding: 3px 4px;
-  min-block-size: 28px;
+  justify-content: center;
+  padding: 0;
+  inline-size: var(--chart-table-action-width);
+  min-block-size: var(--chart-table-action-height);
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
   color: inherit;
-  font: inherit;
-  text-align: start;
-}
-
-.chart-table-header button:first-child {
-  overflow-wrap: normal;
-}
-
-.chart-table-header button[data-filter-column] {
-  justify-content: center;
-  min-inline-size: 28px;
 }
 
 .chart-table-header svg {
@@ -37,8 +93,15 @@
   color: var(--text-secondary);
 }
 
-.chart-table .num .chart-table-header {
-  justify-content: flex-end;
+.chart-table-date {
+  white-space: nowrap;
+}
+
+.chart-table .chart-table-cell-action {
+  padding-inline: 0;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .chart-table-header button:enabled:is(:hover, :focus-visible, .is-filtered, [aria-expanded="true"]),
@@ -75,6 +138,12 @@
   min-inline-size: 0;
 }
 
+.chart-table-filter-error {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--text-primary);
+}
+
 .chart-table .chart-table-empty,
 .chart-table-loading {
   padding-block: 16px;
@@ -95,13 +164,47 @@
   cursor: default;
 }
 
-@media (pointer: coarse) {
-  .chart-table-header button {
-    min-block-size: 36px;
+@container (max-width: 520px) {
+  .chart-table .data-table thead th,
+  .chart-table .data-table tbody :is(th, td) {
+    --chart-table-cell-inset: 5px;
+    padding-inline: var(--chart-table-cell-inset);
+  }
+}
+
+@container (max-width: 320px) {
+  .chart-table-iso-range .data-table thead th,
+  .chart-table-iso-range .data-table tbody td {
+    --chart-table-cell-inset: 1px;
+    overflow-wrap: anywhere;
   }
 
-  .chart-table-header button[data-filter-column] {
-    min-inline-size: 32px;
+  /* Use the end padding for the separator in the compact ISO table. */
+  .chart-table-iso-range .data-table :is(th, td):not(:last-child) {
+    --chart-table-cell-inset-end: 0px;
+    padding-inline-end: var(--chart-table-cell-inset-end);
+  }
+
+  .chart-table-iso-range .data-table tbody td.num {
+    padding-inline-end: 4px;
+  }
+
+  .chart-table-iso-range .num .chart-table-label {
+    padding-inline-end: calc(4px - var(--chart-table-cell-inset-end, var(--chart-table-cell-inset)));
+  }
+}
+
+@container (max-width: 280px) {
+  /* Keep the sort and filter buttons side by side when scrollbars reserve space. */
+  .chart-table-iso-range .chart-table-header {
+    --chart-table-action-width: 28px;
+  }
+}
+
+@media (pointer: coarse) {
+  .chart-table {
+    --chart-table-action-width: 32px;
+    --chart-table-action-height: 36px;
   }
 }
 

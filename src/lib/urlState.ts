@@ -5,29 +5,31 @@ import { ACTIVITY_TYPES, CALENDAR_OPENINGS } from '../types/photo';
 import { DEFAULT_VIEW_LABELS, MAX_CHART_VIEWS, selectChartView, validViewLabels } from './chartViews';
 import { canFilterClockResets, createDefaultFilters } from './catalogFilters';
 import { DEVELOP_KPI_KEYS } from './developKpis';
-import { BUILT_IN_DASHBOARDS, isNamedDashboardId } from './dashboards';
+import { BUILT_IN_DASHBOARDS, DASHBOARD_UTILITY_TITLES, isNamedDashboardId } from './dashboards';
 import { EDIT_FEATURE_DEFS } from './editFeatures';
 import { DEFAULT_CALENDAR_BREAKDOWNS, validCalendarPeriod } from './activityCalendar';
 import {
   CHART_TYPES, CROP_METRICS, DEFAULT_EXPLORER_CONFIG, READABLE_DIMENSIONS, METRICS, SORT_ORDERS,
 } from './explorerOptions';
 import {
-  canOrderExplorerSeries, configureExplorer, explorerLimitTarget, SERIES_ORDERS,
+  canOrderExplorerSeries, configureExplorer, defaultExplorerGroupSize, explorerLimitTarget, SERIES_ORDERS,
   DEFAULT_GROUP_SIZE, supportsBreakdown, supportsGroupSize, supportsUnratedExclusion,
   usesSeparateExplorerCategoryLimit, validCalendarBreakdown, validGroupSize, validHeatmapLimit,
 } from './explorerRules';
 import { selectedDevelopTools, validDevelopTool, validDevelopTools } from './developToolSelection';
+import { isDevelopToolUseDimension } from './developToolUseDimensions';
 import {
   DATE_PRESETS, compressYearRuns, createDateFilters, dateBoundsError, hasDateFilter, isDateFilterYear,
   validActivityRange, yearSetFilter,
 } from './dateFilters';
 import { isMedianChoice } from './medianRules';
 import { isActivityMetric, type CullingRate } from './metrics';
+import { supportsExposureAverageRounding, validTableColumns } from './tableColumns';
 
 export const TAB_TITLES = {
   overview: BUILT_IN_DASHBOARDS.overview.title, gear: BUILT_IN_DASHBOARDS.gear.title, travel: BUILT_IN_DASHBOARDS.travel.title,
-  culling: BUILT_IN_DASHBOARDS.culling.title, develop: BUILT_IN_DASHBOARDS.develop.title, explorer: 'Chart Explorer',
-  custom: 'Custom Board', cleanup: 'Cleanup Rules',
+  culling: BUILT_IN_DASHBOARDS.culling.title, develop: BUILT_IN_DASHBOARDS.develop.title,
+  custom: 'Custom Board', ...DASHBOARD_UTILITY_TITLES,
 };
 export type ActiveTab = keyof typeof TAB_TITLES | `board-${string}`;
 
@@ -36,6 +38,7 @@ export type ActiveTab = keyof typeof TAB_TITLES | `board-${string}`;
 const dashboardViews = {
   years: ['overview', 'models', 'brands', 'sensor'],
   activity: ['overview', 'photos', 'days', 'calendar'],
+  completeness: ['overview', 'coverage', 'edit-time'],
   lenses: ['gear', 'camera', 'focal', 'year'],
   focal: ['gear', 'total', 'type', 'pick'],
   compensation: ['gear', 'year', 'program', 'metering'],
@@ -220,6 +223,12 @@ type ExplorerViewPrefix = 'e' | (typeof alternateViewPrefixes)[number];
 function writeExplorerView(q: Writer, c: ExplorerViewConfig, prefix: ExplorerViewPrefix, markUnavailable: boolean) {
   q.set(`${prefix}.type`, c.chartType, DEFAULT_EXPLORER_CONFIG.chartType);
   if (c.chartType === 'gps_clusters') return;
+  if (c.chartType === 'develop-tool-table') {
+    q.set(`${prefix}.x`, c.xDim, DEFAULT_EXPLORER_CONFIG.xDim);
+    if (!c.hideUnknown) q.set(`${prefix}.unk`, '1');
+    if (c.includeLikelyBatches) q.set(`${prefix}.batch`, '1');
+    return;
+  }
   if (c.chartType === 'calendar') {
     q.set(`${prefix}.activity`, c.calendarMetric ?? 'captures', 'captures');
     if (validCalendarPeriod(c.calendarPeriod)) q.set(`${prefix}.period`, c.calendarPeriod);
@@ -250,7 +259,8 @@ function writeExplorerFields(q: Writer, c: ExplorerViewConfig, prefix: ExplorerV
     q.set(`${prefix}.ym`, y);
   }
   if (supportsGroupSize(c) && (c.minGroupSize === undefined || validGroupSize(c.minGroupSize))) {
-    q.set(`${prefix}.min`, String(c.minGroupSize ?? DEFAULT_GROUP_SIZE), String(DEFAULT_GROUP_SIZE));
+    const defaultSize = defaultExplorerGroupSize(c);
+    q.set(`${prefix}.min`, String(c.minGroupSize ?? defaultSize), String(defaultSize));
     if (c.showThreshold) q.set(`${prefix}.showmin`, '1');
   }
   if (c.chartType === 'scatter') {
@@ -275,6 +285,8 @@ function writeExplorerFields(q: Writer, c: ExplorerViewConfig, prefix: ExplorerV
   }
   const metric = linkMetrics.includes(c.metric) ? c.metric : markUnavailable ? unavailableMetric : null;
   q.set(`${prefix}.m`, metric, d.metric);
+  if (validTableColumns(c, c.tableColumns)) q.set(`${prefix}.cols`, c.tableColumns.join(','));
+  if (c.roundExposureAverages === true && supportsExposureAverageRounding(c)) q.set(`${prefix}.round`, '1');
   if (metric === 'develop_actions') {
     const tools = selectedDevelopTools(c);
     if (tools.length === 1) q.set(`${prefix}.tool`, tools[0]);
@@ -568,6 +580,14 @@ function readExplorerView(q: Reader, prefix: ExplorerViewPrefix): ExplorerViewCo
   const c: ExplorerViewConfig = { ...DEFAULT_EXPLORER_CONFIG };
   c.chartType = q.choice(`${prefix}.type`, CHART_TYPES, c.chartType);
   if (c.chartType === 'gps_clusters') return configureExplorer(c);
+  if (c.chartType === 'develop-tool-table') {
+    const dimension = q.choice(`${prefix}.x`, READABLE_DIMENSIONS, c.xDim);
+    if (isDevelopToolUseDimension(dimension)) c.xDim = dimension;
+    else q.warning = true;
+    c.hideUnknown = !q.flag(`${prefix}.unk`);
+    if (q.flag(`${prefix}.batch`)) c.includeLikelyBatches = true;
+    return configureExplorer(c);
+  }
   const colorScale = q.choice(`${prefix}.scale`, c.chartType === 'world_map' ? ['linear', 'log'] : ['linear'], 'adaptive');
   if (colorScale !== 'adaptive') c.colorScale = colorScale;
   if (c.chartType === 'calendar') {
@@ -608,6 +628,15 @@ function readExplorerView(q: Reader, prefix: ExplorerViewPrefix): ExplorerViewCo
   }
   // Preserve the existing explanation for legacy saved charts opened in Explorer.
   c.metric = q.choice(`${prefix}.m`, readableMetrics, c.metric);
+  const columns = q.one(`${prefix}.cols`)?.split(',');
+  if (columns) {
+    if (validTableColumns(c, columns)) c.tableColumns = columns;
+    else q.warning = true;
+  }
+  if (q.flag(`${prefix}.round`)) {
+    if (supportsExposureAverageRounding(c)) c.roundExposureAverages = true;
+    else q.warning = true;
+  }
   if (supportsUnratedExclusion(c)) {
     if (q.flag(`${prefix}.rated`)) c.excludeUnrated = true;
     if (q.flag(`${prefix}.showrated`)) c.showExcludeUnrated = true;
@@ -626,7 +655,7 @@ function readExplorerView(q: Reader, prefix: ExplorerViewPrefix): ExplorerViewCo
     }
   }
   if (supportsGroupSize(c)) {
-    c.minGroupSize = readMinimumGroupSize(q, `${prefix}.min`) ?? DEFAULT_GROUP_SIZE;
+    c.minGroupSize = readMinimumGroupSize(q, `${prefix}.min`) ?? defaultExplorerGroupSize(c);
     if (q.flag(`${prefix}.showmin`)) c.showThreshold = true;
   }
   if (c.chartType === 'scatter') {

@@ -1,7 +1,7 @@
 import { beforeAll, expect, it } from 'vitest';
 import { Field, List, tableFromIPC, tableToIPC, Utf8, vectorFromArray } from 'apache-arrow';
 import type { ExplorerChartConfig } from '../../types/photo';
-import { buildSeriesOption } from '../chartOptions';
+import { buildSeriesOption, formatChartDataSummary } from '../chartOptions';
 import { createPhotoArrowAccumulator } from '../../workers/photoArrow';
 import type { DuckDbEngine } from '../duckdbEngine';
 import { createDefaultFilters } from '../sqlQueryBuilder';
@@ -19,7 +19,10 @@ beforeAll(async () => {
   const encoder = createPhotoArrowAccumulator();
   let id = 1;
   for (const tag of ['Other', 'Other', 'Other', 'A', 'A', 'B']) {
-    encoder.append({ ...photo, id: id++, keywords: [tag], megapixels: tag === 'Other' ? 2 : tag === 'A' ? 0.015 : 0.04 });
+    encoder.append({
+      ...photo, id: id++, keywords: [tag], megapixels: tag === 'Other' ? 2 : tag === 'A' ? 0.015 : 0.04,
+      ...(tag === 'A' && { develop_history_steps: 2, develop_history_seconds_120: 10 }),
+    });
   }
   const readings: [number, number, string[]][] = [
     [1, 100, ['Other', 'Dropped A', 'Dropped B']],
@@ -66,6 +69,21 @@ it('rounds the doughnut remainder after combining the original megapixels', asyn
   ]);
   const legacy = await engine.queryExplorer({ ...pie, pieRemainder: undefined }, filters);
   expect(legacy).toEqual([rows[0]]);
+});
+
+it('omits an entirely unmeasured doughnut remainder and summarizes plotted slices', async () => {
+  const pie = {
+    ...config, chartType: 'pie', breakdownDim: 'none', xDim: 'keyword', metric: 'total_edit_seconds',
+    topN: 2, pieRemainder: true, sortOrder: 'metric_desc',
+  } as const;
+  const rows = await engine.queryExplorer(pie, { ...createDefaultFilters(), yearTo: 2022 });
+  expect(rows).toEqual([
+    { x_val: 'A', series_val: 'Total', row_count: 2, metric_val: 20, eligible_count: 2 },
+    { x_val: 'B', series_val: 'Total', row_count: 1, metric_val: null, eligible_count: 0 },
+  ]);
+  expect(formatChartDataSummary(pie, rows, undefined, undefined, true)).toBe('Top 1 keyword');
+  const option = buildSeriesOption(pie, rows, 'light') as { legend: { data: string[] } };
+  expect(option.legend.data).toEqual(['A']);
 });
 
 it('keeps an older doughnut with a fixed dimension uncapped until it has an explicit X limit', async () => {

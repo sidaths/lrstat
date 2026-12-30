@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { DashboardActionDialog } from './DashboardDestination';
+import { dashboardPages } from '../lib/dashboardRoutes';
 import type { PublicationGuard } from '../lib/snapshotStore';
 import type { WorkspaceImportPreview } from '../lib/useCatalogSession';
 import { STALE_REPLACEMENT, WORKSPACE_BACKUP_FILENAME } from '../lib/workspacePublication';
@@ -26,24 +27,34 @@ function WorkspaceContents({ workspace }: { workspace: WorkspaceConfig }) {
   const rules = Object.values(workspace.cleanupRules).reduce(
     (count, field) => count + field.aliases.length + field.regexes.length + (field.postRegexes?.length ?? 0), 0,
   );
+  const { dashboards, dashboardNavigation: navigation, lensProfiles = [], lensSpecs = [], theme } = workspace;
+  const pages = dashboardPages(dashboards, navigation);
+  const home = pages.find(page => page.id === navigation.home)?.label;
+  const visible = pages.filter(page => !navigation.hidden.includes(page.id));
+  const hidden = pages.filter(page => navigation.hidden.includes(page.id));
   return (
     <>
       <p>{selections.length} saved {selections.length === 1 ? 'filter' : 'filters'}
         {selections.length > 0 && ` · ${selections.map(selection => selection.name).join(', ')}`}</p>
       <p>{rules.toLocaleString()} cleanup {rules === 1 ? 'rule' : 'rules'}</p>
-      {workspace.dashboards.length ? (
+      <p>{lensProfiles.length} lens {lensProfiles.length === 1 ? 'profile' : 'profiles'} · {lensSpecs.length} lens specification {lensSpecs.length === 1 ? 'override' : 'overrides'}</p>
+      {dashboards.length ? (
         <ul>
-          {workspace.dashboards.map(board => (
+          {dashboards.map(board => (
             <li key={board.id}>{board.name} · {board.charts.length} {board.charts.length === 1 ? 'card' : 'cards'}</li>
           ))}
         </ul>
       ) : <p>No saved dashboards</p>}
+      <p><strong>Home</strong> · {home}</p>
+      <p><strong>Navigation order</strong> · {visible.map(page => page.label).join(', ')}
+        {hidden.length > 0 && ` · Hidden: ${hidden.map(page => page.label).join(', ')}`}</p>
+      <p><strong>Theme</strong> · {theme.charAt(0).toUpperCase() + theme.slice(1)}</p>
     </>
   );
 }
 
 export function WorkspaceImportDialog({ request, prepare, replace, onClose, onReplaced }: Props) {
-  const prepareRequest = useRef(prepare);
+  const prepareRequest = useEffectEvent((file: File, guard?: PublicationGuard) => prepare(file, guard));
   const [preview, setPreview] = useState<WorkspaceImportPreview>();
   const [error, setError] = useState('');
   const [stale, setStale] = useState(false);
@@ -59,7 +70,7 @@ export function WorkspaceImportDialog({ request, prepare, replace, onClose, onRe
     // Skip the discarded setup during React's effect replay.
     queueMicrotask(() => {
       if (!active) return;
-      void prepareRequest.current(file, guard).then(
+      void prepareRequest(file, guard).then(
         prepared => { if (active) setPreview(prepared); },
         reason => { if (active) setError(reason instanceof Error ? reason.message : String(reason)); },
       );
@@ -79,7 +90,7 @@ export function WorkspaceImportDialog({ request, prepare, replace, onClose, onRe
   }, [complete]);
 
   async function confirm() {
-    if (!preview || pending.current || stale) return;
+    if (!preview || preview.blocked || pending.current || stale) return;
     pending.current = true;
     setBusy(true);
     setError('');
@@ -116,19 +127,20 @@ export function WorkspaceImportDialog({ request, prepare, replace, onClose, onRe
         <>
           <p><strong>{file.name}</strong></p>
           <p>Workspace files contain settings such as dashboards, saved filters and cleanup rules. Catalog data stays in the open catalog or its .lrstat snapshot.</p>
-          {preview ? (
+          {preview && !preview.blocked ? (
             <>
               <h3>Current workspace</h3>
               <WorkspaceContents workspace={preview.current} />
               <h3>After replacement</h3>
               <WorkspaceContents workspace={preview.next} />
+              {preview.migratedFrom && <p>Saved charts from workspace version {preview.migratedFrom} will be loaded as a dashboard.</p>}
               <p>{preview.current.cleanupRules === preview.next.cleanupRules
                 ? 'The current cleanup rules will be kept.'
                 : 'Cleanup rules will be replaced with the rules in this file.'}</p>
               {preview.temporary && <p>The replacement will apply to this temporary session.</p>}
             </>
-          ) : !error && <p role="status">Checking the workspace file…</p>}
-          {error && <p role="alert">Could not load workspace. {error}</p>}
+          ) : !preview && !error && <p role="status">Checking the workspace file…</p>}
+          {(error || preview?.blocked) && <p role="alert">Could not load workspace. {error || preview?.blocked}</p>}
           {busy && <p role="status">Replacing the workspace…</p>}
           <div className="dashboard-save-actions">
             <button type="button" className="btn" disabled={busy} onClick={onClose}>Cancel</button>
@@ -138,9 +150,8 @@ export function WorkspaceImportDialog({ request, prepare, replace, onClose, onRe
                 Back up current workspace
               </button>
             )}
-            {stale ? (
+            {(stale || preview?.blocked) ? (
               <button type="button" className="btn btn-primary" onClick={() => {
-                prepareRequest.current = prepare;
                 setPreview(undefined);
                 setError('');
                 setStale(false);

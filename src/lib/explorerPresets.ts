@@ -1,13 +1,17 @@
 import { WORLD_PHOTO_COVERAGE, WORLD_PHOTO_MAP } from './mapConfig';
 import { CROP_SCATTER_VIEWS } from './scatterConfig';
 import type { ActivityType, ExplorerChartConfig, ExplorerViewConfig } from '../types/photo';
-import { DEFAULT_EXPLORER_CONFIG, DEVELOP_TOOL_KEYWORDS } from './explorerOptions';
+import {
+  CHART_TYPE_GROUPS, DEFAULT_EXPLORER_CONFIG, DEVELOP_TOOL_KEYWORDS, DEVELOP_TOOL_TABLE_CONFIG, DEVELOP_TOOL_TABLE_TITLE,
+  dimensionLabel,
+} from './explorerOptions';
 import { dashboardViews, selectChartView } from './chartViews';
 import { DEFAULT_GROUP_SIZE } from './explorerRules';
 import { explorerPanelKey } from './urlState';
 import { explorerSubject } from './explorerSubjects';
 import { developToolLabel } from './developToolLabels';
 import { SAVED_DEVELOP_TOOLS } from './savedDevelopTools';
+import { ACTIVITIES, METRIC_DEFINITIONS } from './metrics';
 
 export interface ExplorerPreset {
   label: string;
@@ -80,6 +84,31 @@ const PICKS_BY_HOUR: ExplorerViewConfig = {
   ...PHOTOS_BY_HOUR, metric: 'pick_rate', minGroupSize: DEFAULT_GROUP_SIZE,
 };
 
+const TOP_SHOOTING_DAYS: ExplorerViewConfig = {
+  ...DEFAULT_EXPLORER_CONFIG, chartType: 'hbar', xDim: 'capture_date', breakdownDim: 'none',
+  sortOrder: 'metric_desc', topN: 10,
+};
+
+const KEYWORD_TREEMAP: ExplorerViewConfig = {
+  ...DEFAULT_EXPLORER_CONFIG, chartType: 'treemap', xDim: 'keyword', breakdownDim: 'none',
+  sortOrder: 'metric_desc', topN: 15,
+};
+
+const CAMERA_MODES: ExplorerViewConfig = {
+  ...DEFAULT_EXPLORER_CONFIG, chartType: 'stacked_hbar_100', xDim: 'camera_type',
+  breakdownDim: 'exposure_program', showUnknownBreakdown: true,
+};
+
+const FOCAL_TREND: ExplorerViewConfig = {
+  ...DEFAULT_EXPLORER_CONFIG, chartType: 'line', breakdownDim: 'camera_type',
+  metric: 'avg_focal_length_35mm', median: 'y',
+};
+
+const STORAGE_BY_EXTENSION: ExplorerViewConfig = {
+  ...DEFAULT_EXPLORER_CONFIG, chartType: 'hbar', xDim: 'file_extension', breakdownDim: 'none',
+  metric: 'total_file_size_mb', sortOrder: 'metric_desc', hideUnknown: false,
+};
+
 const EXPORT_RATE_BY_FLAG: ExplorerViewConfig = {
   ...DEFAULT_EXPLORER_CONFIG,
   chartType: 'bar',
@@ -131,6 +160,36 @@ const EXPORTS_BY_YEAR: ExplorerViewConfig = {
 
 const DEVELOP_BY_YEAR: ExplorerViewConfig = { ...EXPORTS_BY_YEAR, metric: 'develop_actions' };
 
+const ANNUAL: ExplorerViewConfig = {
+  ...DEFAULT_EXPLORER_CONFIG, chartType: 'bar', breakdownDim: 'none',
+};
+
+const SHOOT_FLAGS: ExplorerViewConfig = {
+  ...ANNUAL, metric: 'flag_coverage', chartType: 'hbar', xDim: 'shoot_name',
+  sortOrder: 'frequency_desc', minGroupSize: 1,
+};
+
+function gearHistory(xDim: 'lens' | 'camera') {
+  const gear: ExplorerViewConfig = { ...ANNUAL, chartType: 'table', xDim, sortOrder: 'metric_desc' };
+  return dashboardViews([
+    {
+      label: 'Use Dates',
+      config: { ...gear, metric: 'most_recent_use', tableColumns: ['first_use', 'most_recent_use'] },
+    },
+    {
+      label: 'Active Days',
+      config: { ...gear, metric: 'distinct_days', tableColumns: ['distinct_days', 'photos_per_shooting_day'] },
+    },
+    { label: 'Pick Rate', config: { ...gear, metric: 'pick_rate', minGroupSize: 1 } },
+  ]);
+}
+
+const ISO_RANGE: ExplorerViewConfig = {
+  ...ANNUAL, chartType: 'line', metric: 'iso_percentile_range',
+};
+
+const FIRST_EXPORT: ExplorerViewConfig = { ...ANNUAL, metric: 'median_first_export_days' };
+
 export const EXPLORER_PRESETS: readonly ExplorerPreset[] = [
   {
     label: 'Camera Models / Year (100%)',
@@ -139,6 +198,137 @@ export const EXPLORER_PRESETS: readonly ExplorerPreset[] = [
   {
     label: 'Activity Calendar',
     config: { ...DEFAULT_EXPLORER_CONFIG, chartType: 'calendar', breakdownDim: 'none' },
+  },
+  {
+    label: 'Top Shooting Days',
+    keywords: ['capture date', 'daily', 'busiest', 'productive', 'photos', 'flags', 'count'],
+    config: dashboardViews([
+      { label: 'Total', config: TOP_SHOOTING_DAYS },
+      { label: 'Picks', config: { ...TOP_SHOOTING_DAYS, metric: 'pick_count' } },
+      { label: 'Rejects', config: { ...TOP_SHOOTING_DAYS, metric: 'reject_count' } },
+    ]),
+  },
+  {
+    label: 'Shooting Day Averages',
+    keywords: ['productivity', 'per active day', 'volume', 'photos per day', 'picks per day'],
+    config: dashboardViews([
+      { label: 'Picks per Day', config: { ...ANNUAL, metric: 'picks_per_shooting_day' } },
+      { label: 'Volume per Day', config: { ...ANNUAL, metric: 'photos_per_shooting_day' } },
+      { label: 'Active Days', config: { ...ANNUAL, metric: 'distinct_days' } },
+    ]),
+  },
+  {
+    label: 'Flag Coverage',
+    keywords: ['culling', 'flagged', 'picked', 'rejected', 'trip'],
+    config: dashboardViews([
+      { label: 'By Year', config: { ...ANNUAL, metric: 'flag_coverage', minGroupSize: 1 } },
+      { label: 'By Shoot', config: SHOOT_FLAGS },
+      { label: 'Picks Among Flags', config: { ...SHOOT_FLAGS, metric: 'pick_share_of_flags' } },
+      {
+        label: 'Compare Shoots',
+        config: {
+          ...SHOOT_FLAGS, chartType: 'scatter', yMetric: 'pick_share_of_flags', minGroupSize: 2, topN: 20,
+        },
+      },
+    ]),
+  },
+  {
+    label: 'Lens History',
+    keywords: ['gear', 'recent', 'last used', 'recency', 'equipment', 'capture date'],
+    config: gearHistory('lens'),
+  },
+  {
+    label: 'Camera History',
+    keywords: ['gear', 'recent', 'last used', 'recency', 'equipment', 'capture date'],
+    config: gearHistory('camera'),
+  },
+  {
+    label: 'Video Duration',
+    keywords: ['minutes', 'clips', 'footage', 'movies'],
+    config: dashboardViews([
+      {
+        label: 'By Year',
+        config: { ...DEFAULT_EXPLORER_CONFIG, chartType: 'stacked_bar', metric: 'total_video_minutes', hideUnknown: false },
+      },
+      {
+        label: 'By Camera',
+        config: {
+          ...ANNUAL, chartType: 'hbar', metric: 'total_video_minutes', xDim: 'camera',
+          sortOrder: 'metric_desc', hideUnknown: false,
+        },
+      },
+    ]),
+  },
+  {
+    label: 'ISO Percentiles',
+    keywords: ['P10', 'P90', 'median', 'range', 'sensitivity', 'spread'],
+    config: dashboardViews([
+      { label: 'By Hour', config: { ...ISO_RANGE, xDim: 'hour' } },
+      { label: 'By Year', config: ISO_RANGE },
+      { label: 'By Camera', config: { ...ISO_RANGE, chartType: 'table', xDim: 'camera' } },
+    ]),
+  },
+  {
+    label: 'Time to First Recorded Export',
+    keywords: ['turnaround', 'delay', 'capture to export', 'days', 'history', 'first export'],
+    config: dashboardViews([
+      { label: 'By Capture Year', config: FIRST_EXPORT },
+      { label: 'By Shoot', config: { ...FIRST_EXPORT, chartType: 'table', xDim: 'shoot_name', sortOrder: 'frequency_desc' } },
+    ]),
+  },
+  {
+    label: 'Lens Use vs Pick Rate',
+    keywords: ['gear', 'frequency', 'active days', 'keepers'],
+    config: {
+      ...DEFAULT_EXPLORER_CONFIG, chartType: 'scatter', xDim: 'lens', breakdownDim: 'none',
+      metric: 'distinct_days', yMetric: 'pick_rate', sortOrder: 'metric_desc', topN: 20,
+      minGroupSize: DEFAULT_GROUP_SIZE, showThreshold: true,
+    },
+  },
+  {
+    label: 'Shoot, Edit and Export',
+    keywords: ['workflow', 'rhythm', 'weekday', 'time of day'],
+    config: dashboardViews([
+      { label: 'Captures (camera)', config: DAY_HOUR_HEATMAP },
+      { label: 'Edits (UTC)', config: { ...DAY_HOUR_HEATMAP, metric: 'develop_actions' } },
+      { label: 'Exports (UTC)', config: { ...DAY_HOUR_HEATMAP, metric: 'export_events' } },
+    ]),
+  },
+  {
+    label: 'Top Keywords',
+    keywords: ['tags', 'subjects', 'topics'],
+    config: dashboardViews([
+      { label: 'Total', config: KEYWORD_TREEMAP },
+      { label: 'Picks', config: { ...KEYWORD_TREEMAP, metric: 'pick_count' } },
+    ]),
+  },
+  {
+    label: 'Modes by Camera Type',
+    keywords: ['manual', 'priority', 'spot', 'shooting modes'],
+    config: dashboardViews([
+      { label: 'Exposure Program', config: CAMERA_MODES },
+      { label: 'Metering Mode', config: { ...CAMERA_MODES, breakdownDim: 'metering_mode' } },
+    ]),
+  },
+  {
+    label: 'Focal Length over Time',
+    keywords: ['actual', 'equivalent', 'trend', 'median'],
+    config: dashboardViews([
+      { label: '35mm Equivalent', config: FOCAL_TREND },
+      { label: 'Actual', config: { ...FOCAL_TREND, metric: 'avg_focal_length' } },
+    ]),
+  },
+  {
+    label: 'Recorded Storage',
+    keywords: ['disk', 'space', 'size', 'format', 'bytes'],
+    config: dashboardViews([
+      { label: 'By Extension', config: STORAGE_BY_EXTENSION },
+      { label: 'By Camera', config: { ...STORAGE_BY_EXTENSION, xDim: 'camera' } },
+      {
+        label: 'By Year',
+        config: { ...STORAGE_BY_EXTENSION, chartType: 'bar', xDim: 'year', sortOrder: 'dim_asc' },
+      },
+    ]),
   },
   {
     label: 'Exports by Year',
@@ -181,6 +371,11 @@ export const EXPLORER_PRESETS: readonly ExplorerPreset[] = [
     label: 'Develop Tools by Edit Year',
     config: { ...DEVELOP_BY_YEAR, chartType: 'stacked_bar', breakdownDim: 'develop_tool' },
     keywords: DEVELOP_TOOL_KEYWORDS,
+  },
+  {
+    label: DEVELOP_TOOL_TABLE_TITLE,
+    config: DEVELOP_TOOL_TABLE_CONFIG,
+    keywords: ['table', 'history', 'share', 'coverage', 'batches', 'editing habits'],
   },
   {
     label: 'Develop Actions by Weekday and Hour',
@@ -824,11 +1019,22 @@ export const EXPLORER_PRESETS: readonly ExplorerPreset[] = [
   },
 ];
 
-const featuredCaptures = [
-  'Camera Models / Year (100%)', 'Activity Calendar', 'Saved Develop Tools', 'Saved Mask Types',
-  'Shooting Rhythm', 'Develop Intensity by Flag',
+const featuredPresetLabels = [
+  'Camera Models / Year (100%)', 'Top Shooting Days', 'Shooting Day Averages', 'Activity Calendar',
+  'Develop Actions by Edit Year', 'Exports by Year', 'Photo Locations', 'Shoot, Edit and Export',
+  'Lens Use vs Pick Rate', 'Saved Develop Tools',
 ];
-const cachedSessionPresets = new Map<ActivityType, readonly ExplorerPreset[]>();
+let sessionPresets: readonly ExplorerPreset[] | undefined;
+
+export const STARTING_EXPLORER_CONFIGS = {
+  captures: DEFAULT_EXPLORER_CONFIG,
+  develop: DEVELOP_BY_YEAR,
+  exports: EXPORTS_BY_YEAR,
+} satisfies Record<ActivityType, ExplorerChartConfig>;
+
+const chartTypeLabel = new Map(CHART_TYPE_GROUPS.flatMap(group => group.options.map(
+  ({ value, label }) => [value, label] as const,
+)));
 
 /**
  * Returns a shuffled copy of `items` using Fisher-Yates without mutating input.
@@ -846,34 +1052,47 @@ export function shufflePresets<T>(
 }
 
 /**
- * Feature common starting points first. Rotate the rest of Captures across
- * sessions while keeping each subject's order stable during the session.
+ * Feature examples across subjects and styles. Rotate the other presets
+ * between sessions and spread multi-view examples across the pages.
  */
-export function getSessionExplorerPresets(subject: ActivityType): readonly ExplorerPreset[] {
-  const cached = cachedSessionPresets.get(subject);
-  if (cached) return cached;
-
-  const matching = EXPLORER_PRESETS.flatMap(preset => {
-    const { config } = preset;
-    if (explorerSubject(config) === subject) return [preset];
-    // Keep every view of a mixed preset and open it on a view of this subject.
-    for (const index of config.viewSwitch?.labels.keys() ?? []) {
-      const view = selectChartView(config, index);
-      if (explorerSubject(view) === subject) return [{ ...preset, config: view }];
-    }
-    return [];
-  });
-  if (subject !== 'captures') {
-    cachedSessionPresets.set(subject, matching);
-    return matching;
-  }
-  const featured = featuredCaptures.map(label => matching.find(preset => preset.label === label)!);
-  const remaining = matching.filter(preset => !featured.includes(preset));
+export function getSessionExplorerPresets(): readonly ExplorerPreset[] {
+  if (sessionPresets) return sessionPresets;
+  const featured = featuredPresetLabels.map(label => EXPLORER_PRESETS.find(preset => preset.label === label)!);
+  const remaining = EXPLORER_PRESETS.filter(preset => !featured.includes(preset));
   const presets = [...featured, ...shufflePresets(remaining.filter(preset => !preset.config.viewSwitch))];
   const examples = shufflePresets(remaining.filter(preset => preset.config.viewSwitch));
-  examples.forEach((preset, index) => presets.splice((index + 1) * PRESETS_PER_PAGE, 0, preset));
-  cachedSessionPresets.set(subject, presets);
-  return presets;
+  // As the gallery grows, one example per page leaves a run of multi-view
+  // presets at the end. Distribute them through the full shuffled list.
+  examples.forEach((preset, index) => {
+    const position = Math.floor(index * remaining.length / examples.length);
+    presets.splice(featured.length + position, 0, preset);
+  });
+  sessionPresets = presets;
+  return sessionPresets;
+}
+
+export function explorerPresetConfig({ config }: ExplorerPreset, subject: ActivityType): ExplorerChartConfig {
+  if (explorerSubject(config) === subject) return config;
+  // Prefer a view of the current subject when the preset has one.
+  for (const index of config.viewSwitch?.labels.keys() ?? []) {
+    const view = selectChartView(config, index);
+    if (explorerSubject(view) === subject) return view;
+  }
+  return config;
+}
+
+function viewSearchLabels(view: ExplorerViewConfig) {
+  const labels = [chartTypeLabel.get(view.chartType), ACTIVITIES[explorerSubject(view)].shortLabel];
+  // Calendar has its own activity picker. Other charts retain unused
+  // settings such as the heatmap's second dimension when changing type.
+  if (view.chartType === 'calendar') return labels;
+  if (view.chartType === 'develop-tool-table') return [...labels, dimensionLabel(view.xDim, view.metric)];
+  const metrics = view.chartType === 'table' ? view.tableColumns ?? [view.metric] : [view.metric];
+  labels.push(...metrics.map(metric => METRIC_DEFINITIONS[metric].label), dimensionLabel(view.xDim, view.metric));
+  if (view.chartType === 'scatter' && view.yMetric) labels.push(METRIC_DEFINITIONS[view.yMetric].label);
+  if (view.chartType === 'heatmap') labels.push(dimensionLabel(view.yDim, view.metric));
+  if (view.breakdownDim !== 'none') labels.push(dimensionLabel(view.breakdownDim, view.metric));
+  return labels;
 }
 
 export function filterExplorerPresets(
@@ -884,9 +1103,11 @@ export function filterExplorerPresets(
   const terms = text.split(/\s+/);
   const tools = recordedTools?.map(developToolLabel).join(' ');
   return presets.filter(({ label, config, keywords }) => {
+    const views = [config, ...(config.viewSwitch?.alternates ?? [])];
     const names = [
       label, ...(config.viewSwitch?.labels ?? []), ...(keywords ?? []),
-      config.breakdownDim === 'develop_tool' ? tools : '',
+      ...views.flatMap(viewSearchLabels),
+      views.some(view => view.breakdownDim === 'develop_tool') ? tools : '',
     ].join(' ').toLowerCase();
     return terms.every(term => names.includes(term));
   });

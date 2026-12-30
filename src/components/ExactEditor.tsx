@@ -35,7 +35,7 @@ function Comparison({ before, after, field, multiple }: {
     {multiple && <strong>{[before.raw, lensScope(before), items(before.count)].filter(Boolean).join(' · ')}</strong>}
     {field === 'lens' && before.lens?.choice && <small>
       {before.lens.choice.unresolved ? 'Kept unresolved' : before.lens.choice.model
-        ? 'Snapshot decision keeps the model' : 'Snapshot decision keeps the brand'}
+        ? 'Lens decision keeps the model' : 'Lens decision keeps the brand'}
     </small>}
     {fields.map(([label, from, to]) =>
       (from !== to || label === 'Name' || label === 'Brand' || label === 'Crop factor') &&
@@ -168,11 +168,11 @@ export function ExactEditor({ field, rules, decisions, values, row, selectionFil
         {existing && <p className="card-subtitle">
           {existing.enabled ? 'Updates the existing rule' : 'Re-enables and updates the disabled rule'} for {existing.to}.
         </p>}
-        {field === 'lens' && <p className="card-subtitle">Includes every camera with this match. Snapshot decisions keep their assigned fields.</p>}
-        {field === 'country' && <p className="card-subtitle">Use a map country name to keep its shading. GPS coordinates stay unchanged.</p>}
+        {field === 'lens' && <p className="card-subtitle">Includes every camera with this match. Lens decisions keep their assigned fields.</p>}
+        {field === 'country' && <p className="card-subtitle">Recognized names shade their map region automatically. GPS coordinates stay unchanged.</p>}
         {field === 'lensBrand' && <p className="card-subtitle">
           {rules.lensBrand.postRegexes?.some(rx => rx.enabled) && 'Final formatting runs after this mapping. '}
-          Snapshot decisions keep their assigned brands.
+          Lens decisions keep their assigned brands.
         </p>}
       </div>}
       <label>{labels.label}

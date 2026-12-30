@@ -78,6 +78,7 @@ it('formats derived brands in order with DuckDB captures and preserves scoped br
     { value: 'Nikon Optics', count: 1 }, { value: 'Zeiss Optics', count: 1 },
   ]));
   expect(facets.lensBrands.some(brand => brand.value === 'Invented brand')).toBe(false);
+  expect(engine.filterSearchTerms.lensBrands.has('Unknown')).toBe(false);
 });
 
 it('previews and saves chart labels using the final brand across all groups', async () => {
@@ -104,6 +105,7 @@ it('previews and saves chart labels using the final brand across all groups', as
   await engine.applyCleanupRules(draft.rules, decisions);
   const saved = await queryReviewValues(engine, 'lensBrand', draft.rules, decisions);
   expect(saved.filter(row => row.raw === travel)).toEqual(draft.changes.map(({ after }) => after));
+  expect(engine.filterSearchTerms.lensBrands.get('Optics')).toContain('Unified Optics');
   expect(await engine.queryFilterCount({ ...createDefaultFilters(), lenses: [travel], lensBrands: ['Optics'] })).toBe(2);
 
   const names = await queryReviewValues(engine, 'lens', draft.rules, decisions);

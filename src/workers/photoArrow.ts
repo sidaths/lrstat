@@ -120,6 +120,17 @@ const builders = {
     })),
     nullValues: [null],
   }),
+  nullableDevelopEditYears: () => makeBuilder({
+    type: new List(Field.new({
+      name: 'item',
+      type: new Struct([
+        Field.new({ name: 'edit_year', type: new Int32(), nullable: false }),
+        Field.new({ name: 'seconds', type: new Float64(), nullable: false }),
+      ]),
+      nullable: false,
+    })),
+    nullValues: [null],
+  }),
 };
 
 export function createPhotoArrowAccumulator(hasLastExportTimestamp = true) {

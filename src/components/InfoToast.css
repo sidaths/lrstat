@@ -21,6 +21,10 @@
   line-height: 1.4;
 }
 
+.app-shell:has(.filter-surface[data-docked='true']) > .info-toast {
+  inset-block-start: calc(var(--pinned-filter-height, 0px) + 8px);
+}
+
 @media (max-width: 640px) {
   .info-toast {
     --info-toast-inset: calc(48px + max(env(safe-area-inset-left), env(safe-area-inset-right)));

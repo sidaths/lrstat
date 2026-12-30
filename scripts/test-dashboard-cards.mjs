@@ -1,3 +1,4 @@
+import { chartMinimum, chartViews, chooseChartView, clickChartAction, setChartMinimum, waitForChartPng } from './browser/chart-toolbar.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { after, before, test } from 'node:test';
@@ -64,50 +65,113 @@ async function openBoard(page, id) {
 }
 
 async function assertThresholdSize(floor, chartSwitch) {
-  const dimensions = await floor.evaluate(select => {
-    const pill = select.closest('label');
-    const label = pill.firstElementChild.getBoundingClientRect();
-    const field = select.getBoundingClientRect();
-    const arrow = select.nextElementSibling.getBoundingClientRect();
-    const style = getComputedStyle(select);
+  await floor.waitFor();
+  const dimensions = await floor.evaluate(button => {
+    const label = button.querySelector('.chart-picker-label > [aria-hidden=false]');
+    const arrow = button.querySelector('svg');
+    const field = button.getBoundingClientRect();
+    const text = label.getBoundingClientRect();
+    const artwork = arrow.getBoundingClientRect();
     const center = rect => rect.top + rect.height / 2;
-    const text = document.createElement('canvas').getContext('2d');
-    text.font = style.font;
-    const longestOption = Math.max(...Array.from(select.options, option => text.measureText(option.text).width));
     return {
-      height: pill.getBoundingClientRect().height,
-      fieldHeight: field.height,
-      centered: [label, arrow].every(rect => Math.abs(center(rect) - center(field)) < 1),
-      textFits: field.left + parseFloat(style.paddingLeft) + longestOption < arrow.left && arrow.right < field.right,
-      balancedPadding: style.paddingTop === style.paddingBottom,
+      height: field.height,
+      centered: [text, artwork].every(rect => Math.abs(center(rect) - center(field)) < 1),
+      textFits: label.scrollWidth <= label.clientWidth + 1 && text.right <= artwork.left,
     };
   });
-  assert.equal(dimensions.height, (await chartSwitch.boundingBox()).height);
-  assert.equal(dimensions.fieldHeight, (await chartSwitch.getByRole('button').first().boundingBox()).height);
-  assert.ok(dimensions.centered, 'the label and chevron are vertically centered with the threshold select');
-  assert.ok(dimensions.balancedPadding, 'the selected text has equal vertical padding');
-  assert.ok(dimensions.textFits, 'threshold options fit before the chevron');
+  const views = await chartSwitch.boundingBox();
+  assert.ok(views && Math.abs(dimensions.height - views.height) <= 8, 'Minimum and view controls have comparable heights');
+  assert.ok(dimensions.centered, 'The label and chevron are vertically centered');
+  assert.ok(dimensions.textFits, 'The minimum label fits before the chevron');
+}
+
+const readMinimum = async scope => {
+  const floor = chartMinimum(scope);
+  await floor.waitFor();
+  return (await floor.getAttribute('aria-label')).split(', ').at(-1);
+};
+const titledCard = (page, title) => page.locator('section.card').filter({ has: heading(page, title) });
+
+for (const width of [1320, 320]) {
+  test(`Culling keeps lens counts inline and long tooltips reachable at ${width}px`, async t => {
+    const page = await start(t, 'culling?sample=1', { viewport: { width, height: 844 }, locale: 'en-US' });
+    const lens = 'Fujinon 23mm f/2';
+    const card = titledCard(page, 'Pick Rate by Lens');
+    const plot = card.locator('.chart-host');
+    await plot.locator('canvas').first().waitFor();
+    await waitForChartPng(card);
+    await plot.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    const tip = plot.locator('.chart-axis-tooltip');
+    const [x, y] = await plot.evaluate(async (host, label) => {
+      const { echarts } = await import('/src/lib/echartsCore.ts');
+      return echarts.getInstanceByDom(host).convertToPixel({ seriesIndex: 0 }, [20, label]);
+    }, lens);
+    const inspect = async () => {
+      const box = await plot.boundingBox();
+      const point = [Math.round(box.x + x), Math.round(box.y + y)];
+      await page.mouse.move(...point);
+      await tip.getByText(lens, { exact: true }).waitFor();
+      return point;
+    };
+
+    await inspect();
+    await tip.getByText('24.74% (144 of 582 photos)', { exact: true }).waitFor();
+    assert.equal(await tip.getByText(/^20\d\d$/).count(), 8);
+    assert.ok(await tip.evaluate(el => el.getBoundingClientRect().right <= innerWidth &&
+      [el, ...el.querySelectorAll('[data-tooltip-series]')].every(item =>
+        item.scrollHeight <= item.clientHeight + 1 && item.scrollWidth <= item.clientWidth + 1)));
+    const note = tip.getByText('10 of 582 picked', { exact: true });
+    assert.ok(await note.evaluate(el => {
+      const value = el.parentElement;
+      return value.innerText === '10 of 582 picked 1.72%' && Number(getComputedStyle(el).opacity) < 1 &&
+        value.offsetHeight <= parseFloat(getComputedStyle(value).lineHeight) + 1;
+    }));
+
+    // Scroll part of the same chart behind the pinned bar so the years
+    // now need to scroll while the heading and total stay in view.
+    await page.mouse.move(1, 1);
+    await tip.waitFor({ state: 'hidden' });
+    await plot.evaluate(el => scrollBy({ top: el.getBoundingClientRect().top + 60, behavior: 'instant' }));
+    const [startX, startY] = await inspect();
+    const list = tip.getByRole('region', { name: 'Series values' });
+    const box = await list.boundingBox();
+    const pageTop = await page.evaluate(() => scrollY);
+    // Approach a pixel at a time. A jump can land even in a moving tooltip.
+    const dx = box.x + box.width / 2 - startX;
+    const dy = box.y + box.height / 2 - startY;
+    const distance = Math.max(Math.abs(dx), Math.abs(dy));
+    await page.mouse.move(startX + 8 * dx / distance, startY + 8 * dy / distance, { steps: 8 });
+    assert.ok(await tip.evaluate(el => el.matches(':hover')));
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 16 });
+    assert.ok(await list.evaluate(el => el.matches(':hover') && el.scrollTop > 0));
+    await page.mouse.wheel(0, -500);
+    await page.waitForFunction(el => el.scrollTop === 0, await list.elementHandle());
+    assert.equal(await page.evaluate(() => scrollY), pageTop);
+    assert.ok(await tip.getByText(lens, { exact: true }).isVisible());
+  });
 }
 
 test('Culling rate floors carry into Explorer, exports, and saved cards', async t => {
   const page = await start(t, 'culling?sample=1', {
     emptyBoard: true, viewport: { width: 390, height: 844 }, locale: 'en-US',
   });
-  const cameraFloor = page.getByLabel('Camera Model threshold', { exact: true });
-  const lensFloor = page.getByLabel('Lens threshold', { exact: true });
-  assert.equal(await cameraFloor.inputValue(), '50');
-  assert.equal(await lensFloor.inputValue(), '50');
-  await cameraFloor.selectOption({ label: 'None' });
+  const camera = titledCard(page, 'Pick Rate by Camera Model');
+  const lens = titledCard(page, 'Pick Rate by Lens');
+  const cameraFloor = () => readMinimum(camera);
+  const lensFloor = () => readMinimum(lens);
+  assert.equal(await cameraFloor(), '50+');
+  assert.equal(await lensFloor(), '50+');
+  await setChartMinimum(camera, 'None');
   await page.waitForURL('**/#/culling?sample=1&v.cam.min=1');
   await page.reload();
-  assert.equal(await cameraFloor.inputValue(), '1');
-  await cameraFloor.selectOption('100');
+  assert.equal(await cameraFloor(), 'None');
+  await setChartMinimum(camera, '100+');
   await page.waitForURL('**/#/culling?sample=1&v.cam.min=100');
   await page.reload();
-  assert.equal(await cameraFloor.inputValue(), '100');
-  assert.equal(await lensFloor.inputValue(), '50');
+  assert.equal(await cameraFloor(), '100+');
+  assert.equal(await lensFloor(), '50+');
 
-  await button(page, 'Open Pick Rate by Camera Model in Chart Explorer').click();
+  await clickChartAction(camera, 'Open Pick Rate by Camera Model in Chart Explorer');
   const chartLink = new URLSearchParams(new URL(page.url()).hash.split('?')[1]);
   assert.equal(chartLink.get('e.type'), 'stacked_hbar');
   assert.equal(chartLink.get('e.by'), 'year');
@@ -115,7 +179,7 @@ test('Culling rate floors carry into Explorer, exports, and saved cards', async 
   assert.equal(chartLink.get('e.xtop'), '15');
   const floor = page.getByLabel('Threshold', { exact: true });
   assert.equal(await floor.inputValue(), '100');
-  await button(page, 'Show underlying data table').click();
+  await clickChartAction(page.locator('.explorer-preview'), 'Show underlying data table');
   const table = page.getByRole('region', { name: 'Underlying data' }).getByRole('table');
   await table.getByRole('row').nth(1).waitFor();
   const csvButton = button(page.locator('section.card').filter({ has: table }), 'Download underlying data as CSV');
@@ -145,7 +209,7 @@ test('Culling rate floors carry into Explorer, exports, and saved cards', async 
       config.chartType === 'stacked_hbar' && config.breakdownDim === 'year'));
   await openBoard(page, 'custom');
   await page.getByText(/At least 100 observations per group/).waitFor();
-  await button(page, 'Open Camera groups with 100 observations in Chart Explorer').click();
+  await clickChartAction(titledCard(page, 'Camera groups with 100 observations'), 'Open Camera groups with 100 observations in Chart Explorer');
   assert.equal(await floor.inputValue(), '100');
   await floor.selectOption('1');
   await page.waitForURL(url => url.hash.startsWith('#/explorer?') && new URLSearchParams(url.hash.split('?')[1]).get('e.min') === '1');
@@ -167,36 +231,36 @@ test('Explorer can expose population controls on individual views and save chang
   const sidebar = page.getByRole('complementary', { name: 'Chart configuration' });
   const floor = scope => scope.getByRole('combobox', { name: 'Threshold', exact: true });
   const rated = scope => scope.getByRole('checkbox', { name: 'Exc. Unrated', exact: true });
-  const switchTo = (scope, label) => button(scope.getByRole('group', { name: 'Chart view' }), label).click();
+  const switchTo = chooseChartView;
 
   assert.equal(await floor(sidebar).inputValue(), '1000000');
-  assert.equal(await floor(preview).count(), 0);
+  assert.equal(await chartMinimum(preview).count(), 0);
   await sidebar.getByRole('checkbox', { name: 'Show Threshold on chart' }).check();
   await preview.getByText('No matching groups with at least 1,000,000 observations', { exact: true }).waitFor();
   assert.equal(params().get('e.showmin'), '1');
   assert.equal(await floor(sidebar).count(), 0);
-  await assertThresholdSize(floor(preview), preview.getByRole('group', { name: 'Chart view' }));
+  await assertThresholdSize(chartMinimum(preview), chartViews(preview));
   if (process.env.LRSTAT_THRESHOLD_SCREENSHOTS) {
     await preview.locator('.card-header').screenshot({ path: process.env.LRSTAT_THRESHOLD_SCREENSHOTS + '/phone-empty-threshold.png' });
   }
-  await floor(preview).selectOption({ label: 'None' });
+  await setChartMinimum(preview, 'None');
   await page.waitForURL(url => new URLSearchParams(url.hash.split('?')[1]).get('e.min') === '1');
   await page.reload();
   await preview.locator('.chart-host canvas').first().waitFor();
-  assert.equal(await floor(preview).inputValue(), '1');
-  await button(preview, 'Show underlying data table').click();
+  assert.equal(await readMinimum(preview), 'None');
+  await clickChartAction(preview, 'Show underlying data table');
   const rateRows = preview.locator('tbody tr');
   await rateRows.first().waitFor();
   const allGroups = await rateRows.count();
-  await floor(preview).selectOption('50');
+  await setChartMinimum(preview, '50+');
   await page.waitForFunction(previous => {
     const count = document.querySelectorAll('.explorer-preview tbody tr').length;
     return count > 0 && count < previous;
   }, allGroups);
-  const rateHeader = preview.locator('.card-header').filter({ has: floor(page) });
+  const rateHeader = preview.locator('.card-header').filter({ has: chartMinimum(page) });
   await rateHeader.getByText(/At least 50 observations per group/).waitFor();
   if (process.env.LRSTAT_THRESHOLD_SCREENSHOTS) {
-    const rateCard = preview.locator('section.card').filter({ has: floor(page) });
+    const rateCard = preview.locator('section.card').filter({ has: chartMinimum(page) });
     await rateCard.locator('.chart-host canvas').first().waitFor();
     await rateCard.screenshot({ path: process.env.LRSTAT_THRESHOLD_SCREENSHOTS + '/phone-threshold.png' });
   }
@@ -237,26 +301,26 @@ test('Explorer can expose population controls on individual views and save chang
   await rated(card).and(page.locator(':not(:checked)')).waitFor();
   await card.getByText('Unrated', { exact: true }).waitFor();
   await switchTo(card, 'Rate');
-  assert.equal(await floor(card).inputValue(), '50');
-  await assertThresholdSize(floor(card), card.getByRole('group', { name: 'Chart view' }));
+  assert.equal(await readMinimum(card), '50+');
+  await assertThresholdSize(chartMinimum(card), chartViews(card));
   await page.setViewportSize({ width: 390, height: 844 });
-  await assertThresholdSize(floor(card), card.getByRole('group', { name: 'Chart view' }));
+  await assertThresholdSize(chartMinimum(card), chartViews(card));
   await page.setViewportSize({ width: 1440, height: 900 });
-  await floor(card).selectOption('100');
+  await setChartMinimum(card, '100+');
   await card.getByText(/At least 100 observations per group/).waitFor();
   await switchTo(card, 'Ratings');
   await rated(card).and(page.locator(':not(:checked)')).waitFor();
   await switchTo(card, 'Rate');
-  assert.equal(await floor(card).inputValue(), '100');
-  await button(card, 'Open Curation comparison in Chart Explorer').click();
-  assert.equal(await floor(preview).inputValue(), '100');
+  assert.equal(await readMinimum(card), '100+');
+  await clickChartAction(card, 'Open Curation comparison in Chart Explorer');
+  assert.equal(await readMinimum(preview), '100+');
   await sidebar.getByRole('checkbox', { name: 'Show Threshold on chart' }).uncheck();
   assert.equal(await floor(sidebar).inputValue(), '100');
   await button(save, 'Update card').click();
   await save.getByRole('status').filter({ hasText: 'Updated' }).waitFor();
   await openBoard(page, 'custom');
   await card.getByText(/At least 100 observations per group/).waitFor();
-  assert.equal(await floor(card).count(), 0);
+  assert.equal(await chartMinimum(card).count(), 0);
 });
 
 test('changing a saved chart control rejects a concurrent edit to that chart', async t => {
@@ -268,11 +332,12 @@ test('changing a saved chart control rejects a concurrent edit to that chart', a
   await openBoard(page, 'custom');
   const otherTab = await page.context().newPage();
   await openBoard(otherTab, 'custom');
-  const floor = page.getByRole('combobox', { name: 'Threshold', exact: true });
+  const card = titledCard(page, 'Pick rate threshold');
+  const floor = chartMinimum(card);
   await button(page, 'Edit layout').click();
   await floor.focus();
   await holdWorkspaceLock(page, async () => {
-    await floor.selectOption('100');
+    await setChartMinimum(card, '100+');
     await floor.and(page.locator(':disabled')).waitFor();
     await button(page, 'Switch Pick rate threshold width').and(page.locator(':disabled')).waitFor();
     await otherTab.evaluate(() => {
@@ -286,11 +351,11 @@ test('changing a saved chart control rejects a concurrent edit to that chart', a
   await floor.and(page.locator(':enabled:focus')).waitFor();
   assert.equal((await dashboard(page, 'custom')).charts[0].config.minGroupSize, 10);
   await page.reload();
-  assert.equal(await floor.inputValue(), '10');
+  assert.equal(await readMinimum(card), '10+');
   const edit = button(page, 'Edit layout');
   await floor.focus();
   await holdWorkspaceLock(page, async () => {
-    await floor.selectOption('100');
+    await setChartMinimum(card, '100+');
     await floor.and(page.locator(':disabled')).waitFor();
     await edit.focus();
   });
@@ -305,12 +370,11 @@ test('Overview and Culling share Ratings Distribution without changing the globa
   const ratings = page.locator('section.card').filter({ has: heading(page, title) });
   const toggle = ratings.getByRole('checkbox', { name: 'Exc. Unrated', exact: true });
   const summary = page.getByRole('region', { name: 'Catalog Summary KPIs' });
-  const completePlot = button(ratings, 'Save Ratings Distribution screenshot as PNG').and(page.locator(':enabled'));
   const overviewUrl = '**/#/overview?sample=1';
   const ratedUrl = '**/#/overview?sample=1&v.rated=1';
   const waitForToggle = (toggle, checked) => toggle.and(page.locator(checked ? ':checked' : ':not(:checked)')).waitFor();
   const barCounts = async excluded => {
-    await completePlot.waitFor();
+    await waitForChartPng(ratings);
     // Resolve the import before polling. A promise is truthy even if it
     // resolves to false, so an async predicate can finish too early.
     const core = await page.evaluateHandle(() => import('/src/lib/echartsCore.ts'));
@@ -387,15 +451,15 @@ test('Overview and Culling share Ratings Distribution without changing the globa
   await page.waitForURL(cullingRatedUrl);
   assert.deepEqual(await barCounts(true), stars);
 
-  await button(ratings, 'Add Ratings Distribution to dashboard').click();
+  await clickChartAction(ratings, 'Add Ratings Distribution to dashboard');
   const dialog = page.getByRole('dialog', { name: 'Add to dashboard' });
   await button(dialog, 'Add card').click();
   await dialog.waitFor({ state: 'hidden' });
   assert.equal((await dashboard(page, 'custom')).charts[0].config.excludeUnrated, true);
-  await button(ratings, 'Open Ratings Distribution in Chart Explorer').click();
+  await clickChartAction(ratings, 'Open Ratings Distribution in Chart Explorer');
   const explorerToggle = page.getByRole('checkbox', { name: 'Exc. Unrated', exact: true });
   await waitForToggle(explorerToggle, true);
-  await button(page, 'Show underlying data table').click();
+  await clickChartAction(page.locator('.explorer-preview'), 'Show underlying data table');
   const table = page.getByRole('region', { name: 'Underlying data' }).getByRole('table');
   await table.getByRole('row').nth(stars.length).waitFor();
   assert.equal(await table.getByText('Unrated', { exact: true }).count(), 0);
@@ -418,9 +482,8 @@ test('Ratings Distribution draws every rating label on narrow and third-width ch
   const card = page.locator('section.card').filter({ has: heading(page, title) });
   const ratings = ['Unrated', '1★', '2★', '3★', '4★', '5★'];
   const charts = await page.evaluateHandle(async () => (await import('/src/lib/echartsCore.ts')).echarts);
-  const renderedPlot = button(card, `Save ${title} screenshot as PNG`).and(page.locator(':enabled'));
   async function checkLabels() {
-    await renderedPlot.waitFor();
+    await waitForChartPng(card);
     const el = await card.locator('.chart-host').elementHandle();
     const ready = await page.waitForFunction(({ el, charts, ratings }) => {
       const chart = charts.getInstanceByDom(el);
@@ -446,7 +509,7 @@ test('Ratings Distribution draws every rating label on narrow and third-width ch
   await page.setViewportSize({ width: 390, height: 844 });
   await checkLabels();
 
-  await button(card, `Open ${title} in Chart Explorer`).click();
+  await clickChartAction(card, `Open ${title} in Chart Explorer`);
   const save = page.getByRole('region', { name: 'Save to Dashboard' });
   await button(save, 'Saved card width').click();
   await page.getByRole('option', { name: '1/3 Width', exact: true }).click();
@@ -536,7 +599,7 @@ test('Explorer creates a destination and updates or copies a saved card', async 
   const original = (await dashboard(page, id)).charts[0];
   assert.equal(original.width, 'two_thirds');
   assert.equal(original.height, 'full');
-  await button(page, 'Open Camera mix in Chart Explorer').click();
+  await clickChartAction(titledCard(page, 'Camera mix'), 'Open Camera mix in Chart Explorer');
   await save.getByLabel('Card title', { exact: true }).fill('Camera mix 2025');
   await button(save, 'Update card').click();
   await save.getByText('Updated "Camera mix 2025" on Shooting rhythm', { exact: true }).waitFor();
@@ -558,19 +621,22 @@ test('Explorer creates a destination and updates or copies a saved card', async 
 
 test('Built-in add and layout actions fit a phone and preserve the source card on copy', async t => {
   const page = await start(t, 'overview?sample=1', { viewport: { width: 320, height: 760 }, hasTouch: true });
-  await button(page.getByRole('group', { name: 'Yearly breakdown' }), 'Brands').click();
-  await button(page.getByRole('group', { name: 'Chart scale' }), '100%').click();
-  const shortcut = page.getByRole('button', { name: /Add .+ per Year by Camera Brand to dashboard/ });
-  await shortcut.waitFor();
-  const original = (await shortcut.getAttribute('aria-label')).slice(4, -' to dashboard'.length);
+  await chooseChartView(titledCard(page, 'Shots per Year by Camera Model'), 'Brands');
+  const original = 'Shots per Year by Camera Brand';
+  const chart = titledCard(page, original);
+  await button(chart.getByRole('group', { name: 'Chart scale' }), '100%').click();
+  const action = `Add ${original} to dashboard`;
+  const caret = button(chart, 'Chart actions');
+  const shortcut = chart.getByRole('menuitem', { name: action, exact: true });
   const add = page.getByRole('dialog', { name: 'Add to dashboard' });
-  await shortcut.focus();
+  await caret.press('Enter');
   await shortcut.press('Enter');
   await add.waitFor();
   await page.keyboard.press('Escape');
   await add.waitFor({ state: 'hidden' });
-  await shortcut.and(page.locator(':focus')).waitFor();
+  await caret.and(page.locator(':focus')).waitFor();
   // A WebKit mouse click can invoke a button without moving focus to it.
+  await caret.click();
   await shortcut.evaluate(el => {
     document.activeElement.blur();
     el.click();
@@ -578,8 +644,8 @@ test('Built-in add and layout actions fit a phone and preserve the source card o
   await add.waitFor();
   await page.keyboard.press('Escape');
   await add.waitFor({ state: 'hidden' });
-  await shortcut.and(page.locator(':focus')).waitFor();
-  await shortcut.click();
+  await caret.and(page.locator(':focus')).waitFor();
+  await clickChartAction(chart, action);
   const title = add.getByLabel('Card title', { exact: true });
   const create = button(add, 'Create dashboard…');
   const manager = dashboardManager(page);
@@ -615,7 +681,7 @@ test('Built-in add and layout actions fit a phone and preserve the source card o
   await heading(page, 'Built-in chart').waitFor();
   const [download] = await Promise.all([
     page.waitForEvent('download'),
-    button(page, 'Save Built-in chart screenshot as PNG').click(),
+    clickChartAction(titledCard(page, 'Built-in chart'), 'Save Built-in chart screenshot as PNG'),
   ]);
   assert.deepEqual((await readFile(await download.path())).subarray(0, 8),
     Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
@@ -632,7 +698,11 @@ test('Built-in add and layout actions fit a phone and preserve the source card o
   await heading(page, 'Travel season').waitFor();
   const tools = page.getByRole('group', { name: 'Layout for Travel season' });
   await button(tools, 'Move or copy').click();
-  await button(page.getByRole('dialog', { name: 'Move or copy card' }), 'Copy card').click();
+  const transfer = page.getByRole('dialog', { name: 'Move or copy card' });
+  await button(transfer, 'Cancel').click();
+  await button(tools, 'Move or copy').and(page.locator(':focus')).waitFor();
+  await button(tools, 'Move or copy').click();
+  await button(transfer, 'Copy card').click();
   await page.getByText('Card copied', { exact: true }).waitFor();
   const source = (await dashboard(page, id)).charts[0];
   assert.equal(source.config.chartType, 'stacked_bar_100');
@@ -752,19 +822,35 @@ test('a stale Explorer edit preserves the draft after another tab publishes a ca
   await save.getByText('Saved "Shared source" to Shared dashboard', { exact: true }).waitFor();
   const boardId = await save.getByLabel('Dashboard', { exact: true }).inputValue();
   await openBoard(page, boardId);
-  await button(page, 'Open Shared source in Chart Explorer').click();
+  await clickChartAction(titledCard(page, 'Shared source'), 'Open Shared source in Chart Explorer');
+  assert.equal(await title.inputValue(), 'Shared source');
   await title.fill('Unsaved first draft');
   const draftHash = new URL(page.url()).hash;
+  const publication = await page.evaluateHandle(boardId => {
+    const state = { received: false };
+    function observe(event) {
+      if (event.key !== 'lrstat.workspace.v1' || !event.newValue) return;
+      const board = JSON.parse(event.newValue).dashboards?.find(item => item.id === boardId);
+      if (board?.charts[0]?.title !== 'Saved by another tab') return;
+      state.received = true;
+      window.removeEventListener('storage', observe);
+    }
+    window.addEventListener('storage', observe);
+    return state;
+  }, boardId);
 
   const other = await page.context().newPage();
   await openBoard(other, boardId);
-  await button(other, 'Open Shared source in Chart Explorer').click();
+  await clickChartAction(titledCard(other, 'Shared source'), 'Open Shared source in Chart Explorer');
   await other.getByLabel('Card title', { exact: true }).fill('Saved by another tab');
   await button(other, 'Update card').click();
   await other.getByText('Updated "Saved by another tab" on Shared dashboard', { exact: true }).waitFor();
 
-  // Wait until the first tab has received the new card via the storage event.
-  await title.and(save.getByPlaceholder('Saved by another tab', { exact: true })).waitFor();
+  // The first tab keeps its edit receipt and draft after receiving the write.
+  await page.waitForFunction(state => state.received, publication);
+  await publication.dispose();
+  assert.equal(await title.inputValue(), 'Unsaved first draft');
+  assert.equal(await page.evaluate(() => history.state.explorerSource.card.title), 'Shared source');
   await button(save, 'Update card').click();
   await save.getByRole('alert').filter({ hasText: 'Couldn’t save the card' }).waitFor();
   assert.equal(await title.inputValue(), 'Unsaved first draft');
@@ -834,11 +920,18 @@ test('a fullscreen chart can create a dashboard and save to an existing dashboar
   await page.keyboard.press('Escape');
   await expand.and(page.locator(':focus')).waitFor();
   await confirmation.waitFor({ state: 'detached', timeout: 2000 });
-  await openBoard(page, board.id);
+
+  await expand.click();
+  await shortcut.click();
+  await titleInput.fill('Third fullscreen card');
+  await button(add, 'Add card').click();
+  await add.waitFor({ state: 'hidden' });
+  await full.getByRole('link', { name: board.name, exact: true }).click();
+  await full.waitFor({ state: 'hidden' });
   await heading(page, 'First fullscreen card').waitFor();
   await heading(page, 'Second fullscreen card').waitFor();
   assert.deepEqual((await dashboard(page, board.id)).charts.map(chart => chart.title),
-    ['First fullscreen card', 'Second fullscreen card']);
+    ['First fullscreen card', 'Second fullscreen card', 'Third fullscreen card']);
 });
 
 test('an empty dashboard opens Explorer with that dashboard selected', async t => {
@@ -895,7 +988,7 @@ test('a delayed in-place update advances the same card session without clearing 
   const boardId = await save.getByLabel('Dashboard', { exact: true }).inputValue();
   await button(save, 'Open dashboard').click();
   await heading(page, 'My board').waitFor();
-  await button(page, 'Open My chart in Chart Explorer').click();
+  await clickChartAction(titledCard(page, 'My chart'), 'Open My chart in Chart Explorer');
   await changeType('Line');
   await holdWorkspaceLock(page, async () => {
     await button(save, 'Update card').click();
@@ -1015,7 +1108,7 @@ test('Explorer remembers its own saved card on older history entries after reloa
   await button(save, 'Save').click();
   await save.getByText('Saved "History chart" to Custom Board', { exact: true }).waitFor();
   await button(save, 'Open dashboard').click();
-  await button(page, 'Open History chart in Chart Explorer').click();
+  await clickChartAction(titledCard(page, 'History chart'), 'Open History chart in Chart Explorer');
   const type = button(page, 'Chart Type');
   for (const label of ['Line', 'Area']) {
     await type.click();
@@ -1049,7 +1142,7 @@ test('Explorer remembers its own saved card on older history entries after reloa
   // the Bar version we committed in this editor session.
   const other = await page.context().newPage();
   await openBoard(other, 'custom');
-  await button(other, 'Open History chart in Chart Explorer').click();
+  await clickChartAction(titledCard(other, 'History chart'), 'Open History chart in Chart Explorer');
   await other.getByLabel('Card title').fill('Another tab’s version');
   await button(other, 'Update card').click();
   await other.getByText('Updated "Another tab’s version" on Custom Board', { exact: true }).waitFor();
@@ -1077,7 +1170,8 @@ test('visited Explorer history retains the save receipt when session storage is 
   await button(save, 'Save').click();
   await save.getByText('Saved "Visited history" to Custom Board', { exact: true }).waitFor();
   await button(save, 'Open dashboard').click();
-  await button(page, 'Open Visited history in Chart Explorer').click();
+  await clickChartAction(titledCard(page, 'Visited history'), 'Open Visited history in Chart Explorer');
+  assert.equal(await save.getByLabel('Card title').inputValue(), 'Visited history');
   const type = button(page, 'Chart Type');
   await type.click();
   await page.getByRole('option', { name: 'Line', exact: true }).click();
@@ -1091,6 +1185,94 @@ test('visited Explorer history retains the save receipt when session storage is 
   await button(save, 'Update card').click();
   await save.getByText('Updated "Visited history" on Custom Board', { exact: true }).waitFor();
   assert.equal((await dashboard(page, 'custom')).charts[0].config.chartType, 'bar');
+});
+
+test('Explorer restores untouched card fields across entries in one edit session', async t => {
+  const page = await start(t, 'explorer?sample=1&e.type=bar', { emptyBoard: true });
+  const save = page.getByRole('region', { name: 'Save to Dashboard' });
+  await save.getByLabel('Card title').fill('Earlier title');
+  await button(save, 'Save').click();
+  await save.getByText('Saved "Earlier title" to Custom Board', { exact: true }).waitFor();
+  await button(save, 'Open dashboard').click();
+  await clickChartAction(titledCard(page, 'Earlier title'), 'Open Earlier title in Chart Explorer');
+  const type = button(page, 'Chart Type');
+  await type.click();
+  await page.getByRole('option', { name: 'Line', exact: true }).click();
+  const source = await page.evaluate(() => {
+    const entry = history.state;
+    const source = entry.explorerSource;
+    history.replaceState({
+      ...entry,
+      explorerSource: {
+        ...source, saveSequence: 1,
+        card: { ...source.card, title: 'Later title', width: 'full', height: 'full', fixedFilterKey: 'y=2023' },
+      },
+    }, '', location.href);
+    return source.sessionId;
+  });
+
+  const title = save.getByLabel('Card title');
+  const width = button(save, 'Saved card width');
+  const height = button(save, 'Saved card height');
+  await page.goBack();
+  const first = { title: await title.inputValue(), width: await width.innerText(), height: await height.innerText() };
+  assert.equal(first.title, 'Earlier title');
+  await page.goForward();
+  assert.equal(await page.evaluate(() => history.state.explorerSource.sessionId), source);
+  assert.equal(await title.inputValue(), 'Later title');
+  assert.notEqual(await width.innerText(), first.width);
+  assert.notEqual(await height.innerText(), first.height);
+  await save.locator('summary').getByText('Fixed · Dates: 2023', { exact: true }).waitFor();
+  await page.goBack();
+  assert.deepEqual(
+    { title: await title.inputValue(), width: await width.innerText(), height: await height.innerText() },
+    first,
+  );
+  await save.locator('summary').getByText('Follow global filters', { exact: true }).waitFor();
+});
+
+test('Explorer retains layout and filter edits made while a card update waits', async t => {
+  const page = await start(t, 'explorer?sample=1&e.type=bar&y=2020', { emptyBoard: true });
+  const save = page.getByRole('region', { name: 'Save to Dashboard' });
+  await save.getByLabel('Card title').fill('Layout draft');
+  await button(save, 'Save').click();
+  await button(save, 'Open dashboard').click();
+  await clickChartAction(titledCard(page, 'Layout draft'), 'Open Layout draft in Chart Explorer');
+
+  const width = button(save, 'Saved card width');
+  const height = button(save, 'Saved card height');
+  const size = async (control, name) => {
+    await control.click();
+    await page.getByRole('option', { name, exact: true }).click();
+  };
+  const summary = save.locator('.card-filter-settings summary');
+  const dates = save.getByRole('checkbox', { name: /Dates.*2020/ });
+  await size(width, 'Full Width');
+  await size(height, 'Full Height');
+  await summary.click();
+  await dates.check();
+  const update = button(save, 'Update card');
+  await holdWorkspaceLock(page, async () => {
+    await update.click();
+    await update.and(page.locator(':disabled')).waitFor();
+    await size(width, '1/2 Width');
+    await size(height, '1/2 Height');
+    await dates.uncheck();
+  });
+
+  const notice = save.getByText('Updated "Layout draft" on Custom Board', { exact: true });
+  await notice.waitFor();
+  let [stored] = (await dashboard(page, 'custom')).charts;
+  assert.deepEqual([stored.width, stored.height, stored.fixedFilterKey], ['full', 'full', 'y=2020']);
+  assert.equal(await width.innerText(), '1/2 Width');
+  assert.equal(await height.innerText(), '1/2 Height');
+  assert.equal(await dates.isChecked(), false);
+
+  await update.click();
+  await page.waitForFunction(() => {
+    const [card] = JSON.parse(localStorage.getItem('lrstat.workspace.v1')).dashboards[0].charts;
+    return card.width === 'half' && card.height === 'half' && card.fixedFilterKey === undefined;
+  });
 });
 
 test('fixed camera cards keep separate populations while following the global year', async t => {

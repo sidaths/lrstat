@@ -66,7 +66,7 @@ it('filters sizes by explicit units and keeps bare numbers in MB', () => {
   expect(matches('1500')).toEqual([1500]);
   expect(matches('1 B')).toEqual([0.000001]);
   expect(matches('—')).toEqual([null]);
-  for (const invalid of ['1 GB/s', '1 MiB', '1 TB or 1=1']) {
+  for (const invalid of ['MB', '> MB', '1 GB/s', '1 MiB', '1 TB or 1=1']) {
     expect(parseChartNumber(invalid, 'MB')).toBeUndefined();
   }
 });
@@ -88,5 +88,28 @@ it('matches the displayed duration to the tenth and keeps comparisons and sortin
   expect(matches('0.5')).toEqual([0.44999999999999996]);
   expect(matches('—')).toEqual([null]);
   expect(parseChartNumber('>= 1h 5m', 's')).toEqual({ operator: '>=', value: 3900 });
+  expect(parseChartNumber('> 1,000m 1,200.25s', 's')).toEqual({ operator: '>', value: 61_200.25 });
+  for (const invalid of ['1.5h', '1h s', 'h', '1m 2h', '1m > 2s']) {
+    expect(parseChartNumber(invalid, 's')).toBeUndefined();
+  }
   expect(parseChartNumber('1m 29.3s', 'MB')).toBeUndefined();
+});
+
+it('matches displayed video minutes without rounding the raw comparison boundaries', () => {
+  const justBelow = 3.51 / 60;
+  const atBoundary = 0.0585;
+  const duration = 823.8 / 60;
+  const rows = [0.058, justBelow, atBoundary, duration, null];
+  const columns: ChartColumn<number | null>[] = [{
+    id: 'duration', label: 'Video Duration', numeric: true, unit: 'min', value: minutes => minutes,
+  }];
+  const matches = (filter: string) => selectChartTableRows(rows, columns, {
+    filters: { duration: filter }, sort: { column: 'duration', direction: 'descending' },
+  });
+  expect(matches('0.058')).toEqual([justBelow, 0.058]);
+  expect(matches('=0.059')).toEqual([atBoundary]);
+  expect(matches('13.73')).toEqual([duration]);
+  expect(matches('<13.73')).toContain(duration);
+  expect(matches('=0.0585')).toEqual([atBoundary]);
+  expect(matches('—')).toEqual([null]);
 });

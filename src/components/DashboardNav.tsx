@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { ChevronDown } from 'lucide-react';
 import type { DashboardPage } from '../lib/dashboardRoutes';
+import { DASHBOARD_MANAGER_TITLE } from '../lib/dashboards';
 import type { ActiveTab } from '../lib/urlState';
 import { DashboardIcon } from './DashboardIcon';
 import './DashboardNav.css';
@@ -13,9 +14,26 @@ interface Props {
   onOpenDashboardManager: () => void;
 }
 
-const managerAction = { label: 'Dashboards', icon: 'layout-grid' };
+const managerAction = { label: DASHBOARD_MANAGER_TITLE, icon: 'layout-grid' };
 const pointerTolerance = 2;
 const repeatedLabelMax = 76;
+const repeatedLabelMin = 42;
+
+function tailIndex(count: number, activeIndex: number) {
+  return count > 0 && activeIndex >= count ? activeIndex : count - 1;
+}
+
+function repeatedDashboardIds(pages: readonly DashboardPage[], count: number, activeIndex: number) {
+  const last = pages[tailIndex(count, activeIndex)];
+  const directPages = [...pages.slice(0, Math.max(0, count - 1)), ...(last ? [last] : [])];
+  const icons = new Map<string, number>();
+  if (count === pages.length) icons.set(managerAction.icon, 1);
+  for (const page of directPages) icons.set(page.icon, (icons.get(page.icon) ?? 0) + 1);
+  // The current page is already labelled. Reserve space for the custom
+  // boards whose icons would otherwise look like another visible control.
+  return new Set(directPages.filter(page => page.board && page !== pages[activeIndex] && (icons.get(page.icon) ?? 0) > 1)
+    .map(page => page.id));
+}
 
 function headerContentBounds(header: HTMLElement, style = getComputedStyle(header)) {
   const { left, right } = header.getBoundingClientRect();
@@ -41,8 +59,6 @@ function tabContent(item: Pick<DashboardPage, 'icon' | 'label'>, overflowed = fa
 export function DashboardNav({
   pages, activeTab, tabHref, onSelectTab, onOpenDashboardManager,
 }: Props) {
-  const repeatedIcons = new Set(pages.filter(page =>
-    page.board && pages.some(other => other !== page && other.icon === page.icon)).map(page => page.icon));
   const nav = useRef<HTMLElement>(null);
   const sizingRow = useRef<HTMLDivElement>(null);
   const tail = useRef<HTMLDivElement>(null);
@@ -55,12 +71,14 @@ export function DashboardNav({
   const measuredWidth = useRef(-1);
   const labelWidths = useRef(new Map<string, number>());
   const labelLimit = useRef(0);
+  const repeatedLabelLimit = useRef(0);
   const panelId = useId();
   const [limit, setLimit] = useState(0);
   const [open, setOpen] = useState(false);
   const visible = pages.slice(0, limit);
   const activeIndex = pages.findIndex(item => item.id === activeTab);
-  const lastIndex = limit > 0 && activeIndex >= limit ? activeIndex : limit - 1;
+  const lastIndex = tailIndex(limit, activeIndex);
+  const repeatedIds = repeatedDashboardIds(pages, limit, activeIndex);
   const last = pages[lastIndex];
   const remaining = pages.filter((_, index) => index >= limit - 1 && index !== lastIndex);
   const firstOverflowId = remaining[0]?.id;
@@ -68,7 +86,7 @@ export function DashboardNav({
   function widthForLabel(control: HTMLElement) {
     const key = control.dataset.dashboardTab ?? managerAction.label;
     const maximum = nav.current?.dataset.repeatedLabels === 'true' && control.hasAttribute('data-repeated-icon')
-      ? repeatedLabelMax : labelLimit.current;
+      ? repeatedLabelLimit.current : labelLimit.current;
     return Math.min(maximum, labelWidths.current.get(key) ?? 0);
   }
 
@@ -192,11 +210,21 @@ export function DashboardNav({
       const cap = Math.max(0, Math.min(widestLabel, available - iconsWidth(minimumCount)));
       const count = iconsWidth(pages.length) + cap <= available ? pages.length :
         Math.max(minimumCount, Math.floor((available + gap - chevronWidth - cap) / tabWidth));
-      const repeatedWidth = pages.reduce((width, page) =>
-        width + (page.board && repeatedIcons.has(page.icon) ? Math.min(repeatedLabelMax, widths.get(page.id) ?? 0) : 0), 0);
-      container.dataset.repeatedLabels = String(count === pages.length && iconsWidth(count) + cap + repeatedWidth <= available);
+      const duplicates = repeatedDashboardIds(pages, count, activeIndex);
+      const remainingSpace = Math.max(0, available - iconsWidth(count));
+      // Budget for persistent labels without shrinking the current label or
+      // moving another dashboard into overflow when the current page changes.
+      const activeWidth = Math.min(cap, widths.get(activeTab) ?? 0);
+      const reservedForExpansion = Math.max(Math.min(72, cap), activeWidth);
+      const perDuplicate = duplicates.size
+        ? Math.max(0, Math.floor((remainingSpace - reservedForExpansion) / duplicates.size)) : 0;
+      repeatedLabelLimit.current = Math.min(repeatedLabelMax, perDuplicate);
+      const repeatedWidth = duplicates.size && repeatedLabelLimit.current >= repeatedLabelMin
+        ? Array.from(duplicates).reduce((width, id) => width + Math.min(repeatedLabelLimit.current, widths.get(id) ?? 0), 0)
+        : 0;
+      container.dataset.repeatedLabels = String(repeatedWidth > 0);
       labelWidths.current = widths;
-      labelLimit.current = cap;
+      labelLimit.current = Math.min(cap, remainingSpace - repeatedWidth);
       sizeLabels();
       positionPanel();
       if (count === lastLimit) return;
@@ -222,7 +250,7 @@ export function DashboardNav({
       observer.disconnect();
       cancelAnimationFrame(frame);
     };
-  }, [pages]);
+  }, [pages, activeIndex, activeTab]);
 
   useLayoutEffect(() => {
     sizeLabels();
@@ -304,7 +332,7 @@ export function DashboardNav({
         href={tabHref(item.id)}
         className={overflowed ? 'header-menu-item' : 'nav-tab'}
         data-dashboard-tab={item.id}
-        data-repeated-icon={!overflowed && item.board && repeatedIcons.has(item.icon) ? '' : undefined}
+        data-repeated-icon={!overflowed && repeatedIds.has(item.id) ? '' : undefined}
         aria-label={item.board ? item.label : item.title}
         title={item.board ? item.label : item.title}
         aria-current={activeTab === item.id ? 'page' : undefined}

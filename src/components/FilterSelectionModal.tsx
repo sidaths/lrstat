@@ -1,40 +1,26 @@
-import { useEffect, useId, useRef, type PointerEvent, type ReactNode, type RefObject } from 'react';
+import { useId, type KeyboardEventHandler, type ReactNode, type RefObject } from 'react';
 import { X } from 'lucide-react';
+import { useModalDialog } from '../lib/useModalDialog';
 
 interface Props {
   dialog: RefObject<HTMLDialogElement | null>;
   title: string;
   className: string;
   onClose: () => void;
+  onKeyDown?: KeyboardEventHandler<HTMLDialogElement>;
   busy?: boolean;
   children: ReactNode;
 }
 
-function outside(event: PointerEvent<HTMLDialogElement>) {
-  const { left, right, top, bottom } = event.currentTarget.getBoundingClientRect();
-  return event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom;
-}
-
-export function FilterSelectionModal({ dialog, title, className, onClose, children, busy = false }: Props) {
+export function FilterSelectionModal({ dialog, title, className, onClose, onKeyDown, children, busy = false }: Props) {
   const titleId = useId();
-  const pressedOutside = useRef(false);
-
-  useEffect(() => {
-    const el = dialog.current!;
-    if (!el.open) el.showModal();
-    if (busy) return;
-    const close = () => el.close();
-    window.addEventListener('popstate', close);
-    return () => window.removeEventListener('popstate', close);
-  }, [busy, dialog]);
+  useModalDialog(dialog, true, !busy);
 
   return (
     <dialog ref={dialog} className={`import-dialog filter-selection-dialog ${className}`} aria-labelledby={titleId}
       {...({ closedby: busy ? 'none' : 'any' } as Record<string, string>)}
-      onClose={onClose}
-      onCancel={event => { if (busy) event.preventDefault(); }}
-      onPointerDown={event => { pressedOutside.current = !('closedBy' in HTMLDialogElement.prototype) && outside(event); }}
-      onPointerUp={event => { if (!busy && pressedOutside.current && outside(event)) event.currentTarget.close(); }}>
+      onClose={onClose} onKeyDown={onKeyDown}
+      onCancel={event => { if (busy) event.preventDefault(); }}>
       <div className="dialog-body">
         <div className="dialog-header">
           <h1 id={titleId}>{title}</h1>

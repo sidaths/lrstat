@@ -1,3 +1,4 @@
+import { chartCard, clickChartAction } from './browser/chart-toolbar.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -639,7 +640,7 @@ test('a cold link to Explorer loads the calendar renderer and exports its chart'
   await calendar.locator('.activity-calendar-days button strong').first().waitFor();
   const [png] = await Promise.all([
     page.waitForEvent('download'),
-    calendar.getByRole('button', { name: 'Save Activity Calendar screenshot as PNG' }).click(),
+    clickChartAction(calendar, 'Save Activity Calendar screenshot as PNG'),
   ]);
   assert.equal(png.suggestedFilename(), 'lrstat-calendar-captures-2024-12.png');
   assert.ok((await readFile(await png.path())).length > 5000);
@@ -695,7 +696,7 @@ test('both welcome maps share a small atlas and leave detailed geometry for Trav
   assert.ok([...paths].some(path => path.includes('countries-10m')));
   const [png] = await Promise.all([
     page.waitForEvent('download'),
-    button('Save World Photo Coverage screenshot as PNG').click(),
+    clickChartAction(chartCard(page, 'World Photo Coverage'), 'Save World Photo Coverage screenshot as PNG'),
   ]);
   assert.ok((await readFile(await png.path())).length > 5000);
   assert.deepEqual(blocked, []);

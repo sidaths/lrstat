@@ -6,7 +6,7 @@ import { CleanupRuleEditor } from './CleanupRuleEditor';
 import type { RuleDraft } from '../lib/cleanupRuleDraft';
 import type { CleanupNeeds } from '../lib/cleanupNeeds';
 import { reviewLabels, reviewReasons } from './reviewLabels';
-import { decisionsFor } from '../lib/catalogSources';
+import { lensProfileFor } from '../lib/lensProfiles';
 import { LensReview, type LensReviewProps } from './LensReview';
 import { createDefaultCleanupRules, modifiedCleanupFields } from '../lib/defaultCleanupRules';
 import type { CleanupEdit, CleanupReceipt } from '../lib/useCatalogSession';
@@ -22,6 +22,7 @@ const categoryTitles: Record<CleanupField, string> = {
 };
 
 type RuleSection = keyof FieldCleanupRules | 'reset';
+type RuleDrafts = Partial<Record<keyof FieldCleanupRules, RuleDraft>>;
 
 function ResetCleanupRules({ fields, disabled, reset }: {
   fields: CleanupField[]; disabled: boolean; reset: () => void;
@@ -41,7 +42,7 @@ function ResetCleanupRules({ fields, disabled, reset }: {
           This restores the default rules for all catalogs in this workspace.
           You will lose your changes to <strong>{fields.map(f => categoryTitles[f]).join(', ')}</strong>.
         </p>
-        <p>Snapshot lens decisions and custom lens specifications stay in place. You cannot undo this reset.</p>
+        <p>Saved lens decisions and custom lens specifications stay in place. You cannot undo this reset.</p>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
           <button type="button" className="btn" onClick={() => dialog.current?.close()}>Cancel</button>
           <button type="button" className="btn btn-danger-ghost" disabled={disabled}
@@ -68,9 +69,14 @@ interface CleanupManagerViewProps {
 
 export function CleanupManagerView(props: CleanupManagerViewProps) {
   const categoryToFocus = useRef<CleanupField | null>(null);
-  // Traversal can change fields without a click. Keep unfinished aliases
-  // and regexes scoped to their original field.
-  return <CleanupFieldEditor key={props.field} {...props} categoryToFocus={categoryToFocus} />;
+  const [drafts, setDrafts] = useState<Partial<Record<CleanupField, RuleDrafts>>>({});
+  const { field } = props;
+  // Remount the category's editors and review state, but keep new rules
+  // in their original field and section when the user returns.
+  return <CleanupFieldEditor key={field} {...props} categoryToFocus={categoryToFocus}
+    drafts={drafts[field]} setDraft={(section, value) => setDrafts(previous => ({
+      ...previous, [field]: { ...previous[field], [section]: value },
+    }))} clearDrafts={() => setDrafts({})} />;
 }
 
 function CleanupFieldEditor({
@@ -86,14 +92,21 @@ function CleanupFieldEditor({
   cleanupReceipt,
   reverseCleanupEdit,
   categoryToFocus,
-}: CleanupManagerViewProps & { categoryToFocus: RefObject<CleanupField | null> }) {
-  const [drafts, setDrafts] = useState<Partial<Record<keyof FieldCleanupRules, RuleDraft>>>({});
+  drafts,
+  setDraft,
+  clearDrafts,
+}: CleanupManagerViewProps & {
+  categoryToFocus: RefObject<CleanupField | null>;
+  drafts?: RuleDrafts;
+  setDraft: (section: keyof FieldCleanupRules, value: RuleDraft) => void;
+  clearDrafts: () => void;
+}) {
   const [resetError, setResetError] = useState('');
   const [applying, setApplying] = useState(false);
   const selectedCategory = useRef<HTMLButtonElement>(null);
   const modified = useMemo(() => modifiedCleanupFields(rules), [rules]);
-  const decisions = useMemo(() => decisionsFor(lensReview.snapshotId, lensReview.profiles),
-    [lensReview.snapshotId, lensReview.profiles]);
+  const decisions = useMemo(() => lensProfileFor(lensReview.profiles, lensReview.snapshotId, lensReview.catalogId)?.decisions ?? [],
+    [lensReview.snapshotId, lensReview.catalogId, lensReview.profiles]);
 
   useLayoutEffect(() => {
     // The keyed editor remounts on a category change. Keep Tab anchored to
@@ -111,6 +124,7 @@ function CleanupFieldEditor({
       // A normalized no-op must leave the user's last Undo intact.
       if (next === rules) return true;
       await onChangeRules(next, section !== 'reset' ? { field, kind: section } : undefined);
+      if (section === 'reset') clearDrafts();
       return true;
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
@@ -124,8 +138,8 @@ function CleanupFieldEditor({
   function editor(section: keyof FieldCleanupRules, highlightId?: string) {
     return <CleanupRuleEditor key={section} section={section} field={field} rules={rules}
       revision={cleanupVersion} title={categoryTitles[field]} highlightId={highlightId}
-      adding={drafts[section] ?? { from: '', to: '' }}
-      setAdding={value => setDrafts(previous => ({ ...previous, [section]: value }))}
+      adding={drafts?.[section] ?? { from: '', to: '' }}
+      setAdding={value => setDraft(section, value)}
       busy={applying} apply={(build, fail) => applyRules(section, build, fail)} />;
   }
 
@@ -147,7 +161,9 @@ function CleanupFieldEditor({
       <section className="card cleanup-categories">
         <PanelHeader
           title="EXIF, Brand &amp; Location Cleanup Rules"
-          subtitle="Rules apply to all catalogs. Lens decisions override them in one snapshot."
+          subtitle={lensReview.catalogId
+            ? 'Rules apply to all catalogs. Lens decisions carry over when you reimport this catalog.'
+            : 'Rules apply to all catalogs. Lens decisions override them in one snapshot.'}
           cornerActions={<ResetCleanupRules fields={modified} disabled={applying}
             reset={() => void applyRules('reset', createDefaultCleanupRules, setResetError)} />}
         />

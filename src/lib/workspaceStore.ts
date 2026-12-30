@@ -23,13 +23,15 @@ import { createDefaultCleanupRules, normalizeCleanupRules } from './defaultClean
 import { CHART_TYPES, READABLE_DIMENSIONS, SORT_ORDERS } from './explorerOptions';
 import { validDevelopTool, validDevelopTools } from './developToolSelection';
 import {
-  normalizeExplorerView, SERIES_ORDERS, supportsGroupSize, validCalendarBreakdown, validGroupSize, validHeatmapLimit,
+  chartIssue, normalizeExplorerView, SERIES_ORDERS, supportsGroupSize, validCalendarBreakdown, validGroupSize, validHeatmapLimit,
 } from './explorerRules';
 import { normalizeLensSpecOverrides } from './lensSpecOverrides';
+import { compactLensProfiles } from './compactLensProfiles';
 import { normalizeLensProfiles } from './lensProfiles';
 import { isMedianChoice } from './medianRules';
 import { parseThemePreference, WORKSPACE_STORAGE_KEY } from './theme';
 import { filterKey, readSelectionFilters } from './urlState';
+import { supportsExposureAverageRounding, validTableColumns } from './tableColumns';
 
 // This schema changed independently of board preferences.
 export const CLEANUP_RULES_VERSION = 4;
@@ -90,6 +92,20 @@ function validStoredCalendarBreakdowns(value: unknown): boolean {
 function readView(raw: unknown, mode: 'restore' | 'import'): ExplorerViewConfig | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const { calendarBreakdown: legacyBreakdown, ...config } = raw as ExplorerViewConfig & { calendarBreakdown?: unknown };
+  const toolTable = config.chartType === 'develop-tool-table';
+  if (config.includeLikelyBatches !== undefined && (!toolTable || config.includeLikelyBatches !== true)) {
+    if (mode === 'import') return null;
+    delete config.includeLikelyBatches;
+  }
+  if (config.tableColumns !== undefined && !validTableColumns(config, config.tableColumns)) {
+    if (mode === 'import') return null;
+    delete config.tableColumns;
+  }
+  if (config.roundExposureAverages !== undefined &&
+      (config.roundExposureAverages !== true || !supportsExposureAverageRounding(config))) {
+    if (mode === 'import') return null;
+    delete config.roundExposureAverages;
+  }
   if (config.colorScale !== undefined && config.colorScale !== 'adaptive' && config.colorScale !== 'linear' &&
       !(config.chartType === 'world_map' && config.colorScale === 'log')) {
     if (mode === 'import') return null;
@@ -143,10 +159,12 @@ function readView(raw: unknown, mode: 'restore' | 'import'): ExplorerViewConfig 
     && (config.topPercentile === undefined || Number.isFinite(config.topPercentile))
     && (config.xTopN === undefined || Number.isFinite(config.xTopN))
     && (config.xTopMode === undefined || config.xTopMode === 'count' || config.xTopMode === 'percentile')
-    && (config.xTopPercentile === undefined || Number.isFinite(config.xTopPercentile));
+    && (config.xTopPercentile === undefined || Number.isFinite(config.xTopPercentile))
+    && (!toolTable || mode === 'restore' || !chartIssue(config));
   // Older saved charts omitted a threshold when no floor applied.
   if (valid && supportsGroupSize(config)) config.minGroupSize ??= 1;
-  return valid ? config : null;
+  if (!valid) return null;
+  return toolTable ? normalizeExplorerView(config) : config;
 }
 
 function readChartConfig(chart: SavedChart, mode: 'restore' | 'import'): ExplorerChartConfig | null {
@@ -337,7 +355,7 @@ export function restoreWorkspace(parsed: StoredWorkspace): WorkspaceConfig {
   return {
     version: WORKSPACE_VERSION,
     theme: parseThemePreference(parsed.theme, 'system'),
-    lensProfiles: normalizeLensProfiles(parsed.lensProfiles, 'restore'),
+    lensProfiles: compactLensProfiles(normalizeLensProfiles(parsed.lensProfiles, 'restore')),
     lensSpecs: normalizeLensSpecOverrides(parsed.lensSpecs, 'restore'),
     cleanupRules:
       sourceVersion < CLEANUP_RULES_VERSION
@@ -360,8 +378,8 @@ export function loadWorkspace(): WorkspaceConfig {
 
 // Imports must be validated before normalization. A missing section
 // keeps current settings, whereas a malformed one rejects the whole edit.
-export function parseWorkspaceImport(json: string, current: WorkspaceConfig): WorkspaceConfig {
-  const parsed = parseWorkspaceJson(json);
+export function parseWorkspaceImport(input: string | StoredWorkspace, current: WorkspaceConfig): WorkspaceConfig {
+  const parsed = typeof input === 'string' ? parseWorkspaceJson(input) : input;
   const version = workspaceSourceVersion(parsed);
   if (parsed.cleanupRules !== undefined) {
     if (version < CLEANUP_RULES_VERSION) throw new Error('Unsupported cleanup rules version.');
@@ -387,7 +405,7 @@ export function parseWorkspaceImport(json: string, current: WorkspaceConfig): Wo
     ...current,
     version: WORKSPACE_VERSION,
     lensProfiles: parsed.lensProfiles === undefined
-      ? current.lensProfiles : normalizeLensProfiles(parsed.lensProfiles),
+      ? current.lensProfiles : compactLensProfiles(normalizeLensProfiles(parsed.lensProfiles)),
     lensSpecs: parsed.lensSpecs === undefined
       ? current.lensSpecs : normalizeLensSpecOverrides(parsed.lensSpecs),
     theme: parseThemePreference(parsed.theme, current.theme),
@@ -399,9 +417,15 @@ export function parseWorkspaceImport(json: string, current: WorkspaceConfig): Wo
   };
 }
 
+export function workspaceForSave(config: WorkspaceConfig): WorkspaceConfig {
+  if (!config.lensProfiles) return config;
+  const lensProfiles = compactLensProfiles(config.lensProfiles);
+  return lensProfiles === config.lensProfiles ? config : { ...config, lensProfiles };
+}
+
 export function saveWorkspace(config: WorkspaceConfig): boolean {
   try {
-    localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(config));
+    localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(workspaceForSave(config)));
     return true;
   } catch {
     return false;
@@ -430,7 +454,7 @@ export function recoverySource(rules: CleanupRules) {
 
 export function exportWorkspaceJson(config: WorkspaceConfig | string, filename?: string): void {
   const original = typeof config === 'string';
-  const blob = new Blob([original ? config : JSON.stringify(config, null, 2)], {
+  const blob = new Blob([original ? config : JSON.stringify(workspaceForSave(config), null, 2)], {
     type: 'application/json',
   });
   const url = URL.createObjectURL(blob);

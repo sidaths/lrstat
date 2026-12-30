@@ -1,3 +1,4 @@
+import { chartCard, chartViewLabels, selectedChartView, clickChartAction, previewChart } from './browser/chart-toolbar.mjs';
 import { selectPreset } from './explorer-preset.mjs';
 import { readFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
@@ -285,6 +286,35 @@ test('the modal dismissal fallback checks both pointer endpoints and returns foc
   await dismiss(page.getByRole('dialog', { name: 'Catalog & Snapshot Info' }), more);
 });
 
+test('open catalog and filter dialogs close on history or hash navigation', async t => {
+  const page = await start(t, '#/overview?sample=1');
+  await total(page, '3,415');
+  const navigate = async value => {
+    await page.evaluate(h => { location.hash = h; }, value);
+    await page.waitForURL('**/' + value);
+  };
+  const closed = dialog => dialog.waitFor({ state: 'hidden' });
+  await navigate('#/overview?sample=1&pick=picked');
+  const catalogInfo = page.getByRole('dialog', { name: 'Catalog & Snapshot Info' });
+  await page.getByRole('button', { name: /^Catalog info for / }).click();
+  await catalogInfo.waitFor();
+  await page.goBack();
+  await closed(catalogInfo);
+
+  const importDialog = page.getByRole('dialog', { name: 'Import Lightroom Catalog or Snapshot' });
+  await button(page, 'Import Your Catalog').click();
+  await importDialog.waitFor();
+  await page.goForward();
+  await closed(importDialog);
+
+  const savedFilters = page.getByRole('dialog', { name: 'Saved filters' });
+  await button(page, 'Saved filters').click();
+  await savedFilters.waitFor();
+  // Exercise hashchange independently of Chrome's popstate on hash writes.
+  await page.evaluate(() => window.dispatchEvent(new HashChangeEvent('hashchange')));
+  await closed(savedFilters);
+});
+
 test('the mobile filter sheet contains focus and restores it on dismissal', async t => {
   const page = await start(t, '#/overview?sample=1');
   await page.setViewportSize({ width: 390, height: 844 });
@@ -391,8 +421,8 @@ test('Explorer Calendar drills with the keyboard, fits mobile and restores on a 
     assert.equal((await body.boundingBox()).height, height);
     assert.ok(await body.evaluate(element => element.scrollWidth <= element.clientWidth + 1));
   };
-  const csv = card.getByRole('button', { name: 'Download calendar totals as CSV' });
-  const png = card.getByRole('button', { name: 'Save Activity Calendar screenshot as PNG' });
+  const csv = () => clickChartAction(card, 'Download calendar totals as CSV');
+  const png = () => clickChartAction(card, 'Save Activity Calendar screenshot as PNG');
   const measureLayout = () => measure.evaluate(group => {
     const header = group.closest('.card-header');
     const plot = group.getBoundingClientRect();
@@ -414,9 +444,15 @@ test('Explorer Calendar drills with the keyboard, fits mobile and restores on a 
     assert.ok(actionOffset <= 2, `Calendar title and action centres differ by ${actionOffset}px`);
     if (wide) assert.ok(measureOffset <= 2, `Title and Activity centres differ by ${measureOffset}px`);
   };
+  const resizeExplorer = async width => {
+    await page.setViewportSize({ width, height: 844 });
+    // The chart header uses ResizeObserver to move its options to a new row.
+    const placement = width === 320 ? '[data-tools-below]' : ':not([data-tools-below])';
+    await card.locator(`.chart-card-header${placement}`).waitFor();
+  };
   const download = async action => {
     const pending = page.waitForEvent('download');
-    await action.click();
+    await action();
     const file = await pending;
     return { name: file.suggestedFilename(), bytes: await readFile(await file.path()) };
   };
@@ -455,7 +491,7 @@ test('Explorer Calendar drills with the keyboard, fits mobile and restores on a 
 
   const monthHeights = new Map();
   for (const width of [1280, 320]) {
-    await page.setViewportSize({ width, height: 844 });
+    await resizeExplorer(width);
     await checkMeasure(width === 1280);
     monthHeights.set(width, (await card.boundingBox()).height);
     const { chartFits, keyBottomGap } = await card.locator('.activity-calendar-days').evaluate(grid => {
@@ -492,7 +528,7 @@ test('Explorer Calendar drills with the keyboard, fits mobile and restores on a 
   });
   assert.equal(await year.locator('button').count(), 12);
   for (const width of [320, 1280]) {
-    await page.setViewportSize({ width, height: 844 });
+    await resizeExplorer(width);
     assert.deepEqual(await checkYear(), { columns: 4, rows: 3 });
     await checkHeight(440);
     assert.equal((await card.boundingBox()).height, monthHeights.get(width));
@@ -502,7 +538,7 @@ test('Explorer Calendar drills with the keyboard, fits mobile and restores on a 
   assert.ok((await year.boundingBox()).height > 540, 'The year plot expands with the fullscreen card');
   await button(card, 'Exit full screen for Activity Calendar').click();
   await button(card, 'View Activity Calendar full screen').waitFor();
-  await page.setViewportSize({ width: 320, height: 844 });
+  await resizeExplorer(320);
   await card.getByRole('button', { name: 'Latest', exact: true }).click();
   await cells.first().waitFor();
   const month = new URLSearchParams(hash(page).split('?')[1]).get('e.period');
@@ -566,7 +602,7 @@ test('Explorer Calendar drills with the keyboard, fits mobile and restores on a 
   await hours.waitFor();
   await checkHeight(700);
   assert.ok((await hours.boundingBox()).height >= 550, 'The hour plot expands on a full-height Board card');
-  await card.getByRole('button', { name: `Open ${boardTitle} in Chart Explorer` }).click();
+  await clickChartAction(card, `Open ${boardTitle} in Chart Explorer`);
   await hours.waitFor();
   assert.match(hash(page), new RegExp(`e.period=${period}`));
   await checkHeight(440);
@@ -691,6 +727,61 @@ test('Explorer Calendar fills decade rows and fits large counts on a phone', asy
   'Five-digit year counts fit at 320px');
 });
 
+test('a narrow hourly Calendar PNG includes every legend page and preserves the live selection', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=table');
+  await page.setViewportSize({ width: 320, height: 800 });
+  const day = '2024-06-14';
+  const labels = Array.from({ length: 10 }, (_, i) => `Field Camera Model ${i + 1}`);
+  await button(page, 'Chart Type').waitFor();
+  await page.evaluate(async ({ day, labels }) => {
+    const { duckdbEngine } = await import('/src/lib/duckdbEngine.ts');
+    duckdbEngine.queryActivityCalendar = async (_metric, _filters, selectedDay) => selectedDay
+      ? [{ date: day, hour: 10, count: labels.length, catalog_count: labels.length },
+        { date: day, hour: null, count: 1, catalog_count: 1 }]
+      : [{ date: day, hour: null, count: labels.length + 1, catalog_count: labels.length + 1 }];
+    duckdbEngine.queryActivityCalendarBreakdown = async () => [
+      ...labels.map(label => ({ cell: '10:00', label, count: 1 })),
+      { cell: 'Unknown hour', label: labels[0], count: 1 },
+    ];
+    location.hash = `#/explorer?sample=1&e.type=calendar&e.period=${day}`;
+  }, { day, labels });
+  const calendar = page.getByRole('region', { name: 'Activity Calendar', exact: true });
+  const chart = calendar.locator('.activity-calendar-hours .chart-host');
+  const next = button(calendar, 'Next legend page');
+  const previous = button(calendar, 'Previous legend page');
+  await next.waitFor();
+  const toggle = name => chart.evaluate(async (host, series) => {
+    const { echarts } = await import('/src/lib/echartsCore.ts');
+    echarts.getInstanceByDom(host).dispatchAction({ type: 'legendToggleSelect', name: series });
+  }, name);
+  const download = async () => {
+    const [file] = await Promise.all([page.waitForEvent('download'), clickChartAction(calendar, 'Save Activity Calendar screenshot as PNG')]);
+    assert.equal(file.suggestedFilename(), `lrstat-calendar-captures-${day}.png`);
+    return readFile(await file.path());
+  };
+  const visible = await download();
+  await toggle(labels[0]);
+  await page.evaluate(() => {
+    const fillText = CanvasRenderingContext2D.prototype.fillText;
+    window.hourlyPngText = [];
+    CanvasRenderingContext2D.prototype.fillText = function (text, ...rest) {
+      if (!this.canvas.isConnected) window.hourlyPngText.push(text);
+      fillText.call(this, text, ...rest);
+    };
+  });
+  const firstPage = await download();
+  const labelsDrawn = await page.evaluate(() => window.hourlyPngText);
+  for (const name of labels) assert.ok(labelsDrawn.includes(name), name);
+  assert.ok(labelsDrawn.some(text => text.includes('June 14, 2024')));
+  assert.ok(labelsDrawn.some(text => text.includes('unknown hour')));
+  assert.equal(firstPage.equals(visible), false, 'The PNG honors a hidden series');
+  await next.click();
+  assert.ok((await download()).equals(firstPage), 'The complete PNG is independent of the live legend page');
+  await previous.click();
+  await toggle(labels[0]);
+  assert.ok((await download()).equals(visible), 'Closing export leaves the live selection and pager intact');
+});
+
 test('Explorer Calendar links its color scale to the hovered count even without a breakdown', async t => {
   const page = await start(t, '#/explorer?sample=1&e.type=table');
   await page.emulateMedia({ reducedMotion: 'no-preference' });
@@ -708,6 +799,8 @@ test('Explorer Calendar links its color scale to the hovered count even without 
   const ramp = card.locator('.activity-calendar-key .activity-calendar-ramp');
   const indicator = card.locator('.activity-calendar-indicator');
   const tooltip = page.getByRole('tooltip');
+  // Keep the first cell's pending hide timer on the same clock as re-entry.
+  await page.clock.install();
   await cell.hover({ position: { x: 12, y: 20 } });
   await indicator.filter({ hasText: /^11$/ }).waitFor();
   await tooltip.filter({ hasText: /11 photos/ }).waitFor();
@@ -733,6 +826,24 @@ test('Explorer Calendar links its color scale to the hovered count even without 
   await highlighted.waitFor({ state: 'hidden' });
   await indicator.waitFor({ state: 'hidden' });
 
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+  await cell.hover();
+  await tooltip.filter({ hasText: /11 photos/ }).waitFor();
+  const cellBounds = await cell.boundingBox();
+  await page.mouse.move(2, 2);
+  assert.equal(await cell.evaluate(el => el.matches(':hover')), false);
+  await page.mouse.move(cellBounds.x + cellBounds.width / 2, cellBounds.y + cellBounds.height / 2);
+  assert.equal(await cell.evaluate(el => el.matches(':hover')), true);
+  await page.clock.fastForward(180);
+  assert.equal(await tooltip.isVisible(), true);
+  const adjacent = card.locator('.activity-calendar-periods button').nth(1);
+  await adjacent.hover();
+  await tooltip.filter({ hasText: /23 photos/ }).waitFor();
+  await page.mouse.move(2, 2);
+  await page.clock.fastForward(180);
+  await tooltip.waitFor({ state: 'hidden' });
+  await page.clock.resume();
+
   const scale = page.getByRole('group', { name: 'Color scaling mode' });
   const fill = () => cell.evaluate(el => getComputedStyle(el).backgroundColor);
   const adaptive = await fill();
@@ -749,6 +860,35 @@ test('Explorer Calendar links its color scale to the hovered count even without 
   await page.evaluate(() => { location.hash = '#/explorer?sample=1&e.type=calendar&e.period=2024-01&e.by=none'; });
   await card.locator('.activity-calendar-days').waitFor();
   await indicator.waitFor({ state: 'hidden' });
+});
+
+test('Calendar fullscreen closes on Escape without first previewing a tile under the cursor', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=calendar&e.period=all');
+  await page.setViewportSize({ width: 1440, height: 800 });
+  const calendar = page.locator('.activity-calendar-card');
+  const decade = calendar.getByRole('button', { name: '2020s, 3,119 photos' });
+  await decade.waitFor();
+  const expand = button(calendar, 'View Activity Calendar full screen');
+  const exit = button(calendar, 'Exit full screen for Activity Calendar');
+  await expand.click();
+  await exit.and(page.locator(':focus')).waitFor();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await page.keyboard.press('Escape');
+  await expand.and(page.locator(':focus')).waitFor();
+
+  await decade.click();
+  const year = calendar.getByRole('button', { name: /^2024, [\d,]+ photos$/ });
+  await year.waitFor();
+  await expand.click();
+  await page.keyboard.press('Tab');
+  await year.focus();
+  const tooltip = page.getByRole('tooltip');
+  await tooltip.waitFor();
+  await page.keyboard.press('Escape');
+  await tooltip.waitFor({ state: 'hidden' });
+  await exit.waitFor();
+  await page.keyboard.press('Escape');
+  await expand.and(page.locator(':focus')).waitFor();
 });
 
 test('Explorer Calendar shows selection breakdowns on hover and focus and saves them to the Board', async t => {
@@ -812,7 +952,7 @@ test('Explorer Calendar shows selection breakdowns on hover and focus and saves 
   await openDashboard(page, 'My charts');
   await accessible.waitFor({ state: 'attached' });
   assert.deepEqual(await readCalendarBars(card), bars);
-  await card.getByRole('button', { name: 'Open Activity Calendar in Chart Explorer' }).click();
+  await clickChartAction(card, 'Open Activity Calendar in Chart Explorer');
   await checkSettings();
 });
 
@@ -856,22 +996,22 @@ test('Explorer Calendar offers the bar chart breakdowns and drills into focal le
 });
 
 test('Explorer Calendar stacks Develop actions by tool and keeps the same totals without a breakdown', async t => {
-  const page = await start(t, '#/explorer?sample=1&e.type=calendar&e.activity=develop&e.period=2019-06-22');
+  const page = await start(t, '#/explorer?sample=1&e.type=calendar&e.activity=develop&e.period=2019-06-26');
   const card = page.getByRole('region', { name: 'Activity Calendar', exact: true });
   const { hours, series, legend } = await readCalendarBars(card);
   assert.deepEqual(hours, Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0') + ':00'));
   assert.ok(series.every(s => s.type === 'bar' && s.stack === 'total'));
   assert.deepEqual(legend, series.map(s => s.name));
-  assert.deepEqual(legend.sort(), ['Contrast', 'Crop', 'Exposure', 'Local Exposure', 'Retouch']);
+  assert.deepEqual(legend.sort(), ['Contrast', 'Exposure', 'Highlights', 'Sharpening', 'Texture', 'White Balance']);
   const totals = hours.map((_, hour) => series.reduce((sum, s) => sum + s.data[hour], 0));
-  assert.deepEqual(totals, hours.map((_, h) => ({ 5: 2, 6: 3, 22: 5 })[h] ?? 0));
+  assert.deepEqual(totals, hours.map((_, h) => ({ 18: 2, 19: 9 })[h] ?? 0));
   await card.locator('.activity-calendar-hours .chart-host').evaluate(async host => {
     const { echarts } = await import('/src/lib/echartsCore.ts');
-    echarts.getInstanceByDom(host).dispatchAction({ type: 'showTip', seriesIndex: 0, dataIndex: 22 });
+    echarts.getInstanceByDom(host).dispatchAction({ type: 'showTip', seriesIndex: 0, dataIndex: 19 });
   });
   const tooltip = card.locator('.chart-axis-tooltip');
-  await tooltip.getByText('22:00', { exact: true }).waitFor();
-  assert.match(await tooltip.innerText(), /Total\s*5/);
+  await tooltip.getByText('19:00', { exact: true }).waitFor();
+  assert.match(await tooltip.innerText(), /Total\s*9/);
   await button(page, 'Develop breakdown').click();
   await page.getByRole('option', { name: 'None (Single Series)', exact: true }).click();
   const plain = await readCalendarBars(card);
@@ -884,12 +1024,12 @@ test('Explorer Calendar uses the default breakdown for each activity', async t =
   const page = await start(t, '#/explorer?sample=1&e.type=calendar&e.period=2019-06');
   const card = page.getByRole('region', { name: 'Activity Calendar', exact: true });
   await button(card, 'Edits').click();
-  const day = card.getByRole('button', { name: /June 22, 2019, 10 Develop actions/ });
+  const day = card.getByRole('button', { name: /June 26, 2019, 11 Develop actions/ });
   await day.hover();
   const tooltip = page.getByRole('tooltip');
   await tooltip.getByText('Develop Tool', { exact: true }).waitFor();
-  await tooltip.getByText('Contrast', { exact: true }).waitFor();
-  for (const [tool, count] of [['Contrast', '3'], ['Crop', '1']]) {
+  await tooltip.getByText('Exposure', { exact: true }).waitFor();
+  for (const [tool, count] of [['Exposure', '4'], ['Texture', '2']]) {
     const row = tooltip.locator('dl > div').filter({ has: page.getByText(tool, { exact: true }) });
     assert.equal(await row.locator('dd').textContent(), count);
   }
@@ -914,10 +1054,10 @@ test('Explorer subjects keep the preset search and capture selection on phones',
   const params = () => new URLSearchParams(hash(page).split('?')[1]);
   await search.fill('clarity');
   await button(page, 'Saved Develop Tools').waitFor();
+  await button(page, 'Develop Tools by Edit Year').waitFor();
   await button(subjects, 'Develop').tap();
   assert.equal(await search.inputValue(), 'clarity');
-  await button(page, 'Develop Tools by Edit Year').waitFor();
-  assert.equal(await button(page, 'Saved Develop Tools').count(), 0);
+  await button(page, 'Saved Develop Tools').waitFor();
   assert.equal(params().get('e.m'), 'develop_actions');
   assert.equal(params().get('e.type'), 'line');
   assert.equal(params().get('y'), '2020');
@@ -935,6 +1075,21 @@ test('Explorer subjects keep the preset search and capture selection on phones',
   assert.equal(await presets.getAttribute('aria-expanded'), 'false');
   assert.equal(params().get('e.activity'), 'exports');
   assert.equal(await subjects.evaluate(group => group.scrollWidth <= group.clientWidth), true);
+
+  await presets.tap();
+  assert.equal(await search.inputValue(), 'clarity');
+  await search.fill('captures world map locations');
+  const locations = button(page, 'Photo Locations');
+  const dialog = page.getByRole('dialog', { name: 'Replace unsaved chart?' });
+  await locations.tap();
+  await button(dialog, 'Keep editing').tap();
+  assert.equal(params().get('e.activity'), 'exports');
+  await locations.tap();
+  await button(dialog, 'Load preset').tap();
+  await subjects.getByRole('button', { name: 'Captures', pressed: true }).waitFor();
+  assert.equal(await locations.getAttribute('aria-pressed'), 'true');
+  assert.equal(params().get('e.type'), 'world_map');
+  assert.equal(params().get('y'), '2020');
 });
 
 test('Explorer keeps saved tools tied to the scan when counting dated activity', async t => {
@@ -973,12 +1128,12 @@ test('Explorer Exports by Year counts repeat exports and switches between subjec
   assert.equal(params().get('e.type'), 'bar');
   assert.equal(params().get('e.m'), 'export_events');
 
-  // The sample has 104 events in 2019, 106 for items captured that year,
-  // and just 79 items whose most recent export occurred in 2019.
+  // The 113 exports in 2019 use the year of each event. The 146 exports
+  // associated with 2019 captures include later archive deliveries.
   const { years, series } = await readExplorerYearSeries(page, 1);
   assert.deepEqual(years, ['2019', '2020', '2021', '2022', '2023', '2024', '2025', '2026']);
-  assert.deepEqual(series[0].data, [104, 71, 133, 184, 214, 271, 198, 151]);
-  await button(page, 'Show underlying data table').click();
+  assert.deepEqual(series[0].data, [113, 104, 139, 193, 238, 288, 268, 174]);
+  await clickChartAction(previewChart(page), 'Show underlying data table');
   const table = page.getByRole('region', { name: 'Underlying data' }).getByRole('table');
   await table.getByRole('columnheader', { name: 'Export Year (UTC)', exact: true }).waitFor();
   await table.getByRole('columnheader', { name: 'Exports', exact: true }).waitFor();
@@ -1022,8 +1177,8 @@ test('Explorer Develop Tools by Edit Year isolates one tool by its UTC edit year
   const params = () => new URLSearchParams(hash(page).split('?')[1]);
   assert.equal(params().get('e.by'), 'develop_tool');
   assert.equal(params().get('e.m'), 'develop_actions');
-  const breakdown = await readExplorerYearSeries(page, 5);
-  const exposure = [154, 141, 194, 229, 289, 310, 317, 200];
+  const breakdown = await readExplorerYearSeries(page, 11);
+  const exposure = [212, 204, 249, 308, 468, 462, 587, 314];
   assert.deepEqual(breakdown.years, ['2019', '2020', '2021', '2022', '2023', '2024', '2025', '2026']);
   assert.deepEqual(breakdown.series.find(series => series.name === 'Exposure')?.data, exposure);
 
@@ -1039,22 +1194,22 @@ test('Explorer Develop Tools by Edit Year isolates one tool by its UTC edit year
   await heading.waitFor();
   assert.deepEqual(await readExplorerYearSeries(page, 1), singleTool);
 
-  // One Exposure action on a 2020 capture occurred in 2021.
+  // The 2020 captures have new sessions in several later years.
   await page.locator('[data-filter-id="years"] .sfd-trigger').click();
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('group', { name: 'Years' }).getByRole('button', { name: '2020', exact: true }).click();
   await button(dialog, 'Apply').click();
   assert.equal(params().get('y'), '2020');
   const captures2020 = await readExplorerYearSeries(page, 1);
-  assert.deepEqual(captures2020.years, ['2020', '2021']);
-  assert.deepEqual(captures2020.series[0].data, [141, 1]);
+  assert.deepEqual(captures2020.years, ['2020', '2023', '2024', '2025', '2026']);
+  assert.deepEqual(captures2020.series[0].data, [204, 8, 18, 21, 12]);
 
   await chooseTools(page);
   await page.getByRole('heading', { name: 'Develop Actions by Edit Year (UTC)', exact: true }).waitFor();
   assert.equal(params().has('e.tool'), false);
   const allTools = await readExplorerYearSeries(page, 1);
   assert.deepEqual(allTools.years, captures2020.years);
-  assert.deepEqual(allTools.series[0].data, [420, 3]);
+  assert.deepEqual(allTools.series[0].data, [939, 43, 73, 106, 51]);
 });
 
 test('Explorer ranks shoots by total edit time from a preset or custom setup and saves the chart', async t => {
@@ -1094,7 +1249,12 @@ test('Explorer ranks shoots by total edit time from a preset or custom setup and
   await toolPicker(page).waitFor({ state: 'hidden' });
   assert.equal(params().get('y'), '2020');
   const dimension = button(page, 'Primary Dimension');
-  assert.equal((await dimension.innerText()).trim(), 'Year');
+  assert.equal((await dimension.innerText()).trim(), 'Capture Year');
+  await choose('Primary Dimension', 'Edit Year (UTC)');
+  assert.equal(params().get('e.x'), 'edit_year');
+  assert.equal(params().get('y'), '2020');
+  await choose('Primary Dimension', 'Capture Year');
+  await preview.getByRole('heading', { name: 'Total Edit Time by Capture Year', exact: true }).waitFor();
   await choose('Chart Type', 'Bar (Horizontal)');
   await choose('Primary Dimension', 'Shoot / Trip Folder');
   await button(page.getByRole('group', { name: 'Category limit mode' }), 'Top N').click();
@@ -1128,7 +1288,7 @@ test('Explorer ranks shoots by total edit time from a preset or custom setup and
   const values = ranking.map(([, seconds]) => seconds);
   assert.deepEqual(values, [...values].sort((a, b) => b - a));
 
-  await button(page, 'Show underlying data table').click();
+  await clickChartAction(previewChart(page), 'Show underlying data table');
   await preview.getByRole('columnheader', { name: 'Shoot', exact: true }).waitFor();
   await preview.getByRole('cell', { name: ranking[0][0], exact: true }).waitFor();
   const title = 'Most editing by shoot';
@@ -1138,7 +1298,7 @@ test('Explorer ranks shoots by total edit time from a preset or custom setup and
   const card = page.locator('.custom-board-slot').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
   await card.waitFor();
   assert.deepEqual(await readRanking('.custom-board-slot'), ranking);
-  await button(card, `Open ${title} in Chart Explorer`).click();
+  await clickChartAction(card, `Open ${title} in Chart Explorer`);
   assert.equal(params().get('e.m'), 'total_edit_seconds');
   await choose('Metric', 'Develop Actions');
   await editDates.waitFor();
@@ -1167,6 +1327,10 @@ test('Explorer preserves the flag preset title when switching between Captures a
   await verifyView(2);
   await preset.click();
   await verifyView(1);
+  await page.goBack();
+  await verifyView(2);
+  await page.goForward();
+  await verifyView(1);
   for (const index of [0, 2, 3]) {
     await editor.getByRole('tab', { name: labels[index], exact: true }).click();
     await verifyView(index);
@@ -1176,10 +1340,9 @@ test('Explorer preserves the flag preset title when switching between Captures a
   await saveFirstChart(page, title);
   await openDashboard(page, 'My charts');
   const card = page.locator('.custom-board-slot').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
-  const viewPicker = card.getByRole('group', { name: 'Chart view', exact: true });
-  await viewPicker.getByRole('button', { name: labels[3], exact: true, pressed: true }).waitFor();
-  assert.deepEqual(await viewPicker.getByRole('button').allTextContents(), labels);
-  await button(card, `Open ${title} in Chart Explorer`).click();
+  await selectedChartView(card, labels[3]).waitFor();
+  assert.deepEqual(await chartViewLabels(card), labels);
+  await clickChartAction(card, `Open ${title} in Chart Explorer`);
   await verifyView(3);
 });
 
@@ -1191,7 +1354,7 @@ test('Explorer compares selected Develop tools in bars and lines and restores th
   assert.equal(await page.getByRole('group', { name: 'Series limit mode' }).count(), 0);
   const plot = await readExplorerYearSeries(page, 3);
   assert.deepEqual(plot.series.map(series => series.name).sort(), ['Contrast', 'Exposure', 'Local Exposure']);
-  assert.deepEqual(plot.series.find(series => series.name === 'Exposure').data, [154, 141, 194, 229, 289, 310, 317, 200]);
+  assert.deepEqual(plot.series.find(series => series.name === 'Exposure').data, [212, 204, 249, 308, 468, 462, 587, 314]);
 
   await button(page, 'Chart Type').click();
   await page.getByRole('listbox', { name: 'Chart Type' }).getByRole('option', { name: 'Line', exact: true }).click();
@@ -1200,13 +1363,13 @@ test('Explorer compares selected Develop tools in bars and lines and restores th
   await saveFirstChart(page, 'Selected tools over time');
   await page.reload();
   await openDashboard(page, 'My charts');
-  await button(page, 'Open Selected tools over time in Chart Explorer').click();
+  await clickChartAction(chartCard(page, 'Selected tools over time'), 'Open Selected tools over time in Chart Explorer');
   await page.getByRole('button', { name: 'Develop tools: 3 tools selected' }).waitFor();
   assert.deepEqual(await readExplorerYearSeries(page, 3, 'line'), plot);
 });
 
-test('Compare Develop Tools finds recorded names and exports a median date for each chosen tool', async t => {
-  const page = await start(t, '#/explorer?sample=1&e.type=bar&e.by=none&e.m=develop_actions');
+test('Compare Develop Tools finds recorded names from Captures and exports a median date for each tool', async t => {
+  const page = await start(t, '#/explorer?sample=1');
   await page.getByRole('searchbox', { name: 'Search presets' }).fill('compare retouch');
   await button(page, 'Compare Develop Tools').click();
   await chooseTools(page, 'Exposure', 'Retouch');
@@ -1215,11 +1378,11 @@ test('Compare Develop Tools finds recorded names and exports a median date for e
   assert.match(await page.getByLabel('Card title').getAttribute('placeholder'), /^Exposure vs Retouch · /);
   assert.ok(await page.locator('#exp-median').isChecked());
   const [file] = await Promise.all([
-    page.waitForEvent('download'), button(page, 'Download underlying data as CSV').click(),
+    page.waitForEvent('download'), clickChartAction(previewChart(page), 'Download underlying data as CSV'),
   ]);
   const csv = await readFile(await file.path(), 'utf8');
-  assert.match(csv, /"Exposure",.*,"exposure,retouch",2023-09-16$/m);
-  assert.match(csv, /"Retouch",.*,"exposure,retouch",2023-12-09$/m);
+  assert.match(csv, /"Exposure",.*,"exposure,retouch",2023-12-01$/m);
+  assert.match(csv, /"Retouch",.*,"exposure,retouch",2024-06-12$/m);
 
   await button(page, 'Breakdown').click();
   await page.getByRole('option', { name: 'Camera Model', exact: true }).click();
@@ -1542,13 +1705,13 @@ test('Overview values and captions reflect the selection and fit each grid layou
     'Total Shots', 'Shooting Days', 'Camera Models', 'Lenses', 'Countries', 'Picked', 'Edited %', 'Edit time',
   ]);
   assert.deepEqual(await page.locator('.kpi-value').allTextContents(), [
-    '3,415', '1,913', '7', '19', '22', '817', '56.7%', '34h 53m',
+    '3,415', '1,913', '7', '19', '22', '817', '56.7%', '128h 30m',
   ]);
   const captions = page.locator('.kpi-sub');
   assert.deepEqual((await captions.allTextContents()).slice(1, -1), [
     '1.8 shots/day', '7 brands', '9 brands', '26 city names', '23.9% pick rate', '1,938 edited',
   ]);
-  const exactDates = ['1 Jan 2019 – 27 Dec 2026', '4 Jan 2019 – 28 Dec 2026'];
+  const exactDates = ['1 Jan 2019 – 27 Dec 2026', '2 Jan 2019 – 27 Dec 2026'];
   await page.setViewportSize({ width: 1600, height: 900 });
   assert.deepEqual(await captions.locator('.kpi-date-exact').allTextContents(), exactDates);
   assert.equal(await captions.locator('.kpi-date-compact:visible').count(), 0);
@@ -1561,10 +1724,10 @@ test('Overview values and captions reflect the selection and fit each grid layou
   await page.goto(app.origin + '/#/overview?sample=1&d=2026-08-04..2026-10-24');
   await total(page, '81');
   await ready();
-  assert.equal(await page.locator('.kpi-value').last().innerText(), '54m 2s');
+  assert.equal(await page.locator('.kpi-value').last().innerText(), '2h 53m');
   assert.equal(await compact.count(), 0);
   assert.deepEqual(await page.locator('.kpi-date-range').allTextContents(), [
-    '4 Aug – 23 Oct 2026', '5 Aug – 25 Oct 2026',
+    '4 Aug – 23 Oct 2026', '4 Aug – 26 Oct 2026',
   ]);
   await checkKpiGrid(page);
 
@@ -1591,7 +1754,7 @@ test('Develop shows supporting counts in plain KPI captions', async t => {
   assert.equal(await merges.locator('.kpi-value').innerText(), '282');
   assert.equal(await merges.locator('.kpi-sub').innerText(), '9 HDR panos');
   assert.equal(await card('Masks').locator('.kpi-sub').innerText(), '435 with AI');
-  assert.equal(await card('AI Denoise').locator('.kpi-sub:visible').innerText(), '0 SR · 0 Raw Details');
+  assert.equal(await card('AI Denoise').locator('.kpi-sub:visible').innerText(), '32 SR · 52 Raw Details');
   assert.equal(await card('HDR Edit Mode').locator('.kpi-sub:visible').innerText(), '187 B&W · 331 Point Color');
   const external = card('External / PS Edits');
   const share = external.locator('.kpi-sub');
@@ -1759,7 +1922,7 @@ for (const [dimension, title, filter] of [
       assert.equal(await bar.locator('[data-filter-id="rating"] .sfd-trigger-label').textContent(), summary);
     }
 
-    await button(page, `Open ${title} in Chart Explorer`).click();
+    await clickChartAction(chartCard(page, `${title}`), `Open ${title} in Chart Explorer`);
     const params = new URLSearchParams(hash(page).split('?')[1]);
     assert.equal(params.get('e.type'), 'stacked_hbar');
     assert.equal(params.get('e.x'), dimension);
@@ -1781,7 +1944,7 @@ test('one Explorer gesture adds one entry and Back restores the original Culling
   await page.getByRole('group', { name: 'Camera Model rate' }).getByText('3★+').click();
   const source = hash(page);
   assert.match(source, /v.cam=stars/);
-  await button(page, 'Open Rated 3★ or Higher by Camera Model in Chart Explorer').click();
+  await clickChartAction(chartCard(page, 'Rated 3★ or Higher by Camera Model'), 'Open Rated 3★ or Higher by Camera Model in Chart Explorer');
   const slider = page.locator('#exp-x-topn');
   await slider.waitFor();
   assert.equal(await slider.inputValue(), '15');
@@ -1809,10 +1972,10 @@ test('one Explorer gesture adds one entry and Back restores the original Culling
   await page.goBack();
   await page.goBack();
   await active(page, 'Culling & Tags');
-  await page.getByText('Rated 3★ or Higher by Camera Model', { exact: true }).waitFor();
+  await page.getByRole('heading', { name: 'Rated 3★ or Higher by Camera Model', exact: true }).waitFor();
   assert.equal(hash(page), source);
   await page.reload();
-  await page.getByText('Rated 3★ or Higher by Camera Model', { exact: true }).waitFor();
+  await page.getByRole('heading', { name: 'Rated 3★ or Higher by Camera Model', exact: true }).waitFor();
 });
 
 test('Explorer stack scale shares count rows and keeps orientation, limits and history', async t => {
@@ -1821,7 +1984,7 @@ test('Explorer stack scale shares count rows and keeps orientation, limits and h
   const scale = page.getByRole('group', { name: 'Stack scale' });
   const selected = name => scale.getByRole('button', { name, pressed: true, exact: true }).waitFor();
   await selected('Count');
-  await button(page, 'Show underlying data table').click();
+  await clickChartAction(previewChart(page), 'Show underlying data table');
   const table = page.getByRole('region', { name: 'Underlying data' }).getByRole('table');
   const rows = table.locator('tbody tr');
   const readRows = () => rows.evaluateAll(rows => rows.map(row => Array.from(row.cells, cell => cell.textContent)));
@@ -1869,14 +2032,14 @@ test('Explorer stack scale shares count rows and keeps orientation, limits and h
   await page.locator('#exp-save-title').fill('Lens shares');
   await saveFirstChart(page, 'Lens shares');
   await openDashboard(page, 'My charts');
-  await button(page, 'Open Lens shares in Chart Explorer').click();
+  await clickChartAction(chartCard(page, 'Lens shares'), 'Open Lens shares in Chart Explorer');
   await selected('100%');
   assert.equal(hash(page), normalized);
 });
 
 test('Overview opens with all years and an independent camera limit in Explorer', async t => {
   const page = await start(t, '#/overview?sample=1');
-  await button(page, 'Open Shots per Year by Camera Model in Chart Explorer').click();
+  await clickChartAction(chartCard(page, 'Shots per Year by Camera Model'), 'Open Shots per Year by Camera Model in Chart Explorer');
   const categories = page.getByRole('group', { name: 'Category limit mode' });
   const all = categories.getByRole('button', { name: 'All', pressed: true });
   const series = page.getByRole('slider', { name: 'Top series' });
@@ -1884,7 +2047,7 @@ test('Overview opens with all years and an independent camera limit in Explorer'
   await all.waitFor();
   assert.equal(await series.inputValue(), '20');
   assert.equal(await years.count(), 0);
-  await button(page, 'Show underlying data table').click();
+  await clickChartAction(previewChart(page), 'Show underlying data table');
   const rows = page.locator('.explorer-preview tbody tr td:first-child');
   const displayed = async () => {
     await rows.first().waitFor();
@@ -1922,7 +2085,7 @@ test('Overview opens with all years and an independent camera limit in Explorer'
   assert.equal(await page.getByRole('slider', { name: 'Category coverage' }).inputValue(), '50');
   await button(categories, 'All').click();
   await all.waitFor();
-  await button(page, 'Show underlying data table').click();
+  await clickChartAction(previewChart(page), 'Show underlying data table');
   assert.deepEqual(await displayed(), original);
   assert.doesNotMatch(hash(page), /e\.xtop=/);
 });
@@ -2000,7 +2163,7 @@ test('Explorer opens legacy 100% stacks as counts and shows percentages alone in
 
 test('Explorer rate switches keep stars and flags separate on return to Culling', async t => {
   const page = await start(t, '#/culling?sample=1');
-  await button(page, 'Open Pick Rate by Camera Model in Chart Explorer').click();
+  await clickChartAction(chartCard(page, 'Pick Rate by Camera Model'), 'Open Pick Rate by Camera Model in Chart Explorer');
   const rate = page.getByRole('group', { name: 'Culling rate' });
   const selected = name => rate.getByRole('button', { name, pressed: true, exact: true }).waitFor();
   await selected('Picks');
@@ -2150,7 +2313,7 @@ test('Gear primary clicks, 100% links and saved charts keep the same selection',
   await page.mouse.click(target.x, target.y);
   await page.waitForFunction(label =>
     new URLSearchParams(location.hash.split('?')[1]).get('cam') === label, target.label);
-  await button(page, 'Open Top Camera Models in Chart Explorer').click();
+  await clickChartAction(chartCard(page, 'Top Camera Models'), 'Open Top Camera Models in Chart Explorer');
   await active(page, 'Chart Explorer');
   const chartHash = hash(page);
   const params = new URLSearchParams(chartHash.split('?')[1]);
@@ -2163,7 +2326,7 @@ test('Gear primary clicks, 100% links and saved charts keep the same selection',
 
   await page.goBack();
   await expectModes('100%', '100%');
-  await button(page, 'Open Top Lenses in Chart Explorer').click();
+  await clickChartAction(chartCard(page, 'Top Lenses'), 'Open Top Lenses in Chart Explorer');
   await active(page, 'Chart Explorer');
   const lensParams = new URLSearchParams(hash(page).split('?')[1]);
   assert.equal(lensParams.get('e.type'), 'stacked_hbar_100');
@@ -2171,7 +2334,7 @@ test('Gear primary clicks, 100% links and saved charts keep the same selection',
   assert.equal(lensParams.get('e.bunk'), '1');
   await page.goBack();
   await expectModes('100%', '100%');
-  await button(page, 'Open Top Camera Models in Chart Explorer').click();
+  await clickChartAction(chartCard(page, 'Top Camera Models'), 'Open Top Camera Models in Chart Explorer');
   await active(page, 'Chart Explorer');
   assert.equal(hash(page), chartHash);
   await page.reload();
@@ -2180,6 +2343,6 @@ test('Gear primary clicks, 100% links and saved charts keep the same selection',
   await saveFirstChart(page, 'Camera usage test');
   await openDashboard(page, 'My charts');
   await page.reload();
-  await button(page, 'Open Camera usage test in Chart Explorer').click();
+  await clickChartAction(chartCard(page, 'Camera usage test'), 'Open Camera usage test in Chart Explorer');
   assert.equal(hash(page), chartHash);
 });

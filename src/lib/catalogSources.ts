@@ -1,7 +1,7 @@
 import type { IngestProgress, LensProfile, WorkspaceConfig } from '../types/photo';
 import type { IngestWorkerRequest, IngestWorkerResponse } from '../workers/lrcatWorker';
 import type { DuckDbEngine } from './duckdbEngine';
-import { snapshotFingerprint } from './lensProfiles';
+import { lensProfileFor, snapshotFingerprint } from './lensProfiles';
 import type { StoredSnapshot } from './snapshotStore';
 
 export interface Catalog extends StoredSnapshot {
@@ -21,8 +21,8 @@ export type CatalogSource =
   | { kind: 'sample' }
   | (CatalogFile & { progress: Report });
 
-export function decisionsFor(id: string, profiles: LensProfile[] | undefined) {
-  return profiles?.find(profile => profile.snapshotId === id)?.decisions ?? [];
+export function decisionsFor(catalog: Catalog | null, profiles: LensProfile[] | undefined) {
+  return lensProfileFor(profiles, catalog?.id ?? '', catalog?.metadata.catalogId)?.decisions ?? [];
 }
 
 async function scan(file: File, enableOfflineGps: boolean, progress: Report) {
@@ -60,19 +60,22 @@ async function fromLightroom(
     bytesReadFromDisk: result.bytesReadFromDisk, withGpsCount: result.withGpsCount,
     withoutGpsCount: result.withoutGpsCount, lightroomLocationCount: result.lightroomLocationCount,
     offlineGpsFilled: result.offlineGpsFilled, catalogDbVersion: result.catalogDbVersion,
+    catalogId: result.catalogId,
   };
   reportBuilding('Building analytics tables and applying cleanup rules…');
+  // We can apply a known profile on the first pass, before compression.
+  const linked = result.catalogId ? workspace.lensProfiles?.find(p => p.catalogId === result.catalogId) : undefined;
   await engine.loadFromArrowIPC(
-    new Uint8Array(result.ipcBuffer), workspace.cleanupRules, embedded, workspace.lensSpecs
+    new Uint8Array(result.ipcBuffer), workspace.cleanupRules, embedded, workspace.lensSpecs, linked?.decisions
   );
   // Lightroom imports only acquire a fingerprint once the snapshot exists.
   reportBuilding('Compressing the .lrstat snapshot…');
   const bytes = await engine.exportCurrentParquet();
   const id = await snapshotFingerprint(bytes);
-  const decisions = decisionsFor(id, workspace.lensProfiles);
-  if (decisions.length) {
+  const profile = lensProfileFor(workspace.lensProfiles, id, result.catalogId);
+  if (profile !== linked) {
     reportBuilding('Applying saved lens decisions…');
-    await engine.applyCleanupRules(workspace.cleanupRules, decisions, undefined, workspace.lensSpecs);
+    await engine.applyCleanupRules(workspace.cleanupRules, profile?.decisions, undefined, workspace.lensSpecs);
   }
   const metadata = { ...embedded, totalRows, photoCount, videoCount, parquetBytes: bytes.byteLength };
   return {
@@ -109,7 +112,9 @@ export async function prepareCatalog(
     }
     : restore?.progress;
   const { embeddedMetadata, ...counts } = await engine.loadFromParquet(
-    bytes, workspace.cleanupRules, onProgress, decisionsFor(id, workspace.lensProfiles), workspace.lensSpecs
+    bytes, workspace.cleanupRules, onProgress,
+    meta => lensProfileFor(workspace.lensProfiles, id, source.kind === 'sample' ? undefined : meta?.catalogId)?.decisions ?? [],
+    workspace.lensSpecs
   );
   if (embeddedMetadata && embeddedMetadata.schemaVersion !== 2) {
     throw new Error('Unsupported snapshot version.');
@@ -118,6 +123,8 @@ export async function prepareCatalog(
   const metadata = {
     schemaVersion: 2, sourceFileName: name, ingestedAt: new Date().toISOString(),
     ...restore?.cached.metadata, ...embeddedMetadata, ...counts, parquetBytes: bytes.byteLength,
+    // Only the actual snapshot can establish its catalog identity.
+    catalogId: source.kind === 'sample' ? undefined : embeddedMetadata?.catalogId,
   };
   return {
     bytes, metadata, id, sample: source.kind === 'sample',

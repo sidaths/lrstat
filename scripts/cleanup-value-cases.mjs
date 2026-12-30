@@ -39,7 +39,7 @@ export function registerValueTests({ test, openSampleCameras, readWorkspace, fai
     await save.click();
     const merged = japan.filter({ hasText: 'United Kingdom' });
     await merged.waitFor();
-    assert.match(await merged.innerText(), /443/);
+    await merged.getByRole('cell', { name: '446', exact: true }).waitFor();
     const saved = (await readWorkspace(page)).cleanupRules;
     assert.ok(saved.country.aliases.some(a => a.from === 'Japan' && a.to === 'United Kingdom' && a.enabled));
 
@@ -73,7 +73,7 @@ export function registerValueTests({ test, openSampleCameras, readWorkspace, fai
 
     await save.click();
     await row.filter({ hasText: 'Studio Optics' }).waitFor();
-    assert.match(await row.innerText(), /86/);
+    await row.getByRole('cell', { name: '90', exact: true }).waitFor();
     await row.getByRole('button', { name: /Why this brand/ }).click();
     const steps = panel.getByRole('list').filter({ hasText: 'Exact mappings' });
     await steps.getByRole('button', { name: /Exact mappings.*Changed.*Studio Optics/ }).waitFor();

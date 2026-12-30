@@ -380,6 +380,10 @@
   white-space: nowrap;
 }
 
+.country-map-regions {
+  max-block-size: 55dvh;
+}
+
 .camera-database small {
   display: block;
   color: var(--text-secondary);

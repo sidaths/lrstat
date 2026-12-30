@@ -1,5 +1,5 @@
 import type { SnapshotMetadata, WorkspaceConfig } from '../../types/photo';
-import { WORKSPACE_VERSION } from '../workspaceStore';
+import { workspaceForSave, WORKSPACE_VERSION } from '../workspaceStore';
 import {
   CloudAuthExpiredError,
   CloudMutationUnconfirmedError,
@@ -500,12 +500,13 @@ export class GoogleDriveProvider {
     const auth = this.authorize(connection);
     const displayName = input.name.trim() || 'Workspace';
     const fileName = normalizeWorkspaceFilename(displayName);
+    const config = workspaceForSave(input.config);
     const appProperties: Record<string, string> = {
       lrstatKind: 'workspace',
-      workspaceVersion: String(input.config.version),
-      dashboardCount: String(input.config.dashboards.length),
-      savedChartsCount: String(input.config.dashboards.reduce((count, board) => count + board.charts.length, 0)),
-      lensProfilesCount: String(input.config.lensProfiles?.length ?? 0),
+      workspaceVersion: String(config.version),
+      dashboardCount: String(config.dashboards.length),
+      savedChartsCount: String(config.dashboards.reduce((count, board) => count + board.charts.length, 0)),
+      lensProfilesCount: String(config.lensProfiles?.length ?? 0),
     };
 
     const metadata: Record<string, unknown> = {
@@ -531,7 +532,7 @@ export class GoogleDriveProvider {
     }
 
     const boundary = `lrstat_${Math.random().toString(36).slice(2)}_${Date.now().toString(36)}`;
-    const payloadJson = JSON.stringify(input.config, null, 2);
+    const payloadJson = JSON.stringify(config, null, 2);
     const multipartBody = [
       `--${boundary}`,
       'Content-Type: application/json; charset=UTF-8',

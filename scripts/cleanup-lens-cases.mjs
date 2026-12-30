@@ -8,6 +8,7 @@ const reported = 'Sigma 85mm F1.4 DG HSM Art';
 const camera = 'ILCE-7RM3';
 const review = /^Review Sigma 85mm F1\.4 DG HSM Art · ILCE-7RM3$/;
 const rename = /^Rename Sigma 85mm F1\.4 DG HSM Art · ILCE-7RM3$/;
+const sampleReportItemCount = 90;
 const allGroups = /^All groups \(19\)$/;
 const button = (scope, name) => scope.getByRole('button', { name });
 
@@ -138,6 +139,80 @@ export function registerLensTests({
     assert.deepEqual(await readWorkspace(page), saved);
   });
 
+  test('consolidating earlier lens profiles is atomic with catalog import and survives export', async t => {
+    const page = await openApp(t);
+    const name = 'Archive.lrcat';
+    const catalogId = 'f'.repeat(64);
+    const file = snapshot('New scan.lrstat', 3, {
+      camera_raw: [camera, camera, camera], lens_raw: [reported, reported, reported], camera_sn: ['A', 'B', 'A'],
+    }, { schemaVersion: 2, sourceFileName: name, catalogId, ingestedAt: '2026-01-10T12:00:00.000Z' });
+    const decisions = ['A', 'B', 'Missing'].map(body => ({
+      id: body, cameraRaw: camera, lensRaw: reported, body, model: 'My prime', enabled: true,
+    }));
+    const profiles = ['a', 'b'].map(id => ({ name, snapshotId: id.repeat(64), decisions }));
+    const importWorkspace = async () => {
+      await page.locator('input[accept*=".json"]').setInputFiles({
+        name: 'Old.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ lensProfiles: profiles })),
+      });
+      await confirmWorkspaceReplacement(page);
+    };
+    await importWorkspace();
+    const before = await readWorkspace(page);
+    assert.deepEqual(before.lensProfiles, profiles);
+    await page.evaluate(async () => {
+      const { localSnapshotStore } = await import('/src/lib/snapshotStore.ts');
+      const save = localSnapshotStore.saveSnapshot;
+      localSnapshotStore.saveSnapshot = async () => {
+        localSnapshotStore.saveSnapshot = save;
+        throw new Error('Simulated cache failure');
+      };
+    });
+    await selectFile(page, file);
+    await page.getByRole('alert').filter({ hasText: 'Couldn’t open New scan.lrstat.' }).waitFor();
+    assert.deepEqual(await readWorkspace(page), before);
+    await page.getByRole('button', { name: 'Close dialog' }).click();
+    await selectFile(page, file);
+    await checkCatalogItems(page, name, 3);
+    await page.getByRole('link', { name: 'Cleanup Rules', exact: true }).click();
+    const panel = await openLenses(page);
+    await button(panel, 'Decisions (2)').click();
+    const saved = await readWorkspace(page);
+    assert.equal(saved.lensProfiles.length, 1);
+    assert.equal(saved.lensProfiles[0].catalogId, catalogId);
+    assert.deepEqual(saved.lensProfiles[0].decisions, decisions.slice(0, 2));
+    await button(page, 'More actions').click();
+    const download = page.waitForEvent('download');
+    await page.getByRole('menuitem', { name: 'Export Workspace' }).click();
+    assert.deepEqual(JSON.parse(await readFile(await (await download).path())).lensProfiles, saved.lensProfiles);
+    // Restoring the old settings after opening the scan takes the same path.
+    await importWorkspace();
+    await button(panel, 'Decisions (2)').waitFor();
+    assert.deepEqual((await readWorkspace(page)).lensProfiles, saved.lensProfiles);
+
+    // A cache can predate the restored workspace. A quota failure during
+    // automatic migration must leave both the cache and original usable.
+    await page.evaluate(old => {
+      localStorage.setItem('lrstat.workspace.v1', JSON.stringify(old));
+      sessionStorage.setItem('failMigration', 'once');
+    }, before);
+    await page.addInitScript(() => {
+      const set = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, value) {
+        if (key === 'lrstat.workspace.v1' && sessionStorage.getItem('failMigration')) {
+          sessionStorage.removeItem('failMigration');
+          throw new DOMException('Simulated quota failure', 'QuotaExceededError');
+        }
+        return set.call(this, key, value);
+      };
+    });
+    await page.reload();
+    await checkCatalogItems(page, name, 3);
+    assert.deepEqual(await readWorkspace(page), before);
+    await page.reload();
+    await checkCatalogItems(page, name, 3);
+    assert.deepEqual((await readWorkspace(page)).lensProfiles, saved.lensProfiles);
+  });
+
   test('Cleanup distinguishes same-name lens sources by the saved snapshot details', async t => {
     const page = await openApp(t, '', { locale: 'en-US', timezoneId: 'UTC' });
     const catalogName = 'Studio Archive.lrcat';
@@ -186,7 +261,7 @@ export function registerLensTests({
     assert.equal(await panel.getAttribute('aria-modal'), 'true');
     await button(panel, 'Reuse decisions').click();
     const picker = panel.getByRole('button', { name: /^Copy from/ });
-    const search = page.getByPlaceholder('Search snapshots…');
+    const search = page.getByPlaceholder('Search profiles…');
     const options = page.getByRole('listbox', { name: /^Copy from/ }).getByRole('option');
     assert.equal(await picker.evaluate(el => el === document.activeElement), true);
     await page.keyboard.press('ArrowDown');
@@ -435,8 +510,10 @@ export function registerLensTests({
     await button(panel, /^Specifications for .*Studio 8/).waitFor();
     const saved = await readWorkspace(page);
     assert.deepEqual(saved.lensProfiles, before.lensProfiles);
+    const { updatedAt } = saved.lensSpecs[0];
+    assert.equal(updatedAt, new Date(updatedAt).toISOString());
     assert.deepEqual(saved.lensSpecs, [
-      { maker: 'Canon', model: 'Canon EF Studio 7', focal: [20, 35], maxAp: [3.2, 4.5] },
+      { maker: 'Canon', model: 'Canon EF Studio 7', focal: [20, 35], maxAp: [3.2, 4.5], updatedAt },
     ]);
     await button(panel, /^Undo$/).click();
     await pending(3);
@@ -534,13 +611,17 @@ export function registerLensTests({
     await form.getByLabel('Focal length (mm)').fill('50');
     await button(form, /^Save specifications$/).click();
     await panel.getByText(/^Missing maximum aperture$/).waitFor();
+    const previous = (await readWorkspace(page)).lensSpecs[0].updatedAt;
     await edit.click();
     await form.getByLabel('Rated maximum aperture mode').selectOption('single');
     await form.getByLabel('Rated maximum aperture (f-number)').fill('1.8');
     await button(form, /^Save specifications$/).click();
     await button(panel, /^Needs review \(0\)$/).waitFor();
-    assert.deepEqual((await readWorkspace(page)).lensSpecs, [
-      { maker: 'Acme', model: 'Studio Series 7', focal: [50, 50], maxAp: [1.8, 1.8] },
+    const { lensSpecs } = await readWorkspace(page);
+    const { updatedAt } = lensSpecs[0];
+    assert.ok(updatedAt > previous);
+    assert.deepEqual(lensSpecs, [
+      { maker: 'Acme', model: 'Studio Series 7', focal: [50, 50], maxAp: [1.8, 1.8], updatedAt },
     ]);
   });
 
@@ -584,11 +665,12 @@ export function registerLensTests({
     assert.equal(saved.lensProfiles.length, 1);
     const [profile] = saved.lensProfiles;
     assert.match(profile.snapshotId, /^[a-f0-9]{64}$/);
-    assert.equal(profile.scanAt, '2026-12-13T12:00:00.000Z');
+    assert.equal(profile.scanAt, '2026-12-30T20:00:00.000Z');
     assert.ok(profile.itemCount > 0);
     assert.equal(profile.decisions.length, 1);
     const [choice] = profile.decisions;
     assert.ok(choice.id && choice.enabled);
+    assert.equal(choice.updatedAt, new Date(choice.updatedAt).toISOString());
     assert.equal(choice.lensRaw, reported);
     assert.equal(choice.cameraRaw, camera);
     assert.equal(choice.model, model);
@@ -598,7 +680,7 @@ export function registerLensTests({
     await button(panel, /^Lens rules$/).click();
     await button(panel, /^Edit$/).click();
     assert.equal(await input.inputValue(), model);
-    await panel.getByText(/^86 items of 86$/).waitFor();
+    await panel.getByText(`${sampleReportItemCount} items of ${sampleReportItemCount}`, { exact: true }).waitFor();
     assert.ok(await save.isDisabled());
     await panel.getByLabel(/^Lens brand$/).fill('Unknown');
     assert.ok(await save.isDisabled());
@@ -829,7 +911,7 @@ export function registerLensTests({
     await page.reload();
     await checkDecision(panel, '1');
     await button(panel, /^All groups \(2\)$/).click();
-    await lensRow(panel).getByText('Snapshot decision', { exact: true }).waitFor();
+    await lensRow(panel).getByText('Lens decision', { exact: true }).waitFor();
 
     await page.setViewportSize({ width: 1320, height: 900 });
     await button(page, /^More actions$/).click();
@@ -867,7 +949,7 @@ export function registerLensTests({
     await restored.reload();
     await checkDecision(restoredPanel, '2');
     await button(restoredPanel, /^All groups \(2\)$/).click();
-    await lensRow(restoredPanel).getByText('Snapshot decision', { exact: true }).waitFor();
+    await lensRow(restoredPanel).getByText('Lens decision', { exact: true }).waitFor();
     await button(restoredPanel, /^Needs review \(1\)$/).click();
     await lensRow(restoredPanel).getByRole('cell', { name: '1', exact: true }).waitFor();
     assert.equal(await button(lensRow(restoredPanel), /^Already correct$/).count(), 0);
@@ -879,7 +961,7 @@ export function registerLensTests({
     const model = 'Studio 85mm';
     await button(panel, rename).click();
     await panel.getByLabel(/^Display name$/).fill(model);
-    await panel.getByText(/86 items would change/).waitFor();
+    await panel.getByText(new RegExp(`^${sampleReportItemCount} items would change`)).waitFor();
     assert.deepEqual(await readWorkspace(page), before);
     await button(panel, /^Save global rename$/).click();
     const changed = panel.getByRole('row').filter({ hasText: model });

@@ -1,6 +1,7 @@
 import { parseChartNumber, type ChartTableQuery } from './chartTable';
 import {
   canLimitExplorerCategories,
+  chartIssue,
   explorerLimitTarget,
   isCullingRateStack,
   MAX_GROUP_SIZE,
@@ -26,19 +27,24 @@ import type {
   SortOrder,
 } from '../types/photo';
 import { LOCATION_SOURCE_LABELS, OFFLINE_GPS_SOURCES } from '../types/photo';
-import { buildActivityEventSource } from './activityEventQuery';
+import { buildActivityEventSource, buildFirstExportDelaySource } from './activityEventQuery';
+import { atlasNames } from './atlasCountry';
 import { DEVELOP_TOOL_LABELS } from './developToolLabels';
 import { selectedDevelopTools } from './developToolSelection';
 import { AI_MASK_BITS, SAVED_MASK_TYPES } from './savedMaskTypes';
 import { SAVED_DEVELOP_COLUMNS, SAVED_DEVELOP_TOOLS } from './savedDevelopTools';
 import { parseIsoDate, resolveDatePreset } from './dateFilters';
 import { DEVELOP_KPIS } from './developKpis';
+import { editYearSource } from './editYearQuery';
 import { hasAlphabeticOrder } from './explorerOptions';
 import { medianAxis } from './medianRules';
+import { validTableColumns } from './tableColumns';
 import type { LensSource } from './lensReview';
 import {
-  CROPPED_COUNT_SQL, CULLING_RATES, DEVELOP_TOOL_ACTION_BUCKETS, MEASURED_CROPS_SQL, METRIC_DEFINITIONS,
-  isActivityMetric, metricSortOrder, metricSql, percentageSql, STANDARD_EDIT_GAP_SECONDS,
+  CROPPED_COUNT_SQL, CULLING_RATES, DEVELOP_TOOL_ACTION_BUCKETS, FLAGGED_COUNT_SQL,
+  FOCAL_35MM_SOURCE_AGGREGATES, FOCAL_35MM_SOURCE_COLUMNS, MEASURED_CROPS_SQL, METRIC_DEFINITIONS,
+  isActivityMetric, isCountMetric, metricSortOrder, metricSql, PARAMETER_AVERAGE_PRECISION,
+  percentageSql, STANDARD_EDIT_GAP_SECONDS, VALID_ISO_READING,
 } from './metrics';
 import {
   APERTURE_BUCKET_ORDER,
@@ -283,10 +289,12 @@ SELECT
   p.camera_raw AS "cameraRaw",
   p.lens_raw AS "lensRaw",
   p.choice_id AS "decisionId",
+  lm.rx_val AS key,
+  lm.mid_lens AS mid,
   lm.lens AS model,
   ${forReview
-    ? `lm.rx_val AS key, lm.mid_lens AS mid, ${brand} AS "patternIndex", p.n AS count`
-    : `COALESCE(ab.to_val, ${brand}) AS brand, p.min_f, p.max_f`}
+    ? `${brand} AS "patternIndex", p.n AS count`
+    : `${brand} AS "brandPattern", COALESCE(ab.to_val, "brandPattern") AS brand, p.min_f, p.max_f`}
 FROM (${observed}) p
 JOIN lens_clean lm ON lm.lens_raw = p.lens_raw
 ${forReview
@@ -362,12 +370,15 @@ export function buildCleanupViewSql(
   // missing measurement distinct from a genuine zero throughout analytics.
   const raw = options?.rawColumns;
   const fileExtension = raw?.has('file_extension') ? "NULLIF(TRIM(p.file_extension), '')" : 'NULL::VARCHAR';
-  const sourceFile = raw?.has('source_file_id') ? 'p.source_file_id' : 'NULL::BIGINT';
+  const sourceFile = raw?.has('source_file_id') ? 'CASE WHEN p.source_file_id > 0 THEN p.source_file_id END' : 'NULL::BIGINT';
   const fileSize = raw?.has('source_file_id') && raw.has('file_size_bytes')
     ? 'CASE WHEN p.source_file_id > 0 AND p.file_size_bytes > 0 THEN p.file_size_bytes END'
     : 'NULL::BIGINT';
   const lastExport = raw?.has('last_export_time') ? 'TRY_CAST(p.last_export_time AS DATE)' : 'NULL::DATE';
   const recordedExport = raw?.has('last_export_time') ? `${lastExport} IS NOT NULL` : 'NULL::BOOLEAN';
+  const videoDuration = raw?.has('video_duration')
+    ? 'CASE WHEN p.is_video AND isfinite(p.video_duration) AND p.video_duration > 0 THEN p.video_duration END'
+    : 'NULL::DOUBLE';
   // The type field and general mask flags can each be present alone.
   // Preserve both sources in photos_raw and combine their evidence here.
   const maskBits = raw?.has('mask_type_bits') ? 'p.mask_type_bits' : 'NULL::SMALLINT';
@@ -399,26 +410,28 @@ export function buildCleanupViewSql(
     'CASE WHEN p.aperture IS NOT NULL AND p.aperture > 0 AND cm_db.crop_factor IS NOT NULL AND cm_db.crop_factor > 0 THEN ROUND(p.aperture * cm_db.crop_factor, 2) ELSE NULL END';
 
   return `
-CREATE OR REPLACE TABLE photos_clean AS
+-- Keep the distinct country spellings for filter search and cleanup review.
+-- Reading this lookup avoids grouping the whole cleaned catalog again.
+CREATE OR REPLACE TEMP TABLE ctry_map AS
 WITH
   distinct_ctry AS (
     SELECT DISTINCT country_raw FROM photos_raw
   ),
   ctry_rx AS (
     SELECT country_raw, ${ctryRxExpr} AS rx_val FROM distinct_ctry
-  ),
-  ctry_map AS (
-    SELECT
-      c.country_raw,
-      CASE WHEN regexp_full_match(COALESCE(a.to_val, c.rx_val), '${missingPlace}', 'i')
-        THEN 'Unknown' ELSE COALESCE(a.to_val, c.rx_val) END AS country
-    FROM ctry_rx c
-    LEFT JOIN (
-      SELECT from_val, FIRST(to_val) AS to_val FROM alias_country GROUP BY from_val
-    ) a ON a.from_val = c.rx_val
-      AND NOT regexp_full_match(c.country_raw, '${missingPlace}', 'i')
-      AND NOT regexp_full_match(c.rx_val, '${missingPlace}', 'i')
-  ),
+  )
+SELECT c.country_raw, c.rx_val,
+  CASE WHEN regexp_full_match(COALESCE(a.to_val, c.rx_val), '${missingPlace}', 'i')
+    THEN 'Unknown' ELSE COALESCE(a.to_val, c.rx_val) END AS country
+FROM ctry_rx c
+LEFT JOIN (
+  SELECT from_val, FIRST(to_val) AS to_val FROM alias_country GROUP BY from_val
+) a ON a.from_val = c.rx_val
+  AND NOT regexp_full_match(c.country_raw, '${missingPlace}', 'i')
+  AND NOT regexp_full_match(c.rx_val, '${missingPlace}', 'i');
+
+CREATE OR REPLACE TABLE photos_clean AS
+WITH
   ${validatedCaptureSql()},
   enriched AS (
 SELECT
@@ -432,6 +445,7 @@ SELECT
   -- A placeholder city should count as missing in cards, charts and GPS cells.
   CASE WHEN regexp_full_match(p.city, '${missingPlace}', 'i') THEN '' ELSE COALESCE(TRIM(p.city), '') END AS city,
   p.rating, p.pick, p.color_label, p.file_format, p.is_virtual_copy, p.is_video,
+  ${videoDuration} AS video_duration,
   ${fileExtension} AS file_extension,
   ${sourceFile} AS source_file_id,
   ${fileSize} AS file_size_bytes,
@@ -799,7 +813,7 @@ const LENS_BRAND_SOURCE_LABELS: Record<LensSource, string> = {
   confirmed: 'Confirmed',
   inferred: 'Inferred',
   saved: 'Saved Rule',
-  assigned: 'Snapshot Decision',
+  assigned: 'Lens Decision',
   unresolved: 'Unresolved',
   missing: 'Missing Lens Description',
 };
@@ -832,6 +846,14 @@ export function getDimensionSpec(dim: DimensionKey, alias = 'dim_val', activity 
   switch (dim) {
     case 'capture_year':
       return getDimensionSpec('year', alias);
+    case 'edit_year':
+      return { selectExpr: 'edit_year::VARCHAR', orderExpr: `TRY_CAST(${alias} AS INTEGER)` };
+    case 'capture_date':
+      return {
+        selectExpr: 'capture_date::VARCHAR',
+        orderExpr: alias,
+        populationFilterExpr: 'capture_date IS NOT NULL',
+      };
     case 'year': {
       const year = activity ? 'YEAR(activity_time)' : 'year';
       return {
@@ -1239,9 +1261,11 @@ export function filteredPhotoSource(filters: GlobalFilters): string {
 
 function explorerSource(
   filters: GlobalFilters, metric: MetricKey, dims: DimensionKey[], tools: readonly string[], range?: ActivityDateRange,
-  padToolSeries = false,
+  padToolSeries = false, hasActivityHours = true,
 ): string {
   const photos = filteredPhotoSource(filters);
+  if (metric === 'total_video_minutes') return `(SELECT * FROM ${photos} WHERE is_video)`;
+  if (metric === 'median_first_export_days') return buildFirstExportDelaySource(photos, hasActivityHours);
   if (!isActivityMetric(metric)) return photos;
 
   // The photo selection, including capture date, happens before expanding
@@ -1456,13 +1480,14 @@ remainder_label AS (
 function measurementMedianSql(
   input: string,
   source: string,
-  { bySeries, deduplicate }: { bySeries: boolean; deduplicate: boolean }
+  { bySeries, deduplicate, filter }: { bySeries: boolean; deduplicate: boolean; filter?: string }
 ): string {
   const key = bySeries ? 'series_val, ' : '';
   const readings = deduplicate
     ? `(SELECT DISTINCT ${key}id, ${input} FROM ${source})`
     : source;
-  return `SELECT ${key}MEDIAN(${input}) AS y_median FROM ${readings}${bySeries ? ' GROUP BY series_val' : ''}`;
+  const aggregate = `MEDIAN(${input})${filter ? ` FILTER (WHERE ${filter})` : ''}`;
+  return `SELECT ${key}${aggregate} AS y_median FROM ${readings}${bySeries ? ' GROUP BY series_val' : ''}`;
 }
 
 // Accumulate the stored event weights per UTC hour. The two middle ranks
@@ -1500,10 +1525,40 @@ function eligibleCountSql(metric: MetricKey): string {
   return count ? `, ${count} AS eligible_count` : '';
 }
 
-// Reuse the denominator from the percentage expression, including the
-// pre-limit total carried forward by percentile ranking.
-function denominatorSql(metric: MetricKey, total: string): string {
-  return METRIC_DEFINITIONS[metric].kind === 'share' ? `, ${total} AS denominator_count` : '';
+// Ratios can supply a denominator within each group. Shares use the
+// population before any display limit, even after percentile ranking.
+function denominatorSql(metric: MetricKey, total?: string): string {
+  const { kind, denominatorCountSql } = METRIC_DEFINITIONS[metric];
+  const denominator = denominatorCountSql ?? (kind === 'share' ? total : undefined);
+  return denominator ? `, ${denominator} AS denominator_count` : '';
+}
+
+const atlasRegionSql = `CASE country ${[...atlasNames]
+  .map(([alias, name]) => `WHEN ${sqlQuote(alias)} THEN ${sqlQuote(name)}`).join(' ')} ELSE country END`;
+
+function singleAxisFileSizeGroups(metric: MetricKey, category: string, fromSql: string, region?: string): string | undefined {
+  if (metric !== 'total_file_size_mb' && metric !== 'median_file_size_mb') return;
+  const total = metric === 'total_file_size_mb';
+  const reduction = total ? 'SUM(bytes) / 1000000.0'
+    : `ROUND(MEDIAN(bytes) / 1000000.0, ${METRIC_DEFINITIONS[metric].decimalPlaces})`;
+  const counts = total
+    ? 'SUM(entry_count)::BIGINT AS row_count, SUM(measured_entries)::BIGINT AS eligible_count'
+    : 'COUNT(source_file_id) AS row_count, COUNT(bytes) AS eligible_count';
+  // Reduce to one reading per file within each displayed group. Keep
+  // unmeasured rows so they still contribute to the original population.
+  return `
+WITH files AS (
+  SELECT ${region ?? category} AS x_val, source_file_id, MAX(file_size_bytes) AS bytes
+    ${region ? ', MIN(country) AS country' : ''}
+    ${total ? ', COUNT(*) AS entry_count, COUNT(file_size_bytes) AS measured_entries' : ''}
+  ${fromSql}
+  GROUP BY 1, 2
+),
+agg AS (
+  SELECT ${region ? 'MIN(country) AS x_val' : 'x_val'}, ${reduction} AS metric_val, ${counts}
+  FROM files
+  GROUP BY x_val
+)`;
 }
 
 export const EXPLORER_PAGE_SIZE = 200;
@@ -1518,18 +1573,19 @@ function buildScatterQuery(config: ExplorerChartConfig, filters: GlobalFilters):
   const fromSql = buildFromWithUnnest(filteredPhotoSource(filters), [group], conditions);
   const requestedSize = config.minGroupSize ?? 1;
   const minGroupSize = Number.isSafeInteger(requestedSize) ? Math.max(1, Math.min(requestedSize, MAX_GROUP_SIZE)) : 1;
+  const sample = minGroupSize > 1 && (xMetric === 'pick_share_of_flags' || yMetric === 'pick_share_of_flags')
+    ? FLAGGED_COUNT_SQL : 'COUNT(*)';
   const coverage = (metric: MetricKey, axis: 'x' | 'y') => {
-    const { kind, inputs, rowCountSql, eligibleCountSql: explicitCount } = METRIC_DEFINITIONS[metric];
+    const { kind, inputs, rowCountSql, denominatorCountSql, eligibleCountSql: explicitCount } = METRIC_DEFINITIONS[metric];
     const eligible = axis === 'x' ? 'eligible_count' : 'eligible_y_count';
     const denominator = axis === 'x' ? 'denominator_count' : 'denominator_y_count';
-    if (metric === 'cropped_count') return [];
     if (metric === 'avg_frame_retained_pct') return [
       `${MEASURED_CROPS_SQL} AS ${eligible}`,
       `${CROPPED_COUNT_SQL} AS ${denominator}`,
     ];
     if (explicitCount) return [
       `${explicitCount} AS ${eligible}`,
-      `${rowCountSql ?? 'COUNT(*)'} AS ${denominator}`,
+      `${denominatorCountSql ?? rowCountSql ?? 'COUNT(*)'} AS ${denominator}`,
     ];
     if (kind === 'measurement' || kind === 'sum' || kind === 'distinct') return [
       `COUNT(${inputs[0]}) AS ${eligible}`,
@@ -1558,16 +1614,31 @@ function buildScatterQuery(config: ExplorerChartConfig, filters: GlobalFilters):
 SELECT ${columns.join(',\n  ')}
 ${fromSql}
 GROUP BY 1
-HAVING COUNT(*) >= ${minGroupSize}
+HAVING ${sample} >= ${minGroupSize}
 ORDER BY ${orderBy}, x_val ASC NULLS LAST
 ${limit}`.trim();
+}
+
+function queryTableMetrics(config: ExplorerChartConfig): readonly MetricKey[] {
+  if (config.chartType !== 'table' || config.tableColumns === undefined) return [];
+  if (!validTableColumns(config, config.tableColumns)) throw new Error('Invalid Explorer table columns.');
+  return config.tableColumns;
+}
+
+export function tableMetricSqlColumn(metric: MetricKey, primary: MetricKey) {
+  return metric === primary ? 'metric_val' : `table_metric_${metric}` as const;
 }
 
 export function buildExplorerQuery(
   config: ExplorerChartConfig,
   filters: GlobalFilters,
-  pageIndex?: number
+  pageIndex?: number,
+  hasActivityHours = true,
 ): string {
+  if (config.xDim === 'edit_year' || config.breakdownDim === 'edit_year') {
+    const problem = chartIssue(config);
+    if (problem) throw new Error(problem);
+  }
   // Paging applies to the final groups, after ranking, percentages and
   // running totals. Omitting the page gives CSV exactly the same ordering.
   const paged = pageIndex !== undefined;
@@ -1583,15 +1654,55 @@ export function buildExplorerQuery(
   const breakdown = config.breakdownDim !== 'none' && config.breakdownDim !== config.xDim
     ? config.breakdownDim : undefined;
   const tools = selectedDevelopTools(config);
-  const source = explorerSource(filters, config.metric, breakdown ? [config.xDim, breakdown] : [config.xDim],
-    tools, config.activityRange, breakdown === 'develop_tool');
+  const additionalMetrics = queryTableMetrics(config).filter(metric => metric !== config.metric);
+  const showFocalSources = config.chartType === 'table'
+    && (config.metric === 'focal_length_35mm_sources' || additionalMetrics.includes('focal_length_35mm_sources'));
+  const focalSourceAggregates = showFocalSources ? `, ${FOCAL_35MM_SOURCE_AGGREGATES}` : '';
+  const focalSourceColumns = showFocalSources ? `, ${FOCAL_35MM_SOURCE_COLUMNS.join(', ')}` : '';
+  const showEditCoverage = config.chartType === 'table'
+    && (config.metric === 'edit_estimate_count' || additionalMetrics.includes('edit_estimate_count'));
+  // The ranking metric's row count can include videos or count files.
+  const editCoverageAggregate = showEditCoverage ? ', COUNT(*) FILTER (WHERE NOT is_video) AS edit_estimate_population' : '';
+  const editCoverageColumn = showEditCoverage ? ', edit_estimate_population' : '';
+  const roundExposure = config.chartType === 'table' && config.roundExposureAverages;
+  const groupedMetricSql = (metric: MetricKey) => metricSql(metric, roundExposure ? PARAMETER_AVERAGE_PRECISION[metric] : undefined);
+  const supplementalDelay = additionalMetrics.includes('median_first_export_days');
+  const exportDelay = config.metric === 'median_first_export_days';
+  // With video and photo metrics side by side, keep every matching capture
+  // group. The video aggregate itself only reads measured video durations.
+  const source = config.xDim === 'edit_year' ? editYearSource(filteredPhotoSource(filters))
+    : supplementalDelay ? buildFirstExportDelaySource(filteredPhotoSource(filters), hasActivityHours)
+    : additionalMetrics.length > 0 && config.metric === 'total_video_minutes' ? filteredPhotoSource(filters)
+      : explorerSource(filters, config.metric, breakdown ? [config.xDim, breakdown] : [config.xDim],
+      tools, config.activityRange, breakdown === 'develop_tool', hasActivityHours);
   const xSpec = getDimensionSpec(config.xDim, 'x_val', activity);
   const { kind, inputs, rowCountSql = 'COUNT(*)', rateSampleSql = 'COUNT(*)' } = METRIC_DEFINITIONS[config.metric];
-  const metricExpr = metricSql(config.metric);
+  const metricExpr = groupedMetricSql(config.metric);
+  const allInputs = [...new Set([...inputs, ...additionalMetrics.flatMap(metric => METRIC_DEFINITIONS[metric].inputs)])];
+  if (showEditCoverage && !allInputs.includes('is_video')) allInputs.push('is_video');
+  const metricColumns = additionalMetrics.map(metric => `, ${tableMetricSqlColumn(metric, config.metric)}`).join('');
+  const delayFilter = ' FILTER (WHERE first_delay_reading)';
+  const metricAggregates = (deduplicateDelay: boolean) => additionalMetrics.map(metric => {
+    const condition = deduplicateDelay && metric === 'median_first_export_days' ? delayFilter : '';
+    return `, ${groupedMetricSql(metric)}${condition} AS ${tableMetricSqlColumn(metric, config.metric)}`;
+  }).join('');
+  const isoRange = config.metric === 'iso_percentile_range';
+  const rangeAggregates = isoRange ? `, ${metricSql('iso_p10')} AS iso_p10, ${metricSql('iso_p90')} AS iso_p90` : '';
   const reference = medianAxis(config);
   const measurement = reference === 'y' ? inputs[0] : undefined;
+  const measurementFilter = config.metric === 'iso_p10' || config.metric === 'iso_p90' ? VALID_ISO_READING : undefined;
   const activityMedian = activity && reference === 'x';
   const eligibleCount = eligibleCountSql(config.metric);
+  const groupDenominator = denominatorSql(config.metric);
+  const negativeDelays = exportDelay
+    ? ', COUNT(*) FILTER (WHERE first_export_precedes_capture) AS negative_delay_count' : '';
+  const negativeDelayColumn = exportDelay ? ', negative_delay_count' : '';
+  const groupAggregates = (deduplicateDelay: boolean) => exportDelay && deduplicateDelay ? {
+    metric: metricExpr + delayFilter,
+    rowCount: rowCountSql + delayFilter,
+    eligible: `, COUNT(first_export_delay_days)${delayFilter} AS eligible_count`,
+    negative: ', COUNT(*) FILTER (WHERE first_export_precedes_capture AND first_delay_reading) AS negative_delay_count',
+  } : { metric: metricExpr, rowCount: rowCountSql, eligible: eligibleCount, negative: negativeDelays };
   const minimum = minimumRateGroupSize(config);
   const rateStack = isCullingRateStack(config) ? CULLING_RATES[config.metric] : undefined;
   const isCumulative = kind === 'running';
@@ -1617,7 +1728,7 @@ export function buildExplorerQuery(
       !isCumulative && explorerLimitTarget(config) === 'categories' && topMode !== 'all';
     const usePieRemainder = config.chartType === 'pie' && config.pieRemainder === true
       && rankCategories && (topN !== undefined || topMode === 'percentile')
-      && (kind === 'count' || kind === 'sum');
+      && (isCountMetric(config.metric) || kind === 'sum');
     const limitSql = rankCategories && topN !== undefined
       ? `LIMIT ${normalizeLimitCount(topN, 'categories')}`
       : pageLimit;
@@ -1641,22 +1752,35 @@ export function buildExplorerQuery(
 
     // Keep the original readings available until the chart's category
     // order and limits have been applied. The normal query skips this CTE.
+    const deduplicateDelay = !!xSpec.unnestColumn && (supplementalDelay || exportDelay && additionalMetrics.length > 0);
+    const uniqueDelays = exportDelay && !!xSpec.unnestColumn && !deduplicateDelay;
     const readingColumns = activityMedian ? 'activity_time, activity_count'
-      : measurement ? `${measurement}${xSpec.unnestColumn ? ', id' : ''}` : '';
+      : measurement || uniqueDelays || deduplicateDelay
+        ? `${allInputs.join(', ')}${xSpec.unnestColumn ? ', id' : ''}` : '';
+    const delayReading = deduplicateDelay
+      ? `, ROW_NUMBER() OVER (PARTITION BY ${xSpec.selectExpr}, id) = 1 AS first_delay_reading` : '';
     const readings = readingColumns ? `readings AS (
-  SELECT ${xSpec.selectExpr} AS x_val, ${readingColumns}
+  SELECT ${uniqueDelays ? 'DISTINCT ' : ''}${xSpec.selectExpr} AS x_val, ${readingColumns}${delayReading}
   ${fromSql}
 ),
 ` : '';
+    // Counts double as Travel's rankings, so the renderer sums those by
+    // region. Other map metrics need the original readings grouped together
+    // before calculating rates, medians or distinct files. Retain an actual
+    // catalog label for the tooltip and table even when it differs from the atlas.
+    const region = config.chartType === 'world_map' && config.metric !== 'count' ? atlasRegionSql : undefined;
     // Keep counts integral so the percentile cutoff uses exact decimal arithmetic.
-    const groups = `
+    const fileSizeGroups = additionalMetrics.length === 0
+      ? singleAxisFileSizeGroups(config.metric, xSpec.selectExpr, fromSql, region) : undefined;
+    const aggregates = groupAggregates(deduplicateDelay);
+    const groups = fileSizeGroups ?? `
 WITH ${readings}agg AS (
   SELECT
-    ${readings ? 'x_val' : xSpec.selectExpr} AS x_val,
-    ${usePieRemainder ? METRIC_DEFINITIONS[config.metric].aggregateSql : metricExpr} AS metric_val,
-    ${rowCountSql} AS row_count${eligibleCount}
+    ${region ? 'MIN(country)' : readings ? 'x_val' : xSpec.selectExpr} AS x_val,
+    ${usePieRemainder ? METRIC_DEFINITIONS[config.metric].aggregateSql : aggregates.metric} AS metric_val,
+    ${aggregates.rowCount} AS row_count${aggregates.eligible}${groupDenominator}${aggregates.negative}${rangeAggregates}${metricAggregates(deduplicateDelay)}${focalSourceAggregates}${editCoverageAggregate}
   ${readings ? 'FROM readings' : fromSql}
-  GROUP BY 1${minimum ? `\n  HAVING ${rateSampleSql} >= ${minimum}` : ''}
+  GROUP BY ${region ?? '1'}${minimum ? `\n  HAVING ${rateSampleSql} >= ${minimum}` : ''}
 )`;
     const percentile = usePercentile ? `,
 ranked AS (
@@ -1700,6 +1824,7 @@ other AS (
   FROM agg CROSS JOIN remainder_label
   WHERE NOT EXISTS (SELECT 1 FROM visible WHERE visible.x_val IS NOT DISTINCT FROM agg.x_val)
   GROUP BY label
+  HAVING COUNT(metric_val) > 0
 ),
 slices AS (
   SELECT *, NULL::VARCHAR AS remainder_label FROM visible
@@ -1715,7 +1840,7 @@ SELECT
   x_val,
   'Total' AS series_val,
   ${metricSelectExpr} AS metric_val,
-  row_count${eligibleCount ? ', eligible_count' : ''}${denominatorSql(config.metric, totalCount)}${pageCount}
+  row_count${eligibleCount ? ', eligible_count' : ''}${negativeDelayColumn}${isoRange ? ', iso_p10, iso_p90' : ''}${groupDenominator ? ', denominator_count' : denominatorSql(config.metric, totalCount)}${metricColumns}${focalSourceColumns}${editCoverageColumn}${pageCount}
 FROM ${usePercentile ? 'filtered' : 'agg'}
 ORDER BY ${orderBy}
 ${usePercentile ? '' : limitSql}`.trim();
@@ -1734,7 +1859,7 @@ ORDER BY ${orderBy}
 `.trim();
     if (!measurement) return `${groups}${percentile}\n${cells}`.trim();
     const median = measurementMedianSql(measurement, medianSource, {
-      bySeries: false, deduplicate: !!xSpec.unnestColumn,
+      bySeries: false, deduplicate: !!xSpec.unnestColumn, filter: measurementFilter,
     });
     return `
 ${groups}${percentile},
@@ -1758,11 +1883,13 @@ ORDER BY ${orderBy}
   const useXPercentile = canRankX && config.xTopMode === 'percentile';
   const useXCount = canRankX && !useXPercentile && config.xTopN !== undefined;
   const rankXCategories = useXPercentile || useXCount;
-  const rankUniqueEntries = bSpec.unnestColumn !== undefined && (sortByValue || rankXCategories);
-
-  const columns = [...inputs, `${xSpec.selectExpr} AS x_val`];
   const repeatedReadings = !!(xSpec.unnestColumn || bSpec.unnestColumn);
-  if (rankUniqueEntries || ((measurement || activityMedian) && repeatedReadings)) columns.push('id');
+  const uniqueDelays = exportDelay && repeatedReadings;
+  const deduplicateDelay = repeatedReadings && (supplementalDelay || exportDelay && additionalMetrics.length > 0);
+  const rankUniqueEntries = (bSpec.unnestColumn !== undefined || uniqueDelays) && (sortByValue || rankXCategories);
+
+  const columns = [...allInputs, `${xSpec.selectExpr} AS x_val`];
+  if (rankUniqueEntries || uniqueDelays || deduplicateDelay || ((measurement || activityMedian) && repeatedReadings)) columns.push('id');
   // Remove repeated memberships from X ranking without collapsing activity
   // from the same photo in different hours or with different tools.
   if ((rankUniqueEntries && activity) || activityMedian) columns.push('activity_time');
@@ -1878,20 +2005,25 @@ x_totals AS (
   const orderBy = `${xOrderExpr}, row_count DESC, ${seriesOrder('b')}`;
   const sortColumns = sortByValue ? `, t.x_total${aggregateSortMetric ? ', t.x_metric' : ''}` : '';
   const withinX = 'SUM(COUNT(*)) OVER (PARTITION BY b.x_val)';
+  const aggregates = groupAggregates(deduplicateDelay);
   // Group the numerators first and divide each one by the same population.
   // Leave segments unrounded so their plotted heights add to the full rate.
   const cellMetric = rateStack ? `100.0 * (${rateStack.countSql}) / NULLIF(${withinX}, 0)`
-    : kind === 'share' ? percentageSql('COUNT(*)', withinX) : metricExpr;
+    : kind === 'share' ? percentageSql('COUNT(*)', withinX) : aggregates.metric;
   const population = rateStack ? `, ${rateStack.countSql} AS eligible_count, ${withinX} AS denominator_count`
-    : eligibleCount + denominatorSql(config.metric, withinX);
+    : aggregates.eligible + denominatorSql(config.metric, withinX);
+  // Export latency counts an item once per group, including Other. Keep
+  // membership rows for companion metrics that count each assignment.
+  const cellSource = deduplicateDelay ? `(SELECT *, ROW_NUMBER() OVER (PARTITION BY x_val, series_val, id) = 1 AS first_delay_reading
+      FROM bucketed)` : uniqueDelays ? '(SELECT DISTINCT ON (x_val, series_val, id) * FROM bucketed)' : 'bucketed';
   const cells = `
 SELECT
   b.x_val,
   b.series_val${measurement ? sortColumns : ''},
   ${remainderLabel('b')},
   ${cellMetric} AS metric_val,
-  CAST(${rowCountSql} AS DOUBLE) AS row_count${population}${pageCount}
-FROM bucketed b
+  CAST(${aggregates.rowCount} AS DOUBLE) AS row_count${population}${aggregates.negative}${rangeAggregates}${metricAggregates(deduplicateDelay)}${focalSourceAggregates}${editCoverageAggregate}${pageCount}
+FROM ${cellSource} b
 ${sortByValue ? 'JOIN x_totals t ON t.x_val IS NOT DISTINCT FROM b.x_val' : ''}
 GROUP BY b.x_val, b.series_val${sortColumns}`;
   if (activityMedian) {
@@ -1921,10 +2053,12 @@ ${ranked},
 displayed AS (${cells}
 ),
 medians AS (
-  ${measurementMedianSql(measurement, 'bucketed', { bySeries: true, deduplicate: repeatedReadings })}
+  ${measurementMedianSql(measurement, 'bucketed', {
+    bySeries: true, deduplicate: repeatedReadings, filter: measurementFilter,
+  })}
 )
 SELECT b.x_val, b.series_val, b.remainder_label, b.metric_val, b.row_count,
-  b.eligible_count, m.y_median
+  b.eligible_count${negativeDelayColumn}, m.y_median
 FROM displayed b
 JOIN medians m ON m.series_val IS NOT DISTINCT FROM b.series_val
 ORDER BY ${orderBy}
@@ -1934,9 +2068,11 @@ ORDER BY ${orderBy}
 // Column controls operate on complete chart groups, after measures, limits
 // and remainder labels are resolved. Return only the requested page to React.
 export function buildExplorerTablePageQuery(
-  config: ExplorerChartConfig, filters: GlobalFilters, pageIndex: number, query?: ChartTableQuery,
+  config: ExplorerChartConfig, filters: GlobalFilters, pageIndex: number, query?: ChartTableQuery, hasActivityHours = true,
 ): string {
-  if (!query || (!query.sort && !Object.keys(query.filters).length)) return buildExplorerQuery(config, filters, pageIndex);
+  if (!query || (!query.sort && !Object.keys(query.filters).length)) {
+    return buildExplorerQuery(config, filters, pageIndex, hasActivityHours);
+  }
   if (config.chartType !== 'table' || !Number.isSafeInteger(pageIndex) || pageIndex < 0) {
     throw new Error('Expected a data table and a non-negative page index.');
   }
@@ -1945,11 +2081,16 @@ export function buildExplorerTablePageQuery(
   const x = "COALESCE(x_val, 'Unknown')";
   const series = breakdown ? "COALESCE(series_val, remainder_label, 'Total')" : 'series_val';
   const population = eligibleCountSql(config.metric) ? 'eligible_count' : 'row_count';
+  const tableMetrics = new Map<string, MetricKey>(queryTableMetrics(config).map(metric => [`metric:${metric}`, metric]));
   const values: Record<string, string> = {
     category: x, series, metric: 'metric_val',
+    ...(config.metric === 'iso_percentile_range' && { iso_p10: 'iso_p10', iso_p90: 'iso_p90' }),
     population: config.metric === 'recorded_export_rate'
       ? `CASE WHEN metric_val IS NOT NULL THEN ${population} END` : population,
+    ...(config.metric === 'median_first_export_days' && { negative_delay: 'negative_delay_count' }),
   };
+  for (const [id, metric] of tableMetrics) values[id] = tableMetricSqlColumn(metric, config.metric);
+  if (METRIC_DEFINITIONS[config.metric].kind === 'per_day') values.denominator = 'denominator_count';
   const dimensionOrder = (key: DimensionKey, value: string) => {
     const expr = getDimensionSpec(key, value).orderExpr;
     return expr === value ? `NULLIF(${value}, 'Unknown') COLLATE NOCASE`
@@ -1967,13 +2108,23 @@ export function buildExplorerTablePageQuery(
       return [`contains(lower(${expr}), lower(${sqlQuote(filter.trim())}))`];
     }
     if (filter === '—') return [`(${expr}) IS NULL`];
-    const comparison = parseChartNumber(filter, id === 'metric' ? METRIC_DEFINITIONS[config.metric].unit : undefined);
+    const metric = id === 'metric' ? config.metric : tableMetrics.get(id);
+    const definition = metric ? METRIC_DEFINITIONS[metric] : undefined;
+    if (definition?.kind === 'date') {
+      const comparison = tableMetrics.has(id) && /^(>=|<=|>|<|=)\s*(.*)$/.exec(filter.trim());
+      if (comparison) {
+        const date = parseIsoDate(comparison[2]);
+        return [date ? `(${expr}) ${comparison[1]} ${date.getTime() / 86_400_000}` : 'FALSE'];
+      }
+      return [`contains(CAST(DATE '1970-01-01' + ${expr}::INTEGER AS VARCHAR), ${sqlQuote(filter.trim())})`];
+    }
+    const comparison = parseChartNumber(filter, definition?.unit);
     if (!comparison) return ['FALSE'];
     if (comparison.bounds) {
       const bounded = comparison.boundsScale ? `(${expr}) * ${comparison.boundsScale}` : `(${expr})`;
       return [`${bounded} >= ${comparison.bounds[0]} AND ${bounded} < ${comparison.bounds[1]}`];
     }
-    const value = !comparison.size && id === 'metric' && config.metric === 'total_file_size_mb' ? `ROUND(${expr}, 3)` : expr;
+    const value = !comparison.size && metric === 'total_file_size_mb' ? `ROUND(${expr}, 3)` : expr;
     return [`(${value}) ${comparison.operator} ${comparison.value}`];
   });
   const sort = query.sort && Object.hasOwn(orders, query.sort.column) ? orders[query.sort.column] : undefined;
@@ -1981,7 +2132,7 @@ export function buildExplorerTablePageQuery(
   return `
 WITH chart_table AS (
   SELECT *, ROW_NUMBER() OVER () AS display_order
-  FROM (${buildExplorerQuery(config, filters)})
+  FROM (${buildExplorerQuery(config, filters, undefined, hasActivityHours)})
 )
 SELECT * EXCLUDE (display_order), COUNT(*) OVER () AS total_rows
 FROM chart_table
@@ -2094,6 +2245,9 @@ function heatmapSource(
   developTool?: string | readonly string[],
   range?: ActivityDateRange,
 ) {
+  if (xDim === 'edit_year' || yDim === 'edit_year') {
+    throw new Error('Choose a bar, line, area or data table to group by Edit Year.');
+  }
   const tools = typeof developTool === 'string' ? [developTool] : developTool ?? [];
   const source = explorerSource(filters, metric, [xDim, yDim], tools, range);
   const activity = isActivityMetric(metric);
@@ -2185,6 +2339,7 @@ ranked_${axis} AS (
 )`;
   };
   const eligible = eligibleCountSql(metric);
+  const groupDenominator = denominatorSql(metric);
   const gridTotal = 'SUM(row_count) OVER ()';
   const value = kind === 'share' ? percentageSql('row_count', gridTotal) : 'metric_val';
   // Aggregate the same observations at three grains before applying either cap.
@@ -2197,7 +2352,7 @@ WITH groups AS (
     GROUPING_ID(x_val, y_val) AS marginal,
     ${metricSql(metric)} AS metric_val,
     ${rankSql} AS rank_value,
-    ${rowCountSql} AS row_count${eligible}
+    ${rowCountSql} AS row_count${eligible}${groupDenominator}
   ${fromSql}
   GROUP BY GROUPING SETS ((x_val, y_val), (x_val), (y_val))
 ),${axisRank('x', x)},${axisRank('y', y)}
@@ -2206,7 +2361,7 @@ UNION ALL BY NAME
 SELECT 1 AS kind, y_val, y_position FROM ranked_y
 UNION ALL BY NAME
 SELECT 2 AS kind, x_val, y_val, x_position, y_position, ${value} AS metric_val,
-    row_count${eligible ? ', eligible_count' : ''}${denominatorSql(metric, gridTotal)}
+    row_count${eligible ? ', eligible_count' : ''}${groupDenominator ? ', denominator_count' : denominatorSql(metric, gridTotal)}
 FROM groups JOIN ranked_x USING (x_val) JOIN ranked_y USING (y_val)
 WHERE marginal = 0
 ORDER BY kind, x_position, y_position

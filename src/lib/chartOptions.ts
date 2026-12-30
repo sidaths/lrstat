@@ -5,6 +5,7 @@ import {
   type XAXisComponentOption,
   type YAXisComponentOption,
 } from './echartsCore';
+import type { LineSeriesOption, TooltipComponentPositionCallback } from 'echarts';
 import type { ExplorerRow, GpsPointRow, HeatmapCell, HeatmapGrid } from './duckdbEngine';
 import {
   APERTURE_BUCKET_LIMITS,
@@ -25,6 +26,7 @@ import {
   SHUTTER_BUCKET_ORDER,
 } from './exifFormat';
 import { UNKNOWN_VIDEO_FORMAT } from './catalogFilters';
+import { atlasCountry } from './atlasCountry';
 import { isCullingRateStack, metricIssue } from './explorerRules';
 import { dimensionLabel, hasAlphabeticOrder } from './explorerOptions';
 import { formatActivityMedianDate } from './dateFilters';
@@ -35,7 +37,7 @@ import {
   LENS_TYPE_ORDER,
 } from './lensSpecsParser';
 import { countUnit, formatEditTimeValue, membershipUnit, populationDetail, populationValue, stackShareRows } from './metricPresentation';
-import { countPercentage, DEVELOP_TOOL_ACTION_BUCKETS, isActivityMetric, isEditTimeMetric, METRIC_DEFINITIONS, metricSuffix } from './metrics';
+import { countPercentage, DEVELOP_TOOL_ACTION_BUCKETS, isActivityMetric, isCountMetric, isEditTimeMetric, METRIC_DEFINITIONS, metricSuffix } from './metrics';
 import { formatStorageMb, formatStorageTick } from './fileSize';
 import { medianAxis, ORDERED_AREA_MEDIAN_DIMS } from './medianRules';
 import { loadWorldGeoJson, type WorldGeoJson } from './geoLookup';
@@ -841,30 +843,41 @@ function categoryLabelFormatter(labels: readonly string[], width: number) {
 function layoutHeatmapColumns(labels: readonly string[], left: number, availableWidth?: number) {
   let rotate = labels.length > 12 ? 30 : 0;
   let width = rotate ? 84 : undefined;
-  let interval: 0 | 'auto' = 'auto';
-  const longest = labels.reduce((max, label) => Math.max(max, measureChartTextWidth(label)), 0);
+  let interval: number | 'auto' = 'auto';
+  let formatter: ((label: string) => string) | undefined;
+  const labelWidths = labels.map(measureChartTextWidth);
+  const longest = labelWidths.reduce((max, size) => Math.max(max, size), 0);
+  let widestDisplay: number | undefined;
   if (availableWidth && labels.length) {
     const step = (availableWidth - left - HEATMAP_RIGHT) / labels.length;
     const angle = longest <= step - 6 ? 0 : 35;
     const radians = angle * Math.PI / 180;
-    // Allow for the horizontal projection of both the text and its line
-    // height. If the budget is too short to be readable, retain tick culling.
     const budget = Math.floor((step - 6 - 14 * Math.sin(radians)) / Math.cos(radians));
-    if (budget >= Math.min(36, longest)) {
+    if (step > 0 && budget < 84 && labelWidths.filter(size => size > 120).length > 1) {
+      // Give long names room for identifying text. Space their rotated
+      // bounds apart horizontally, even if that means painting fewer ticks.
+      rotate = 60;
+      width = 120;
+      const formatColumn = categoryLabelFormatter(labels, width);
+      formatter = formatColumn;
+      widestDisplay = labels.reduce((max, label) => Math.max(max, measureChartTextWidth(formatColumn(label))), 0);
+      const horizontalSpan = widestDisplay * 0.5 + 14 * Math.sin(Math.PI / 3);
+      interval = Math.max(0, Math.ceil((horizontalSpan + 6) / step) - 1);
+    } else if (budget >= Math.min(36, longest)) {
       rotate = angle;
       width = Math.min(130, budget);
       interval = 0;
     }
   }
   const bottom = HEATMAP_BOTTOM + (rotate && width !== undefined
-    ? Math.ceil(Math.min(width, longest) * (rotate === 30 ? 0.5 : Math.sin(rotate * Math.PI / 180)))
+    ? Math.ceil((widestDisplay ?? Math.min(width, longest)) * Math.sin(rotate * Math.PI / 180))
     : 0);
   return {
     bottom,
     axisLabel: {
       rotate, interval, width, overflow: width === undefined ? undefined : 'truncate' as const,
-      hideOverlap: interval === 0,
-      formatter: width === undefined ? undefined : categoryLabelFormatter(labels, width),
+      hideOverlap: interval !== 'auto',
+      formatter: formatter ?? (width === undefined ? undefined : categoryLabelFormatter(labels, width)),
     },
   };
 }
@@ -1002,7 +1015,9 @@ export function applyResponsiveHorizontalGrid(option: EChartsOption, containerWi
 
 const DIMENSION_COUNT_NOUNS: Record<DimensionKey, [string, string]> = {
   year: ['year', 'years'],
+  edit_year: ['edit year', 'edit years'],
   capture_year: ['capture year', 'capture years'],
+  capture_date: ['shooting day', 'shooting days'],
   year_month: ['month', 'months'],
   last_export_month: ['export month', 'export months'],
   last_export_date: ['export date', 'export dates'],
@@ -1096,8 +1111,9 @@ export function formatChartDataSummary(
     return `${formatDimensionCount(config.xDim, xCount)} × ${formatDimensionCount(config.yDim, yCount)} (${cellCount.toLocaleString()} ${cellCount === 1 ? 'cell' : 'cells'})`;
   }
 
-  const xCount = new Set(rows.map((r) => r.x_val)).size;
-  const pieOther = config.chartType === 'pie' && rows.find(row => row.series_is_remainder);
+  const plotted = config.chartType === 'pie' ? rows.filter(row => row.metric_val !== null) : rows;
+  const xCount = new Set(plotted.map((r) => r.x_val)).size;
+  const pieOther = config.chartType === 'pie' && plotted.find(row => row.series_is_remainder);
   const categorySummary = (topCategories ? 'Top ' : '') + formatDimensionCount(config.xDim, pieOther ? xCount - 1 : xCount);
   if (pieOther) return `${categorySummary} + ${pieOther.x_val}`;
   const seriesCount = new Set(rows.map((r) => r.series_val)).size;
@@ -1111,7 +1127,7 @@ export function formatChartDataSummary(
     if (isStacked) {
       const summary = `${categorySummary}, stacked with ${formatDimensionCount(config.breakdownDim, seriesCount)}`;
       const unit = membershipUnit(config);
-      if (unit && config.chartType.endsWith('_100') && config.metric !== 'total_megapixels' && config.metric !== 'total_edit_seconds') {
+      if (unit && config.chartType.endsWith('_100') && (!config.metric || METRIC_DEFINITIONS[config.metric]?.kind !== 'sum')) {
         return `${summary} · Each bar shows the share of ${unit}`;
       }
       return summary;
@@ -1138,10 +1154,12 @@ function escapeHtml(text: string): string {
     .replace(/'/g, '&#39;');
 }
 
-function populationNote(detail: string): string {
-  return detail
-    ? `<div style="font-size:12px;line-height:1.4;opacity:0.8;text-align:right">${escapeHtml(detail)}</div>`
-    : '';
+function populationNote(detail: string, inline = false): string {
+  if (!detail) return '';
+  const style = 'font-size:12px;line-height:1.4;opacity:0.8';
+  return inline
+    ? `<span style="${style};font-weight:400;margin-right:4px">${escapeHtml(detail)}</span> `
+    : `<div style="${style};text-align:right">${escapeHtml(detail)}</div>`;
 }
 
 function formatTooltipNumber(val: number): string {
@@ -1173,6 +1191,61 @@ export function editTimeAxis(maximum: number, minimum = 0) {
 
 const TOOLTIP_VISIBLE_ROWS = 8;
 
+function axisTooltipPosition(mayScroll: boolean, median: boolean): TooltipComponentPositionCallback {
+  let vertical: {
+    element: HTMLElement; x: number; y: number;
+    top: number; bottom: number; width: number;
+  } | null = null;
+  return ([x, y], _params, element, _rect, { contentSize, viewSize }) => {
+    const [viewWidth, viewHeight] = viewSize;
+    let [width, height] = contentSize;
+    // Keep the median badge clear when a tap leaves the tooltip open.
+    let top = median ? 32 : 0;
+    let bottom = viewHeight;
+    if (mayScroll && element instanceof HTMLElement && element.parentElement) {
+      const chartTop = element.parentElement.getBoundingClientRect().top;
+      const pinned = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
+      top = Math.max(top, pinned - chartTop);
+      bottom = Math.min(bottom, window.innerHeight - chartTop);
+      const maxHeight = Math.max(0, Math.min(360, viewHeight * 0.9, bottom - top));
+      element.style.maxHeight = `${maxHeight}px`;
+      width = element.offsetWidth;
+      height = element.offsetHeight;
+      const region = element.querySelector<HTMLElement>('[data-tooltip-series]');
+      const scrollable = !!region && region.scrollHeight > region.clientHeight;
+      element.style.pointerEvents = scrollable ? 'auto' : 'none';
+      if (region) region.tabIndex = scrollable ? 0 : -1;
+      if (scrollable) {
+        // Keep the inspected pixel clickable and put the list on the very
+        // next pixel. A gap would follow the mouse on a slow approach.
+        const right = x + 1 + width <= viewWidth;
+        if (right || width <= x) {
+          vertical = null;
+          return [right ? x + 1 : x - width, Math.max(top, Math.min(y - height / 2, bottom - height))];
+        }
+        // Leave room for rounding between the canvas and the HTML tooltip.
+        const gap = 2;
+        // Hold the placement while the pointer crosses that gap. Moving the
+        // tooltip on each pixel would prevent a gradual approach from entering.
+        if (vertical?.element !== element || vertical.top !== top || vertical.bottom !== bottom ||
+          vertical.width !== width || Math.abs(vertical.x - x) > gap || Math.abs(vertical.y - y) > gap) {
+          vertical = { element, x, y, top, bottom, width };
+        }
+        const above = vertical.y - top - gap;
+        const below = bottom - vertical.y - gap;
+        element.style.maxHeight = `${Math.max(0, Math.min(maxHeight, Math.max(above, below)))}px`;
+        return [vertical.x - width / 2,
+          above > below ? vertical.y - gap - element.offsetHeight : vertical.y + gap];
+      }
+    }
+    vertical = null;
+    const gap = median ? 12 : 20;
+    const left = x + width + gap <= viewWidth ? x + gap : x - width - gap;
+    const preferredTop = median ? y - height / 2 : y + height + gap <= bottom ? y + gap : y - height - gap;
+    return [left, Math.max(top, Math.min(preferredTop, bottom - height))];
+  };
+}
+
 function seriesCellKey(category: string, seriesName: string): string {
   return JSON.stringify([category, seriesName]);
 }
@@ -1182,6 +1255,7 @@ export interface StackedTooltipOptions {
   ySuffix?: string;
   formatValue?: (value: number) => string;
   singleSeriesLabel?: string;
+  inlineDetails?: boolean;
   percentStack?: {
     values: ReadonlyMap<string, number>;
     totals: ReadonlyMap<string, number>;
@@ -1296,7 +1370,7 @@ function createAxisTooltipFormatter(
   count = false
 ): (params: unknown) => string {
   const ySuffix = opts.ySuffix ?? '';
-  const { percentStack } = opts;
+  const { percentStack, inlineDetails } = opts;
 
   return (params: unknown) => {
     const list = (Array.isArray(params) ? params : params ? [params] : []) as Array<{
@@ -1365,6 +1439,7 @@ function createAxisTooltipFormatter(
             : opts.formatValue ? escapeHtml(opts.formatValue(entry.val)) : formatTooltipNumber(entry.val) + ySuffix;
         }
         const isActive = hasActive && entry.seriesName === opts.activeSeriesName;
+        const note = count ? '' : populationNote(detail, inlineDetails);
         const baseRowStyle =
           'display:flex;align-items:center;justify-content:space-between;gap:16px;line-height:1.5;border-radius:4px;padding:1px 6px;margin:0 -6px';
         const rowStyle = isActive
@@ -1375,14 +1450,15 @@ function createAxisTooltipFormatter(
         return (
           `<div style="${rowStyle}">` +
           `<span${isActive ? ' data-active-series' : ''}>${entry.marker}${escapeHtml(opts.singleSeriesLabel ?? entry.seriesName)}</span>` +
-          `<span style="font-variant-numeric:tabular-nums;font-weight:500">${formattedVal}</span>` +
-          '</div>' + (count ? '' : populationNote(detail))
+          `<span style="font-variant-numeric:tabular-nums;font-weight:500">${inlineDetails ? note : ''}${formattedVal}</span>` +
+          '</div>' + (inlineDetails ? '' : note)
         );
       });
 
-    const rowsHtml = entries.length > TOOLTIP_VISIBLE_ROWS
+    const limitRows = entries.length > TOOLTIP_VISIBLE_ROWS;
+    const rowsHtml = limitRows || (!count && details?.size)
       ? '<div data-tooltip-series role="region" tabindex="0" aria-label="Series values" ' +
-        'style="position: relative; max-height: 180px; overflow-y: auto; overscroll-behavior: contain; padding: 0 6px; margin: 0 -6px">' +
+        `style="position: relative; ${limitRows ? 'max-height: 180px; ' : ''}overflow-y: auto; overscroll-behavior: contain; padding: 0 6px; margin: 0 -6px">` +
         rows.join('') + '</div>'
       : rows.join('');
     const title = `<div style="font-weight:600;margin-bottom:4px">${escapeHtml(axisLabel)}</div>`;
@@ -1407,7 +1483,7 @@ function createAxisTooltipFormatter(
 
     return (
       title + rowsHtml +
-      `<div style="display:flex;align-items:center;justify-content:space-between;gap:16px;border-top:1px solid ${opts.tc.tooltipBorder};margin-top:6px;padding-top:6px;font-weight:700">` +
+      `<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0 16px;border-top:1px solid ${opts.tc.tooltipBorder};margin-top:6px;padding-top:6px;font-weight:700">` +
       `<span>${percentStack?.populationUnit ? 'Total shown' : 'Total'}</span>` +
       `<span style="font-variant-numeric:tabular-nums">${totalStr}</span>` +
       '</div>'
@@ -1529,6 +1605,7 @@ function formatMeasurementMedian(
     case 'f/': return `f/${rounded}`;
     case '×': return `${rounded}×`;
     case 's': return formatEditTimeValue(value);
+    case 'days': return `${rounded} ${rounded === 1 ? 'day' : 'days'}`;
     default: return `${rounded} ${unit}`;
   }
 }
@@ -2037,16 +2114,26 @@ export function buildCountryMapData(
   rows: ExplorerRow[],
   theme: 'dark' | 'light'
 ) {
-  // Keep coverage even for countries without a plotted reading. A
-  // missing measurement has a population, an absent country does not.
-  const detailByCountry = new Map(rows.map(row =>
-    [row.x_val, populationDetail(config, row, config.media)]
-  ));
-  const rawEntries = rows.flatMap(({ x_val, metric_val }) =>
-    metric_val === null || !Number.isFinite(metric_val)
-      ? []
-      : [{ name: x_val, rawValue: metric_val }]
-  );
+  // Travel also uses the original count rows for its rankings. Combine
+  // spellings for the map only. Other metrics already group by region in SQL.
+  const byRegion = new Map<string, ExplorerRow>();
+  for (const row of rows) {
+    const region = atlasCountry(row.x_val);
+    const previous = byRegion.get(region);
+    byRegion.set(region, previous && config.metric === 'count' ? {
+      ...row, x_val: region, metric_val: (previous.metric_val ?? 0) + (row.metric_val ?? 0),
+      row_count: previous.row_count + row.row_count,
+    } : row);
+  }
+  // A missing measurement still has a population and a label.
+  const detailByCountry = new Map<string, string>();
+  const labelByCountry = new Map<string, string>();
+  const rawEntries: { name: string; rawValue: number }[] = [];
+  for (const [name, row] of byRegion) {
+    labelByCountry.set(name, row.x_val);
+    detailByCountry.set(name, populationDetail(config, row, config.media));
+    if (row.metric_val !== null && Number.isFinite(row.metric_val)) rawEntries.push({ name, rawValue: row.metric_val });
+  }
   const values = rawEntries.map((entry) => entry.rawValue);
   const { scale, unscale } = config.colorScale === 'log'
     ? buildLogCountryScale(values) : buildHeatmapScale(values, config.colorScale);
@@ -2080,7 +2167,7 @@ export function buildCountryMapData(
     const b = formatValue(max);
     return a === b ? a : `${a} – ${b}`;
   };
-  return { entries, formatValue, formatScale, formatBand, detailByCountry, logScale: config.colorScale === 'log' };
+  return { entries, formatValue, formatScale, formatBand, detailByCountry, labelByCountry, logScale: config.colorScale === 'log' };
 }
 
 function buildLogCountryScale(values: readonly number[]) {
@@ -2125,14 +2212,15 @@ export function buildCountryMapOption(
           data?: { rawValue?: number };
           value?: unknown;
         };
-        const label = escapeHtml(p.name || 'Unknown');
+        const name = p.name || 'Unknown';
+        const label = escapeHtml(data.labelByCountry.get(name) ?? name);
         const raw = p.data?.rawValue;
         const value = typeof raw === 'number' && Number.isFinite(raw)
           ? `<b>${escapeHtml(formatValue(raw))}</b>`
           : typeof p.value === 'number' && Number.isFinite(p.value)
             ? `<b>${escapeHtml(formatScale(p.value))}</b>`
             : 'No data';
-        return `${label}: ${value}${populationNote(data.detailByCountry.get(p.name ?? '') ?? '')}`;
+        return `${label}: ${value}${populationNote(data.detailByCountry.get(name) ?? '')}`;
       },
     },
     visualMap: {
@@ -2169,6 +2257,7 @@ export function buildCountryMapOption(
         emphasis: {
           label: {
             show: true,
+            formatter: ({ name }: { name: string }) => data.labelByCountry.get(name) ?? name,
             color: tc.mapEmphasisLabel,
             textBorderColor: tc.mapEmphasisLabelBorder,
             textBorderWidth: 2,
@@ -2428,7 +2517,8 @@ const seriesLabelOrder = new Intl.Collator(undefined, { numeric: true, sensitivi
 export function defaultSeriesOrder(dimension: SeriesConfig['breakdownDim']) {
   if (!dimension || dimension === 'none') return 'frequency';
   return DEFAULT_BREAKDOWN_VALUE_ORDER[dimension] || dimension === 'year' || dimension === 'capture_year' || dimension === 'year_month' ||
-    dimension === 'last_export_month' || dimension === 'last_export_date' || dimension === 'hour' || dimension === 'process_version'
+    dimension === 'capture_date' || dimension === 'last_export_month' || dimension === 'last_export_date' ||
+    dimension === 'hour' || dimension === 'process_version'
     ? 'dim_asc' : 'frequency';
 }
 
@@ -2439,12 +2529,14 @@ export function naturalSeriesRank(dimension: SeriesConfig['breakdownDim']): ((na
     const rank = order.indexOf(name);
     return rank < 0 ? UNRANKED_SERIES : rank;
   };
-  if (dimension === 'year' || dimension === 'capture_year') return name => Number(YEAR_CATEGORY_RE.exec(name)?.[1] ?? UNRANKED_SERIES);
+  if (dimension === 'year' || dimension === 'capture_year' || dimension === 'edit_year') {
+    return name => Number(YEAR_CATEGORY_RE.exec(name)?.[1] ?? UNRANKED_SERIES);
+  }
   if (dimension === 'hour') return name => Number(HOUR_CATEGORY_RE.exec(name)?.[1] ?? UNRANKED_SERIES);
   if (dimension === 'exposure_compensation_thirds' || dimension === 'nonzero_compensation_thirds') {
     return name => Number.isFinite(Number(name)) ? Number(name) : UNRANKED_SERIES;
   }
-  if (dimension === 'last_export_date') return name => {
+  if (dimension === 'capture_date' || dimension === 'last_export_date') return name => {
     const timestamp = Date.parse(name);
     return Number.isFinite(timestamp) ? timestamp : UNRANKED_SERIES;
   };
@@ -2463,6 +2555,58 @@ export function naturalSeriesRank(dimension: SeriesConfig['breakdownDim']): ((na
   };
 }
 
+function fillIsoRangePeriods(categories: string[], { xDim, sortOrder }: SeriesConfig): string[] {
+  if ((xDim !== 'year' && xDim !== 'year_month') || !sortOrder?.startsWith('dim_')) return categories;
+  const rank = naturalSeriesRank(xDim)!;
+  const step = sortOrder === 'dim_desc' ? -1 : 1;
+  const result: string[] = [];
+  let previous = UNRANKED_SERIES;
+  for (const category of categories) {
+    const current = rank(category);
+    if (previous !== UNRANKED_SERIES && current !== UNRANKED_SERIES) {
+      for (let missing = previous + step; (current - missing) * step > 0; missing += step) {
+        const year = Math.floor((missing - 1) / 12);
+        const month = (missing - 1) % 12 + 1;
+        result.push(xDim === 'year' ? String(missing)
+          : `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}`);
+      }
+    }
+    result.push(category);
+    previous = current;
+  }
+  return result;
+}
+
+function isoRangeBand(
+  categories: readonly string[], ranges: ReadonlyMap<string, readonly [number, number]>, color: string,
+): LineSeriesOption[] {
+  const bounds = categories.map(category => ranges.get(category));
+  const common = {
+    type: 'line', stack: 'iso-percentile-band', stackStrategy: 'all', symbol: 'none', silent: true,
+    legendHoverLink: false, tooltip: { show: false }, emphasis: { disabled: true },
+    lineStyle: { opacity: 0 }, connectNulls: false, z: 2,
+  } satisfies LineSeriesOption;
+  // ECharts fills from the stacked base to its sum. The transparent
+  // base gives the lower bound and the visible thickness reaches the upper.
+  return [
+    { ...common, id: 'iso-p10-base', data: bounds.map(range => range?.[0] ?? '-') },
+    {
+      ...common, id: 'iso-p90-fill', data: bounds.map(range => range ? range[1] - range[0] : '-'),
+      areaStyle: { color, opacity: 0.25 },
+      // An isolated reading has no neighbouring area segment.
+      markLine: {
+        silent: true, symbol: 'none', z: 2, animation: false, label: { show: false },
+        tooltip: { show: false }, emphasis: { disabled: true }, precision: 1,
+        lineStyle: { color, opacity: 0.35, width: 5, type: 'solid' },
+        data: bounds.flatMap((range, i) => {
+          if (!range || bounds[i - 1] || bounds[i + 1] || range[0] === range[1]) return [];
+          return [[{ coord: [i, range[0]] }, { coord: [i, range[1]] }]];
+        }),
+      },
+    },
+  ];
+}
+
 export function buildSeriesOption(
   config: SeriesConfig,
   rows: ExplorerRow[],
@@ -2479,12 +2623,17 @@ export function buildSeriesOption(
   const isStacked = isStacked100 || config.chartType === 'stacked_bar' || config.chartType === 'stacked_hbar';
   const metric = METRIC_DEFINITIONS[config.metric];
   const rateStack = isCullingRateStack(config);
+  const inlinePickDetails = rateStack && config.metric === 'pick_rate';
   const { kind, unit } = metric;
   const editTime = isEditTimeMetric(config.metric);
-  const countShares = isStacked100 && (kind === 'count' || kind === 'share');
+  const exportDelay = config.metric === 'median_first_export_days';
+  const showIsoRange = config.metric === 'iso_percentile_range';
+  const countShares = isStacked100 && (isCountMetric(config.metric) || kind === 'share');
   // Dashboards supply counts. Explorer may already have computed the
   // shares for its table and export. Never normalize a percentage twice.
-  if (isStacked100 && kind === 'count' && rows[0]?.denominator_count === undefined) rows = stackShareRows(rows);
+  if (isStacked100 && isCountMetric(config.metric) && rows[0]?.denominator_count === undefined) {
+    rows = stackShareRows(rows, config.metric);
+  }
   const categories = Array.from(new Set([
     ...(config.fillClockHours && rows.length > 0 ? CLOCK_HOURS : []), ...rows.map(r => r.x_val),
   ]));
@@ -2497,16 +2646,24 @@ export function buildSeriesOption(
   const qualifyingCounts = new Map<string, number>();
   const colSums = new Map<string, number>();
   const details = new Map<string, string>();
+  const isoRanges = new Map<string, readonly [number, number]>();
   const axis = medianAxis(config);
   const exactMedianBySeries = new Map<string, number | null>();
   for (const r of rows) {
     const key = seriesCellKey(r.x_val, r.series_val);
-    const detail = countShares ? '' : populationDetail(config, r, config.media);
+    const population = inlinePickDetails ? `${populationValue(r)} picked`
+      : countShares ? '' : populationDetail(config, r, config.media);
+    const { iso_p10: low, iso_p90: high } = r;
+    if (showIsoRange && low != null && high != null) isoRanges.set(r.x_val, [low, high]);
+    const detail = showIsoRange && low != null && high != null
+      ? [`P10–P90 ${formatTooltipNumber(low)}–${formatTooltipNumber(high)}`, population].filter(Boolean).join(' · ')
+      : population;
     if (detail) details.set(key, detail);
     if (r.metric_val !== null) lookup.set(key, r.metric_val);
-    rowCountLookup.set(key, (rowCountLookup.get(key) ?? 0) + r.row_count);
+    const count = countShares && kind === 'filtered_count' ? r.eligible_count ?? 0 : r.row_count;
+    rowCountLookup.set(key, (rowCountLookup.get(key) ?? 0) + count);
     if (isStacked100 || (isStacked && editTime)) {
-      const amount = countShares ? r.row_count : r.metric_val ?? 0;
+      const amount = countShares ? count : r.metric_val ?? 0;
       colSums.set(r.x_val, r.denominator_count ?? (colSums.get(r.x_val) ?? 0) + amount);
     }
     if (rateStack && r.eligible_count !== undefined && r.denominator_count !== undefined) {
@@ -2520,8 +2677,10 @@ export function buildSeriesOption(
   }
 
   const memberships = kind === 'count' && membershipUnit(config);
-  const ySuffix = isStacked100 ? '%' : metricSuffix(config.metric);
-  const formatAmount = editTime ? formatEditTimeValue : unit === 'MB' ? formatStorageMb : undefined;
+  const ySuffix = isStacked100 ? '%' : exportDelay ? ' d' : metricSuffix(config.metric);
+  const formatAmount = editTime ? formatEditTimeValue : unit === 'MB' ? formatStorageMb
+    : unit === 'min' ? (value: number) => `${value.toLocaleString()} min`
+    : exportDelay ? (value: number) => formatMeasurementMedian(value, unit) : undefined;
   const formatTooltipValue = !isStacked100 && formatAmount ? formatAmount
     : ySuffix ? (value: number) => `${value}${ySuffix}` : undefined;
 
@@ -2577,7 +2736,8 @@ export function buildSeriesOption(
         ],
       };
     }
-    const legendLayout = computeLegendLayout(categories, containerWidth);
+    const plottedCategories = totals.map(({ name }) => name);
+    const legendLayout = computeLegendLayout(plottedCategories, containerWidth);
     const option: EChartsOption = {
       color: tc.palette,
       tooltip: {
@@ -2588,7 +2748,7 @@ export function buildSeriesOption(
         extraCssText: tc.tooltipShadow,
         formatter: formatSlice,
       },
-      legend: buildLegendOption(categories, tc, containerWidth),
+      legend: buildLegendOption(plottedCategories, tc, containerWidth),
       series: [
         {
           type: 'pie',
@@ -2657,7 +2817,8 @@ export function buildSeriesOption(
     );
   }
 
-  const orderedCategories = isHorizontal ? [...categories].reverse() : categories;
+  const orderedCategories = isHorizontal ? [...categories].reverse()
+    : showIsoRange ? fillIsoRangePeriods(categories, config) : categories;
   const scrollBars = isHorizontal && config.scrollLongBars && orderedCategories.length > VISIBLE_HORIZONTAL_CATEGORIES;
   const showFlagCoverage = config.chartType === 'bar' && config.xDim === 'pick_label' &&
     seriesNames.length === 1 && (config.metric === 'recorded_export_rate' || editTime);
@@ -2670,9 +2831,11 @@ export function buildSeriesOption(
     type: isLine ? 'line' : 'bar',
     stack: isStacked ? 'total' : undefined,
     symbolSize: isLine ? 4 : undefined,
-    smooth: isLine && unit !== '%' ? 0.25 : undefined,
+    smooth: isLine && unit !== '%' && !showIsoRange ? 0.25 : undefined,
     areaStyle: config.chartType === 'area' ? { opacity: tc.areaOpacity } : undefined,
-    emphasis: seriesNames.length > 1 ? { focus: 'series' } : undefined,
+    emphasis: seriesNames.length > 1
+      ? { focus: 'series', ...(isLine && { lineStyle: { width: 'bolder' as const } }) }
+      : undefined,
     triggerEvent: isLine && (seriesNames.length > 1 || axis) ? true : undefined,
     itemStyle: { color: seriesColor(name) },
     ...(flagCoverage && {
@@ -2695,7 +2858,7 @@ export function buildSeriesOption(
       // ECharts uses '-' for an empty observation. A missing group only
       // implies zero for counts and their shares, never for an EXIF value.
       if (raw === undefined) {
-        return unit === 'entries' || unit === 'days' || kind === 'share' ? 0 : '-';
+        return unit === 'entries' || (unit === 'days' && !exportDelay) || kind === 'share' ? 0 : '-';
       }
       if (isStacked100 && !countShares) {
         return countPercentage(raw, colSums.get(cat) ?? 0);
@@ -2704,6 +2867,7 @@ export function buildSeriesOption(
       return color ? { value: raw, itemStyle: { color } } : raw;
     }),
   }));
+  if (showIsoRange && isoRanges.size) series.push(...isoRangeBand(orderedCategories, isoRanges, tc.palette[0]));
 
   const computeSeriesWeights = (seriesName: string): number[] => {
     // Shares have different denominators across X. Weight the median and
@@ -2773,17 +2937,24 @@ export function buildSeriesOption(
 
   const hourly = isLine && config.xDim === 'hour';
   const ratingAxis = !isHorizontal && config.xDim === 'rating';
-  const hasRotatedX = !isHorizontal && !hourly && orderedCategories.length > 12;
+  const rankedPlaces = isHorizontal && (config.xDim === 'country' || config.xDim === 'city');
+  const exifHistogram = config.chartType === 'bar' && orderedCategories.length >= 4 && [
+    'focal_length_bucket', 'focal_length_35mm_bucket', 'aperture_bucket',
+    'aperture_35mm_bucket', 'shutter_bucket', 'iso_bucket',
+  ].some(dimension => dimension === config.xDim);
+  const hasRotatedX = exifHistogram || (!isHorizontal && !hourly && orderedCategories.length > 12);
   const categoryAxis: XAXisComponentOption | YAXisComponentOption = {
     type: 'category',
     data: orderedCategories,
     axisLabel: {
       color: tc.text,
       fontSize: ratingAxis || (isHorizontal && orderedCategories.length > 20) ? 11 : 12,
-      rotate: hasRotatedX ? 32 : 0,
+      rotate: exifHistogram ? 45 : hasRotatedX ? 32 : 0,
       width: 130,
       overflow: 'truncate',
       ...(isHorizontal && { formatter: categoryLabelFormatter(orderedCategories, 130) }),
+      ...(rankedPlaces || exifHistogram ? { interval: 0, hideOverlap: true } : {}),
+      ...(hourly && { hideOverlap: true }),
       // There are at most six distinct ratings. The auto interval uses the
       // width of “Unrated” for every step and can drop short star labels.
       ...(ratingAxis && { interval: 0, formatter: (value: string) => value.replace(STAR_RATING_RE, '$1★') }),
@@ -2799,7 +2970,7 @@ export function buildSeriesOption(
     },
   };
 
-  const integerTicks = !isStacked100 && (unit === 'entries' || unit === 'days');
+  const integerTicks = !isStacked100 && (unit === 'entries' || (unit === 'days' && !exportDelay));
   const evenlySpacedCountTicks = integerTicks && isHorizontal && config.xDim === 'color_label';
   let durationAxis;
   if (editTime && !isStacked100) {
@@ -2820,14 +2991,14 @@ export function buildSeriesOption(
         ? value => formatStorageTick(Number(value)) : ySuffix ? `{value}${ySuffix}` : undefined),
       ...(isHorizontal && durationAxis && { showMinLabel: true, showMaxLabel: true }),
       hideOverlap: isHorizontal && !evenlySpacedCountTicks &&
-        (isStacked100 || kind === 'count' || kind === 'rate' || unit === 'MB' || editTime),
+        (isStacked100 || isCountMetric(config.metric) || kind === 'rate' || unit === 'MB' || editTime),
     },
     splitLine: { lineStyle: { color: tc.splitLine } },
   };
 
   const legendLayout =
     seriesNames.length > 1 ? computeLegendLayout(seriesNames, containerWidth) : null;
-  const gridBottom = legendLayout
+  const gridBottom = (legendLayout
     ? legendLayout.rows === 2
       ? hasRotatedX
         ? 96
@@ -2837,16 +3008,23 @@ export function buildSeriesOption(
         : 46
     : hasRotatedX
       ? 64
-      : 34;
+      : 34) + (exifHistogram ? 24 : 0);
 
   const tooltipLabel = config.metric === 'pick_rate' ? 'Pick rate'
+    : kind === 'filtered_count' ? metric.plural
+    : kind === 'per_day' ? 'Daily average'
+    : config.metric === 'flag_coverage' ? 'Flag coverage'
+    : config.metric === 'pick_share_of_flags' ? 'Picks among flags'
     : config.metric === 'rated_3_plus_rate' ? '3★+ rate'
+    : exportDelay ? 'Median delay'
+    : showIsoRange ? 'Median ISO'
     : editTime ? metric.compactLabel ?? metric.label : undefined;
   const tooltipBaseOpts: StackedTooltipOptions = {
     tc,
     formatValue: formatAmount,
     ySuffix: memberships && !isStacked100 ? ` ${memberships}` : ySuffix,
     singleSeriesLabel: seriesNames.length === 1 && seriesNames[0] === 'Total' ? tooltipLabel : undefined,
+    inlineDetails: inlinePickDetails,
     percentStack: isStacked100 ? {
       values: countShares ? rowCountLookup : lookup,
       totals: colSums,
@@ -2859,7 +3037,7 @@ export function buildSeriesOption(
     seriesOrder: seriesNames.length > 1 ? new Map(seriesNames.map((name, index) => [name, index])) : undefined,
   };
   const useCustomTooltip = isStacked || details.size > 0 || seriesNames.length > 1 || Boolean(tooltipBaseOpts.singleSeriesLabel);
-  const mayScrollTooltip = seriesNames.length > TOOLTIP_VISIBLE_ROWS;
+  const mayScrollTooltip = seriesNames.length > TOOLTIP_VISIBLE_ROWS || (kind !== 'count' && details.size > 0);
   const palette = isStacked ? STACK_PALETTES[theme] : tc.palette;
 
   const option: EChartsOption = {
@@ -2880,16 +3058,11 @@ export function buildSeriesOption(
       confine: useCustomTooltip || markers.length ? true : undefined,
       className: 'chart-axis-tooltip',
       enterable: mayScrollTooltip,
-      // A tap can leave the tooltip open. Keep the vertical median's
-      // badge readable above the plot even on a narrow carousel card.
-      position: medianXAxis ? ([x, y], _params, _el, _rect, { contentSize, viewSize }) => {
-        const [w, h] = contentSize;
-        const left = x + w + 12 <= viewSize[0] ? x + 12 : x - w - 12;
-        return [left, Math.max(32, Math.min(y - h / 2, viewSize[1] - h))];
-      } : undefined,
+      transitionDuration: mayScrollTooltip ? 0 : undefined,
+      position: mayScrollTooltip || medianXAxis ? axisTooltipPosition(mayScrollTooltip, !!medianXAxis) : undefined,
       extraCssText: useCustomTooltip
         ? `${tc.tooltipShadow} max-height: min(360px, 90%); overflow-y: auto; overscroll-behavior: contain;`
-          + (mayScrollTooltip ? ' display: flex; flex-direction: column;' : '')
+          + (mayScrollTooltip ? ' display: flex; flex-direction: column; max-width: 100%; white-space: normal; overflow-wrap: anywhere;' : '')
         : tc.tooltipShadow,
       formatter: undefined,
     },
@@ -2965,7 +3138,7 @@ export function heatmapAxisLabels(
   // SQL rows arrive in X then Y order. The oldest capture can appear for
   // the first time in a much later edit, so sort the two axes independently.
   if (dimension === 'year' || dimension === 'capture_year' || dimension === 'year_month' ||
-      dimension === 'last_export_date' || dimension === 'last_export_month' || dimension === 'hour') {
+      dimension === 'capture_date' || dimension === 'last_export_date' || dimension === 'last_export_month' || dimension === 'hour') {
     const rank = naturalSeriesRank(dimension)!;
     labels.sort((a, b) => rank(a) - rank(b));
   }

@@ -1,4 +1,5 @@
 import { coveredByBrand, uncoveredModels, type ModelBrands } from './gearBrands';
+import { createFilterMatcher } from './filterSearch';
 import {
   DATE_PRESETS, DATE_PRESET_LABELS, dateBoundsError, formatIsoYear, isDateFilterYear, parseIsoDate, yearSetFilter,
 } from './dateFilters';
@@ -10,7 +11,7 @@ export interface FilterOptionItem {
   accessibleLabel?: string;
   group?: string;
   count?: number;
-  keywords?: string[];
+  keywords?: readonly string[];
   brands?: string[];
 }
 
@@ -201,7 +202,9 @@ export function withMissingSelections(
         ? [v.value] : [];
     const missing = new Set(selected);
     if (missing.size === 0) return sec;
-    for (const option of sec.options) missing.delete(option.value);
+    for (const option of sec.options) {
+      if (missing.delete(option.value) && !missing.size) break;
+    }
     if (missing.size === 0) return sec;
     const extra = Array.from(missing, value => ({ value, label: `${value} (unavailable)`, count: 0 }));
     return { ...sec, options: [...extra, ...sec.options] };
@@ -297,12 +300,7 @@ export function isDropdownValueActive(
 }
 
 export function matchesSearch(item: FilterOptionItem, query: string): boolean {
-  const q = query.trim().toLowerCase();
-  if (!q) return true;
-  if (item.label.toLowerCase().includes(q)) return true;
-  if (item.value.toLowerCase().includes(q)) return true;
-  if (item.brands?.some(brand => brand.toLowerCase().includes(q))) return true;
-  return Boolean(item.keywords?.some((k) => k.toLowerCase().includes(q)));
+  return createFilterMatcher(query).test(item);
 }
 
 function clearAlternativeRadios(
@@ -599,14 +597,15 @@ export function resolveSearchEnter(
   }
 
   const matches = new Map<CheckboxSectionConfig, FilterOptionItem[]>();
+  const matchesOption = createFilterMatcher(searchQuery).test;
   const matchedRadios: { sectionId: string; optionValue: string }[] = [];
   for (const sec of sections) {
     if (sec.kind === 'checkbox') {
-      const items = sec.options.filter(opt => matchesSearch(opt, searchQuery));
+      const items = sec.options.filter(matchesOption);
       if (items.length) matches.set(sec, items);
     } else if (sec.kind === 'radio') {
       for (const opt of sec.options) {
-        if (matchesSearch(opt, searchQuery)) {
+        if (matchesOption(opt)) {
           matchedRadios.push({ sectionId: sec.id, optionValue: opt.value });
         }
       }

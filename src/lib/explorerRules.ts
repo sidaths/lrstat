@@ -1,14 +1,16 @@
 import type { ActivityType, CalendarBreakdown, ChartKind, DimensionKey, ExplorerChartConfig, MetricKey, SeriesOrder } from '../types/photo';
 import { DEFAULT_CALENDAR_BREAKDOWNS, validCalendarPeriod } from './activityCalendar';
 import { ACTIVITY_TYPES, CALENDAR_OPENINGS } from '../types/photo';
-import { CROP_METRICS, DEFAULT_EXPLORER_CONFIG, DIMENSIONS, RETIRED_PROJECTION } from './explorerOptions';
+import { CROP_METRICS, DEFAULT_EXPLORER_CONFIG, DEVELOP_TOOL_TABLE_CONFIG, DIMENSIONS, RETIRED_PROJECTION } from './explorerOptions';
 import { validActivityRange } from './dateFilters';
 import { selectedDevelopTools } from './developToolSelection';
+import { isDevelopToolUseDimension } from './developToolUseDimensions';
 import { isMedianChoice } from './medianRules';
-import { ACTIVITIES, eventType, isActivityMetric, METRIC_DEFINITIONS, metricSortOrder, type CullingRate } from './metrics';
+import { ACTIVITIES, eventType, isActivityMetric, isCountMetric, isTableOnlyMetric, METRIC_DEFINITIONS, metricSortOrder, type CullingRate } from './metrics';
+import { supportsExposureAverageRounding, tableMetricCapacity, validTableColumns } from './tableColumns';
 
 export function supportsBreakdown(chart: ChartKind): boolean {
-  return !['pie', 'treemap', 'world_map', 'gps_clusters', 'scatter', 'heatmap', 'calendar'].includes(chart);
+  return !['pie', 'treemap', 'world_map', 'gps_clusters', 'scatter', 'heatmap', 'calendar', 'develop-tool-table'].includes(chart);
 }
 
 export function isMapChart(chart: ChartKind) {
@@ -18,11 +20,16 @@ export function isMapChart(chart: ChartKind) {
 export function validCalendarBreakdown(activity: ActivityType, value: unknown): value is CalendarBreakdown {
   if (value === 'none') return true;
   if (value === 'develop_tool') return activity === 'develop';
+  if (value === 'edit_year') return false;
   return DIMENSIONS.some(dimension => dimension === value);
 }
 
 export const DEFAULT_GROUP_SIZE = 50;
 export const MAX_GROUP_SIZE = 1_000_000;
+export function defaultExplorerGroupSize(config: Pick<ExplorerChartConfig, 'chartType' | 'tableColumns'>): number {
+  return config.chartType === 'table' && config.tableColumns ? 1 : DEFAULT_GROUP_SIZE;
+}
+
 export function validGroupSize(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 && value <= MAX_GROUP_SIZE;
 }
@@ -63,32 +70,62 @@ export function supportsUnratedExclusion(config: ExplorerChartConfig): boolean {
 export const SERIES_ORDERS = ['frequency', 'dim_asc', 'dim_desc'] as const satisfies readonly SeriesOrder[];
 
 const cumulativeAxes = new Set<DimensionKey>([
-  'year', 'year_month', 'month', 'day_of_week', 'hour', 'rating', 'crop_factor',
+  'year', 'year_month', 'capture_date', 'month', 'day_of_week', 'hour', 'rating', 'crop_factor',
   'last_export_month', 'last_export_date',
   'sensor_format', 'focal_length_bucket', 'focal_length_35mm_bucket', 'iso_bucket',
   'shutter_bucket', 'aperture_bucket', 'aperture_35mm_bucket',
 ]);
+
+export function supportsEditYear({ chartType, metric }: Pick<ExplorerChartConfig, 'chartType' | 'metric'>): boolean {
+  return metric === 'total_edit_seconds' && ['bar', 'hbar', 'line', 'area', 'table'].includes(chartType);
+}
 
 /** A stack or slice is meaningful only when its pieces can be added. */
 export function metricIssue(
   { chartType, xDim, breakdownDim }: Omit<StackContext, 'metric'>,
   metric: MetricKey | 'keeper_rate'
 ): string | null {
+  if (chartType === 'develop-tool-table') {
+    return metric === 'count' ? null : 'Recorded Develop Tool Use has its own tool columns.';
+  }
   // Local storage and imported workspace JSON can both contain this retired metric.
   if (metric === 'keeper_rate') {
     return 'Keeper Rate combined flags and stars. Choose Pick Rate or Rated 3★ or Higher in Explorer.';
   }
   if (!Object.hasOwn(METRIC_DEFINITIONS, metric)) return 'Choose a supported metric in Explorer.';
+  if (xDim === 'edit_year') {
+    if (!supportsEditYear({ chartType, metric })) {
+      return 'Choose Total Edit Time in a bar, line, area or data table to group by Edit Year.';
+    }
+    if (breakdownDim && breakdownDim !== 'none') return 'Edit Year uses one total per year.';
+  }
+  if (isTableOnlyMetric(metric) && chartType !== 'table') {
+    return metric === 'edit_estimate_count' ? 'Choose Data Table to show edit time coverage.'
+      : 'Choose Data Table to show 35mm source counts.';
+  }
+  if (metric === 'iso_percentile_range') {
+    if (chartType !== 'line' && chartType !== 'table') return 'Choose Line or Data Table to show the ISO percentile range.';
+    if (breakdownDim && breakdownDim !== 'none' && breakdownDim !== xDim) {
+      return 'Choose no breakdown to show one ISO percentile range per category.';
+    }
+  }
   const { kind } = METRIC_DEFINITIONS[metric];
+  if (kind === 'date' && chartType !== 'table') return 'Choose Data Table to display a date for each group.';
+  if (metric === 'median_first_export_days' && !['bar', 'hbar', 'line', 'area', 'table'].includes(chartType)) {
+    return 'Choose a grouped bar, line, area or data table for export delays.';
+  }
   if (chartType === 'gps_clusters') return metric === 'count' ? null : 'GPS clusters show counts only.';
   if (isActivityMetric(metric) && (chartType === 'scatter' || chartType === 'world_map')) {
     return 'Choose a bar, line, area, heatmap, pie, treemap or table for recorded activity.';
   }
   if (chartType === 'scatter') {
+    if (metric === 'total_video_minutes') {
+      return 'Choose a chart or table that shows total recorded duration for matching videos.';
+    }
     return kind === 'share' || kind === 'running' ? 'Choose a metric calculated within each group.' : null;
   }
   if (CROP_METRICS.options.some(option => option.value === metric)) return 'Choose Scatter Plot to use crop metrics.';
-  const additive = kind === 'count' || kind === 'sum';
+  const additive = isCountMetric(metric) || kind === 'sum';
   if (chartType === 'pie' || chartType === 'treemap') {
     return additive ? null : 'Slices require an additive metric. Choose a count or Total Megapixels.';
   }
@@ -111,12 +148,23 @@ export function metricIssue(
 export function chartIssue(config: ExplorerChartConfig): string | null {
   const { chartType, breakdownDim, xDim } = config;
   if (chartType === 'calendar') return null;
+  if (chartType === 'develop-tool-table' && !isDevelopToolUseDimension(xDim)) {
+    return 'Choose a supported dimension for Recorded Develop Tool Use.';
+  }
   const second = chartType === 'heatmap' ? config.yDim : breakdownDim;
+  if (second === 'edit_year') return 'Edit Year is available only as the primary dimension.';
   if (xDim === RETIRED_PROJECTION || second === RETIRED_PROJECTION) {
     return 'Lens Projection is no longer available. Choose a replacement dimension in Explorer.';
   }
   const problem = metricIssue(config, config.metric);
   if (problem) return problem;
+  if (config.tableColumns !== undefined && !validTableColumns(config, config.tableColumns)) {
+    return 'Choose supported table columns within the column limit.';
+  }
+  if (config.roundExposureAverages !== undefined &&
+      (config.roundExposureAverages !== true || !supportsExposureAverageRounding(config))) {
+    return 'Exposure rounding requires Average ISO or Average Aperture in a data table.';
+  }
   if ((xDim === 'develop_tool' || second === 'develop_tool') && config.metric !== 'develop_actions') {
     return 'Choose Develop Actions to group by Develop Tool.';
   }
@@ -143,6 +191,7 @@ export function chartIssue(config: ExplorerChartConfig): string | null {
 
 const FIXED_CATEGORY_DIMS = new Set<DimensionKey>([
   'capture_year',
+  'edit_year',
   'year_month',
   'last_export_month',
   'last_export_date',
@@ -180,7 +229,8 @@ export function canLimitExplorerCategories(
 ): boolean {
   const { chartType, xDim, metric } = config;
   if (chartType === 'scatter') return true;
-  if (chartType === 'heatmap' || chartType === 'calendar' || isMapChart(chartType) || chartType === 'table') {
+  if (chartType === 'heatmap' || chartType === 'calendar' || isMapChart(chartType) ||
+      chartType === 'table' || chartType === 'develop-tool-table') {
     return false;
   }
   if (xDim === 'develop_tool' && selectedDevelopTools(config).length) return false;
@@ -242,6 +292,16 @@ export function stackScales({ chartType, xDim, breakdownDim }: ExplorerChartConf
 
 /** Use the same representation for edits, incoming links and saved views. */
 export function normalizeExplorerView(config: ExplorerChartConfig): ExplorerChartConfig {
+  if (config.chartType === 'develop-tool-table') {
+    return {
+      ...DEVELOP_TOOL_TABLE_CONFIG,
+      xDim: config.xDim !== 'capture_year' && isDevelopToolUseDimension(config.xDim)
+        ? config.xDim : DEVELOP_TOOL_TABLE_CONFIG.xDim,
+      hideUnknown: config.xDim === 'capture_date' || config.hideUnknown,
+      ...(config.includeLikelyBatches === true && { includeLikelyBatches: true }),
+      ...(Object.hasOwn(config, 'viewSwitch') && { viewSwitch: config.viewSwitch }),
+    };
+  }
   if (config.chartType === 'gps_clusters') {
     // Coordinates and zoom belong to the live card, never the saved query.
     return {
@@ -274,6 +334,13 @@ export function normalizeExplorerView(config: ExplorerChartConfig): ExplorerChar
     };
   }
   const next = { ...config };
+  delete next.includeLikelyBatches;
+  if (next.tableColumns && next.breakdownDim === next.xDim) {
+    next.breakdownDim = 'none';
+    delete next.showUnknownBreakdown;
+  }
+  if (!validTableColumns(next, next.tableColumns)) delete next.tableColumns;
+  if (next.roundExposureAverages !== true || !supportsExposureAverageRounding(next)) delete next.roundExposureAverages;
   if (!supportsUnratedExclusion(next)) {
     delete next.excludeUnrated;
     delete next.showExcludeUnrated;
@@ -289,7 +356,7 @@ export function normalizeExplorerView(config: ExplorerChartConfig): ExplorerChar
   delete next.developTools;
   if (tools.length === 1) next.developTool = tools[0];
   if (tools.length > 1) next.developTools = [...tools];
-  if (supportsGroupSize(next)) next.minGroupSize ??= DEFAULT_GROUP_SIZE;
+  if (supportsGroupSize(next)) next.minGroupSize ??= defaultExplorerGroupSize(next);
   else {
     delete next.minGroupSize;
     delete next.showThreshold;
@@ -375,6 +442,20 @@ export function editExplorer(
   config: ExplorerChartConfig, patch: Partial<ExplorerChartConfig>
 ): ExplorerChartConfig {
   const updated = { ...config, ...patch };
+  if (updated.chartType === 'develop-tool-table') return configureExplorer(updated);
+  if (config.chartType === 'develop-tool-table' && patch.metric === undefined && updated.chartType !== 'calendar') {
+    updated.metric = 'develop_actions';
+  }
+  if (config.tableColumns && config.breakdownDim === config.xDim && !Object.hasOwn(patch, 'breakdownDim')) {
+    updated.breakdownDim = 'none';
+  }
+  if (patch.chartType && patch.chartType !== config.chartType && patch.metric === undefined &&
+      (METRIC_DEFINITIONS[config.metric]?.kind === 'date' || config.metric === 'median_first_export_days' ||
+        isTableOnlyMetric(config.metric)) &&
+      metricIssue(updated, config.metric)) {
+    updated.metric = config.metric === 'edit_estimate_count' && !metricIssue(updated, 'total_edit_seconds')
+      ? 'total_edit_seconds' : 'count';
+  }
   if (config.chartType === 'calendar' && updated.chartType === 'calendar' &&
       config.calendarMetric === updated.calendarMetric &&
       (config.activityRange?.from !== updated.activityRange?.from || config.activityRange?.to !== updated.activityRange?.to)) {
@@ -384,6 +465,18 @@ export function editExplorer(
     updated.calendarMetric ??= eventType(config.metric);
   } else if (config.chartType === 'calendar' && updated.chartType !== 'calendar' && !patch.metric) {
     updated.metric = ACTIVITIES[config.calendarMetric ?? 'captures'].metric;
+  }
+  if (updated.xDim === 'edit_year') {
+    if (!supportsEditYear(updated) || (patch.breakdownDim && patch.breakdownDim !== 'none')) {
+      updated.xDim = 'year';
+    } else {
+      updated.breakdownDim = 'none';
+    }
+  }
+  if (config.metric === 'iso_percentile_range' && updated.metric === config.metric &&
+      (updated.chartType !== config.chartType || updated.breakdownDim !== config.breakdownDim) &&
+      metricIssue(updated, updated.metric)) {
+    updated.metric = updated.chartType === 'calendar' || metricIssue(updated, 'median_iso') ? 'count' : 'median_iso';
   }
   if (isActivityMetric(updated.metric) && updated.chartType === 'world_map') updated.metric = 'count';
   if (config.chartType !== 'scatter' && updated.chartType === 'scatter') {
@@ -431,14 +524,18 @@ export function editExplorer(
     if (updated.chartType === 'stacked_bar_100' || updated.chartType === 'stacked_bar') updated.chartType = 'bar';
     if (updated.chartType === 'stacked_hbar_100' || updated.chartType === 'stacked_hbar') updated.chartType = 'hbar';
   }
-  // Counts and shares encode frequency as metric order in saved links.
-  // Preserve the visible choice when a rate or measurement separates them.
-  if (updated.metric !== config.metric && patch.sortOrder === undefined &&
-      (config.metric === 'count' || config.metric === 'pct')) {
-    if (config.sortOrder === 'metric_desc') updated.sortOrder = 'frequency_desc';
-    if (config.sortOrder === 'metric_asc') updated.sortOrder = 'frequency_asc';
+  const nextMetric = METRIC_DEFINITIONS[updated.metric];
+  if (updated.metric !== config.metric && nextMetric?.kind === 'date' && patch.sortOrder === undefined) {
+    updated.sortOrder = nextMetric.defaultSortOrder;
   }
-  if (updated.metric !== config.metric && (config.metric === 'count' || config.metric === 'pct')) {
+  // Picks and rejects can re-rank a Top N by count. Rates and measurements
+  // keep the original frequency. Dates already have their own default.
+  if (updated.metric !== config.metric && (config.metric === 'count' || config.metric === 'pct') &&
+      nextMetric?.kind !== 'filtered_count' && nextMetric?.kind !== 'date') {
+    if (patch.sortOrder === undefined) {
+      if (config.sortOrder === 'metric_desc') updated.sortOrder = 'frequency_desc';
+      if (config.sortOrder === 'metric_asc') updated.sortOrder = 'frequency_asc';
+    }
     for (const key of ['heatmapXOrder', 'heatmapYOrder'] as const) {
       if (Object.hasOwn(patch, key)) continue;
       if (config[key] === 'metric_desc') updated[key] = 'frequency_desc';
@@ -486,6 +583,39 @@ export function editExplorer(
     } else {
       updated.topMode = 'all';
     }
+  }
+  if (updated.xDim === 'capture_date' && config.xDim !== updated.xDim &&
+      (updated.chartType === 'bar' || updated.chartType === 'hbar' || updated.chartType.startsWith('stacked_')) &&
+      canLimitExplorerCategories(updated)) {
+    if (patch.sortOrder === undefined && config.sortOrder === DEFAULT_EXPLORER_CONFIG.sortOrder) {
+      updated.sortOrder = 'metric_desc';
+    }
+    const uncappedBreakdown = from === 'series' && config.xTopN === undefined && config.xTopMode !== 'percentile';
+    if (config.xDim === 'year' || !canLimitExplorerCategories(config) || uncappedBreakdown) {
+      // Start a day bar with a bounded result when changing from an
+      // uncapped category axis. Carry over an explicit annual limit.
+      const yearLimit = config.xDim === 'year' ? config : undefined;
+      const percentile = yearLimit?.xTopMode === 'percentile';
+      const count = yearLimit?.xTopN ?? DEFAULT_EXPLORER_CONFIG.topN;
+      if (usesSeparateExplorerCategoryLimit(updated)) {
+        if (!Object.hasOwn(patch, 'xTopN') && !Object.hasOwn(patch, 'xTopMode')) {
+          updated.xTopN = percentile ? undefined : count;
+          updated.xTopMode = percentile ? 'percentile' : undefined;
+          updated.xTopPercentile = yearLimit?.xTopPercentile;
+        }
+      } else if (patch.topMode === undefined && patch.topN === undefined) {
+        updated.topN = count;
+        updated.topMode = percentile ? 'percentile' : 'count';
+        updated.topPercentile = yearLimit?.xTopPercentile;
+      }
+    }
+  }
+  if (updated.chartType === 'table' && config.tableColumns && !Object.hasOwn(patch, 'tableColumns')) {
+    const columns = config.tableColumns.includes(updated.metric) ? config.tableColumns
+      : config.tableColumns.map(metric => metric === config.metric ? updated.metric : metric);
+    // Keep the ranking metric when changing to a narrower table grouping.
+    const remaining = columns.filter(metric => metric !== updated.metric).slice(0, tableMetricCapacity(updated) - 1);
+    updated.tableColumns = columns.filter(metric => metric === updated.metric || remaining.includes(metric));
   }
   return configureExplorer(updated);
 }

@@ -1,19 +1,17 @@
 import type { LensDecision, LensProfile } from '../types/photo';
 import { isMissingLens } from './lensEvidence';
+import { isFingerprint } from './catalogIdentity';
+import { isCleanupTimestamp } from './cleanupTimestamps';
 
-// A filename and even a body serial can recur across different catalogues.
-// Hash exactly the saved bytes. Without Web Crypto, leave profiles detached.
-export async function snapshotFingerprint(bytes: Uint8Array): Promise<string> {
-  if (!globalThis.crypto?.subtle) return '';
-  try {
-    const view = bytes.buffer instanceof ArrayBuffer
-      ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-      : bytes.slice();
-    const digest = await crypto.subtle.digest('SHA-256', view);
-    return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
-  } catch {
-    return '';
-  }
+// Navigation and exact restores still identify the original snapshot bytes.
+export { digestHex as snapshotFingerprint } from './catalogIdentity';
+
+// A catalog profile is shared by its scans. A legacy profile can still be
+// opened by its exact bytes. Never identify a catalog by a display name.
+export function lensProfileFor(profiles: LensProfile[] | undefined, snapshotId: string, catalogId?: string) {
+  if (!snapshotId) return;
+  return (catalogId ? profiles?.find(p => p.catalogId === catalogId) : undefined)
+    ?? profiles?.find(p => !p.catalogId && p.snapshotId === snapshotId);
 }
 
 function hasText(value: unknown): value is string {
@@ -27,7 +25,7 @@ function isCalendarDate(value: unknown): boolean {
 }
 
 const decisionFields = new Set([
-  'id', 'cameraRaw', 'lensRaw', 'body', 'from', 'to', 'model', 'brand', 'unresolved', 'enabled',
+  'id', 'cameraRaw', 'lensRaw', 'body', 'from', 'to', 'model', 'brand', 'unresolved', 'enabled', 'updatedAt',
 ]);
 
 // Keep validation, inline warnings and the reuse comparison in agreement.
@@ -47,6 +45,7 @@ export function validateLensDecisions(decisions: readonly LensDecision[]): void 
   const active = new Map<string, LensDecision[]>();
   for (const d of decisions) {
     if (!d || !hasText(d.id) || typeof d.enabled !== 'boolean'
+      || (d.updatedAt !== undefined && !isCleanupTimestamp(d.updatedAt))
       || (d.unresolved !== undefined && typeof d.unresolved !== 'boolean')
       || Object.keys(d).some(k => !decisionFields.has(k))) {
       throw new Error('Invalid lens decision.');
@@ -95,18 +94,26 @@ export function normalizeLensProfiles(raw: unknown, mode: 'import' | 'restore' =
   const seen = new Set<string>();
   for (const profile of raw) {
     try {
-      if (!profile || !hasText(profile.snapshotId) || !/^[a-f0-9]{64}$/.test(profile.snapshotId)
+      if (!profile || !isFingerprint(profile.snapshotId)
         || !hasText(profile.name)) {
         throw new Error('Invalid lens profile name or snapshot fingerprint.');
       }
-      const { snapshotId, name, scanAt, itemCount, decisions } = profile;
+      const { snapshotId, catalogId, name, scanAt, itemCount } = profile;
       if (seen.has(snapshotId)) {
         profiles.delete(snapshotId);
         throw new Error('Duplicate lens profiles for one snapshot.');
       }
       seen.add(snapshotId);
+      const decisions = mode === 'restore' && Array.isArray(profile.decisions)
+        ? profile.decisions.map((d: LensDecision) => {
+          if (d?.updatedAt === undefined || isCleanupTimestamp(d.updatedAt)) return d;
+          const { updatedAt: _ignored, ...undated } = d;
+          return undated;
+        }) : profile.decisions;
       validateLensDecisions(decisions);
       const normalized: LensProfile = { snapshotId, name, decisions };
+      if (isFingerprint(catalogId)) normalized.catalogId = catalogId;
+      else if (catalogId !== undefined && mode === 'import') throw new Error('Invalid lens catalog identity.');
       // Optional display information must not invalidate a saved decision.
       if (hasText(scanAt) && Number.isFinite(Date.parse(scanAt))) normalized.scanAt = scanAt;
       if (Number.isSafeInteger(itemCount) && itemCount >= 0) normalized.itemCount = itemCount;

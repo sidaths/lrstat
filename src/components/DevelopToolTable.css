@@ -1,0 +1,18 @@
+.develop-activity-checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-block-size: 28px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.develop-activity-checkbox input {
+  accent-color: var(--accent);
+}
+
+.chart-batches-width {
+  padding-inline-end: 24px;
+  white-space: nowrap;
+}

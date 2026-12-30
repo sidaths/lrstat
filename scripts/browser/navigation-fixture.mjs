@@ -31,13 +31,13 @@ export const button = (page, name) => page.getByRole('button', { name, exact: tr
 export const active = (page, name) => link(page.getByRole('banner'), name).and(page.locator('[aria-current="page"]')).waitFor();
 export const total = (page, n) => page.locator('.kpi-value').first().filter({ hasText: new RegExp('^' + n + '$') }).waitFor();
 
-export async function trackExplorerQueries(page) {
-  await page.evaluate(async () => {
+export async function trackExplorerQueries(page, method = 'queryExplorer') {
+  await page.evaluate(async method => {
     const { duckdbEngine } = await import('/src/lib/duckdbEngine.ts');
-    const query = duckdbEngine.queryExplorer.bind(duckdbEngine);
+    const query = duckdbEngine[method].bind(duckdbEngine);
     window.explorerQueries = 0;
-    duckdbEngine.queryExplorer = (...args) => { window.explorerQueries++; return query(...args); };
-  });
+    duckdbEngine[method] = (...args) => { window.explorerQueries++; return query(...args); };
+  }, method);
   return () => page.evaluate(() => window.explorerQueries);
 }
 

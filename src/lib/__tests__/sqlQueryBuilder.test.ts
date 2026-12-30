@@ -7,14 +7,24 @@ import {
   buildCameraNamesSql,
   buildCleanupViewSql,
   buildLensContextSql,
+  buildExplorerHeatmapQuery,
   buildExplorerQuery,
   buildFacetCondition,
   buildHeatmapQuery,
   buildWhereClause,
   createDefaultFilters,
 } from '../sqlQueryBuilder';
+import { DEFAULT_EXPLORER_CONFIG } from '../explorerOptions';
 
 describe('sqlQueryBuilder', () => {
+  it('rejects edit-year heatmaps before trying to group capture rows', () => {
+    const filters = createDefaultFilters();
+    const metric = 'total_edit_seconds';
+    expect(() => buildHeatmapQuery('edit_year', 'month', metric, filters)).toThrow(/group by Edit Year/);
+    expect(() => buildExplorerHeatmapQuery({
+      ...DEFAULT_EXPLORER_CONFIG, chartType: 'heatmap', yDim: 'edit_year', metric,
+    }, filters)).toThrow(/group by Edit Year/);
+  });
   it('generates materialized cleanup table SQL with distinct-value CTEs and aliases', () => {
     const sql = buildCleanupViewSql(createDefaultCleanupRules());
     expect(sql).toContain('CREATE OR REPLACE TABLE photos_clean AS');

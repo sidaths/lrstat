@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { echarts, type ECharts, type EChartsOption, type XAXisComponentOption, type YAXisComponentOption } from '../lib/echartsCore';
 import { Camera, ChevronLeft, ChevronRight } from 'lucide-react';
-import type { TooltipComponentOption } from 'echarts';
 import {
   applyResponsiveHeatmapGrid,
   applyResponsiveHorizontalGrid,
@@ -23,7 +22,8 @@ import {
   resolveResponsiveLegend,
   seriesMedianLabels,
 } from '../lib/chartOptions';
-import { FullscreenButton, PanelHeader, usePanelFullscreen } from './PanelCard';
+import { PanelCard, usePanelFullscreen } from './PanelCard';
+import type { ChartAction } from './ChartActions';
 import { perfMonitor } from '../lib/perfMonitor';
 import type { ExplorerRow, HeatmapCell } from '../lib/duckdbEngine';
 import type { ResolvedTheme } from '../types/photo';
@@ -64,6 +64,9 @@ export interface EChartCardProps {
   optionResetKey?: string;
   bare?: boolean;
   headerRight?: React.ReactNode;
+  viewControl?: ReactNode;
+  optionReserve?: readonly ReactNode[];
+  actions?: readonly ChartAction[];
   fullscreen?: ReturnType<typeof usePanelFullscreen>;
   /** Show the underlying data inside the fullscreen boundary or as a separate card. */
   renderDataTable?: (inline: boolean) => ReactNode;
@@ -95,31 +98,11 @@ function withClickableLabels(option: EChartsOption): EChartsOption {
   function axisWithEvents<T extends XAXisComponentOption | YAXisComponentOption>(axis: T): T {
     return axis.type === 'category' ? { ...axis, triggerEvent: true } : axis;
   }
-  const { xAxis, yAxis, tooltip } = option;
-  const positionScrollableTooltip = (item: TooltipComponentOption): TooltipComponentOption => {
-    if (!item.enterable) return item;
-    return {
-      ...item,
-      position: ([x, y], _params, element, _rect, { contentSize, viewSize }) => {
-        const gap = 12;
-        const aboveSpace = y - gap;
-        const belowSpace = viewSize[1] - y - gap;
-        const above = aboveSpace > belowSpace;
-        const available = Math.max(aboveSpace, belowSpace);
-        // A confined tooltip can otherwise sit on top of the bar. Keep
-        // its scrolling region available on the other side of the pointer.
-        if (element instanceof HTMLElement) element.style.maxHeight = `${Math.min(360, available)}px`;
-        const height = element instanceof HTMLElement ? element.offsetHeight : Math.min(contentSize[1], available);
-        return [Math.max(0, Math.min(x + gap, viewSize[0] - contentSize[0])), above ? y - gap - height : y + gap];
-      },
-    };
-  };
+  const { xAxis, yAxis } = option;
   return {
     ...option,
     xAxis: Array.isArray(xAxis) ? xAxis.map(axisWithEvents) : xAxis && axisWithEvents(xAxis),
     yAxis: Array.isArray(yAxis) ? yAxis.map(axisWithEvents) : yAxis && axisWithEvents(yAxis),
-    tooltip: Array.isArray(tooltip) ? tooltip.map(positionScrollableTooltip)
-      : tooltip && positionScrollableTooltip(tooltip),
   };
 }
 
@@ -250,6 +233,9 @@ export function EChartCard({
   optionResetKey,
   bare = false,
   headerRight,
+  viewControl,
+  optionReserve,
+  actions = [],
   fullscreen,
   renderDataTable,
   onPointClick,
@@ -302,7 +288,8 @@ export function EChartCard({
   const barWindow = scrollBars && (barScroll?.option === option ? barScroll.range : readBarWindow(option));
   const [worldMapReady, setWorldMapReady] = useState(() => isWorldMapRegistered());
   const localFullscreen = usePanelFullscreen();
-  const { panelRef, isFullscreen, toggleFullscreen } = fullscreen ?? localFullscreen;
+  const cardFullscreen = fullscreen ?? localFullscreen;
+  const { isFullscreen } = cardFullscreen;
 
   const syncSelectionForOption = (opt: EChartsOption) => {
     const names = extractLegendNames(opt);
@@ -576,9 +563,15 @@ export function EChartCard({
           : typeof p?.batch?.[0]?.seriesName === 'string' && p.batch[0].seriesName.length > 0
             ? p.batch[0].seriesName
             : null;
-      if (name) {
-        applyActiveMedianSeries(name);
+      if (!name) return;
+      if (legendSelectedRef.current[name] === false && hasInteractiveSeriesLegend(optionRef.current)) {
+        // ECharts highlights the legend entry even after toggling its series
+        // off, which can dim every remaining series.
+        applyActiveMedianSeries(null);
+        chart.dispatchAction({ type: 'downplay', seriesName: name }, { silent: true });
+        return;
       }
+      applyActiveMedianSeries(name);
     });
 
     chart.on('downplay', (params: unknown) => {
@@ -788,7 +781,12 @@ export function EChartCard({
       cancelAnimationFrame(clearMedianRafRef.current);
       clearMedianRafRef.current = null;
     }
+    const active = activeMedianSeriesRef.current;
     activeMedianSeriesRef.current = null;
+    if (active !== null) {
+      // Replacing the legend alone can leave the plot in its emphasis state.
+      chartRef.current?.dispatchAction({ type: 'downplay', seriesName: active }, { silent: true });
+    }
     if (medianStatusRef.current) medianStatusRef.current.textContent = '';
     legendPageRef.current = clamped;
     setLegendPage(clamped);
@@ -865,13 +863,15 @@ export function EChartCard({
           blockSize,
           flex: !bare && isFullscreen ? 1 : undefined,
           display: 'grid',
+          gridTemplateColumns: 'minmax(0, 1fr)',
           placeItems: 'center',
           textAlign: 'center',
+          overflowWrap: 'anywhere',
           paddingInline: 16,
           color: 'var(--text-muted)',
         }}
       >
-        <div className="chart-empty">
+        <div className="chart-empty" style={{ maxInlineSize: '100%' }}>
           <span>{emptyMessage}</span>
           {emptyAction}
         </div>
@@ -883,6 +883,7 @@ export function EChartCard({
         <div
           ref={hostRef}
           className="chart-host"
+          aria-busy={bare ? undefined : loading || option !== renderedOption}
           tabIndex={inspectMedians || scrollBars ? 0 : undefined}
           role={inspectMedians || scrollBars ? 'group' : undefined}
           aria-label={scrollBars ? `${title}. Use arrow keys to scroll the bars.`
@@ -938,45 +939,33 @@ export function EChartCard({
   if (bare) return <>{content}{legendPager}{barPager}</>;
 
   const card = (
-    <section ref={panelRef} className={`card ${className} ${isFullscreen ? 'is-fullscreen' : ''}`.trim()}
-      role={isFullscreen ? 'dialog' : undefined}
-      aria-modal={isFullscreen || undefined}
-      aria-label={isFullscreen ? title : undefined}
+    <PanelCard
+      fullscreen={cardFullscreen}
+      className={className}
+      title={title}
+      subtitle={subtitle}
+      scope={scope}
+      headerRight={headerRight}
+      viewControl={viewControl}
+      optionReserve={optionReserve}
+      onOpenInExplorer={onOpenInExplorer}
+      onAddToDashboard={onAddToDashboard}
+      actions={[
+        ...actions,
+        {
+          id: 'png', icon: Camera, label: 'Save chart as PNG',
+          ariaLabel: `Save ${title} screenshot as PNG`, tooltip: 'Save chart screenshot (PNG)',
+          disabled: loading || Boolean(emptyMessage) || option !== renderedOption,
+          run: handleDownloadPng,
+        },
+      ]}
     >
-      <PanelHeader
-        title={title}
-        subtitle={subtitle}
-        scope={scope}
-        toolbar={headerRight}
-        onOpenInExplorer={onOpenInExplorer}
-        onAddToDashboard={onAddToDashboard}
-        cornerActions={
-          <>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              disabled={loading || Boolean(emptyMessage) || option !== renderedOption}
-              onClick={handleDownloadPng}
-              title="Save chart screenshot (PNG)"
-              aria-label={`Save ${title} screenshot as PNG`}
-            >
-              <Camera size={14} aria-hidden="true" />
-            </button>
-            <FullscreenButton
-              isFullscreen={isFullscreen}
-              onToggle={toggleFullscreen}
-              title={title}
-            />
-          </>
-        }
-      />
-
       {pngError?.option === option && <p className="card-subtitle" role="status">{pngError.message}</p>}
       {content}
       {legendPager}
       {barPager}
       {isFullscreen && renderDataTable?.(true)}
-    </section>
+    </PanelCard>
   );
   return <>{card}{!isFullscreen && renderDataTable?.(false)}</>;
 }

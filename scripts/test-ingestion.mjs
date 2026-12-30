@@ -1,3 +1,4 @@
+import { chartCard, chartViewLabels, chooseChartView, clickChartAction, previewChart, selectedChartView } from './browser/chart-toolbar.mjs';
 import { selectPreset } from './explorer-preset.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -13,7 +14,8 @@ import { createServer } from 'vite';
 import * as SQLite from '@journeyapps/wa-sqlite';
 import SQLiteESMFactory from '@journeyapps/wa-sqlite/dist/wa-sqlite.mjs';
 import { MemoryVFS } from '@journeyapps/wa-sqlite/src/examples/MemoryVFS.js';
-import { downloadSnapshot } from './browser/catalog-actions.mjs';
+import { downloadSnapshot, selectFile } from './browser/catalog-actions.mjs';
+import { readWorkspace } from './browser/catalog-fixture.mjs';
 
 function xmpBlob(attributes, { body = '', level } = {}) {
   const xml = Buffer.from(`<x:xmpmeta xmlns:x="adobe:ns:meta/">
@@ -166,8 +168,13 @@ function checkSnapshot(bytes, { hasHistory = true, hasXmp = true, hasMaskTypes =
       { epoch_hour: 271752, tool: 'local_temperature', actions: 1 },
     ],
   ] : rows.map(() => null));
+  const perEditYear = row => row.develop_history_edit_years === null
+    ? null : Array.from(row.develop_history_edit_years, entry => entry.toJSON());
+  assert.deepEqual(rows.map(perEditYear), hasHistory ? [
+    [{ edit_year: 2001, seconds: 90 }], [], [], [], null, null, null, [],
+  ] : rows.map(() => null));
   const history = row => Object.fromEntries(Object.entries(row.toJSON())
-    .filter(([name]) => name.startsWith('develop_history_'))
+    .filter(([name]) => name.startsWith('develop_history_') && name !== 'develop_history_edit_years')
     .map(([name, value]) => [
       name,
       name === 'develop_history_tool_counts' && value !== null
@@ -251,10 +258,10 @@ function checkSnapshot(bytes, { hasHistory = true, hasXmp = true, hasMaskTypes =
     ['Landscape', 6000, 4000, 1.5, 24]);
 }
 
-async function download(page, name) {
+async function downloadExplorerCsv(page) {
   const [file] = await Promise.all([
     page.waitForEvent('download'),
-    page.getByRole('button', { name, exact: true }).click(),
+    clickChartAction(previewChart(page), 'Download underlying data as CSV'),
   ]);
   return readFile(await file.path());
 }
@@ -262,6 +269,81 @@ async function download(page, name) {
 async function snapshotBytes(page) {
   const file = await downloadSnapshot(page);
   return readFile(await file.path());
+}
+
+async function checkCatalogDecisions(dir, importFile) {
+  const provider = '079B617D-AB79-4FD3-9BED-47C2A9FC017F';
+  const identify = id => `INSERT INTO Adobe_variablesTable VALUES ('Adobe_storeProviderID', '${id}');`;
+  const original = join(dir, 'Archive.lrcat');
+  const updated = join(dir, 'Renamed.lrcat');
+  const other = join(dir, 'other', 'Archive.lrcat');
+  await mkdir(join(dir, 'other'));
+  await createCatalog(original, identify(provider));
+  await createCatalog(other, identify('2A7E0F56-1A7D-4042-9C51-4CBF94874583'));
+  await createCatalog(updated, identify(provider.toLowerCase()) + `
+    INSERT INTO Adobe_images (id_local, captureTime, fileFormat)
+      VALUES (101, '2025-01-01', 'RAW'), (102, '2025-01-02', 'RAW');
+    INSERT INTO AgInternedExifCameraSN VALUES (34, 'Other Body');
+    INSERT INTO AgHarvestedExifMetadata (image, cameraModelRef, cameraSNRef, lensRef)
+      VALUES (101, 31, 32, 33), (102, 31, 34, 33);
+  `);
+
+  const page = await importFile(original);
+  const panel = page.getByRole('region', { name: 'Lenses', exact: true });
+  const profiles = async () => (await readWorkspace(page)).lensProfiles;
+  async function openLenses(file) {
+    if (file) {
+      await selectFile(page, file);
+      await page.getByRole('dialog', { name: 'Import Lightroom Catalog or Snapshot' }).waitFor({ state: 'hidden' });
+    }
+    await page.getByRole('link', { name: 'Cleanup Rules', exact: true }).click();
+    await page.getByRole('group', { name: 'Rule category' }).getByRole('button', { name: 'Lenses', exact: true }).click();
+  }
+  async function saveModel(model) {
+    await panel.getByLabel('Lens model', { exact: true }).fill(model);
+    await panel.getByRole('button', { name: 'Save decision', exact: true }).click();
+    await panel.getByRole('button', { name: 'Undo', exact: true, disabled: false }).waitFor();
+  }
+  async function checkDecision(model, count) {
+    await panel.getByRole('button', { name: 'Decisions (1)' }).click();
+    const row = panel.getByRole('row').filter({ hasText: model });
+    await row.getByRole('cell', { name: String(count), exact: true }).waitFor();
+    assert.match(await row.innerText(), /Test Body · All dates/);
+  }
+
+  await openLenses();
+  await panel.getByRole('button', { name: 'Review Fixture Lens · Fixture Camera' }).click();
+  await saveModel('Studio prime');
+  await checkDecision('Studio prime', 1);
+  const saved = await profiles();
+  assert.equal(saved.length, 1);
+  assert.match(saved[0].catalogId, /^[a-f0-9]{64}$/);
+  assert.ok(!JSON.stringify(await readWorkspace(page)).toUpperCase().includes(provider));
+
+  // Same name and rows, but an unrelated catalog. A rename of the original
+  // must still match, including new photos only on the saved camera body.
+  await openLenses(other);
+  await panel.getByRole('button', { name: 'Decisions (0)' }).waitFor();
+  await openLenses(updated);
+  await checkDecision('Studio prime', 2);
+  const bytes = await snapshotBytes(page);
+  assert.ok(!bytes.toString('latin1').toUpperCase().includes(provider));
+  assert.ok(!bytes.includes('Studio prime'));
+  assert.notEqual(createHash('sha256').update(bytes).digest('hex'), saved[0].snapshotId);
+  await page.reload();
+  await checkDecision('Studio prime', 2);
+  await openLenses({ name: 'Transferred.lrstat', mimeType: 'application/octet-stream', buffer: bytes });
+  await checkDecision('Studio prime', 2);
+  assert.deepEqual(await profiles(), saved, 'opening another scan must not write a copy');
+  await panel.getByRole('button', { name: /^Edit Fixture Lens/ }).click();
+  await saveModel('Updated prime');
+  await openLenses(original);
+  await checkDecision('Updated prime', 1);
+  const edited = await profiles();
+  assert.equal(edited.length, 1);
+  assert.equal(edited[0].catalogId, saved[0].catalogId);
+  assert.equal(edited[0].decisions[0].id, saved[0].decisions[0].id);
+  await page.close();
 }
 
 async function checkCatalog(page, {
@@ -361,7 +443,7 @@ async function checkCatalog(page, {
   await info.getByRole('button', { name: 'Close', exact: true }).click();
   const bytes = await snapshotBytes(page);
   const csvRows = async () => {
-    const csv = await download(page, 'Download underlying data as CSV');
+    const csv = await downloadExplorerCsv(page);
     return csv.toString().trim().split(/\r?\n/);
   };
   const header = 'x_value,series,metric_value,row_count,count_unit,eligible_count,denominator_count,denominator_scope';
@@ -415,7 +497,7 @@ async function checkCatalog(page, {
   assert.equal(await bar.getByRole('checkbox', { name: clockName }).count(), 0);
   assert.equal(await bar.getByRole('checkbox', { name: copiesName }).count(), 0);
 
-  await page.getByRole('button', { name: 'Open Videos per Year by Camera Model in Chart Explorer' }).click();
+  await clickChartAction(chartCard(page, 'Videos per Year by Camera Model'), 'Open Videos per Year by Camera Model in Chart Explorer');
   assert.deepEqual(await csvRows(), [
     header,
     '"1904","Unknown",1,1,videos,,,',
@@ -654,6 +736,22 @@ test('a read-only Lightroom catalog survives import, cache restore and snapshot 
   await writeFile(snapshot, bytes);
   const fresh = await importFile(snapshot);
   assert.deepEqual((await checkCatalog(fresh, { source: 'Snapshot file', scanAt })).bytes, bytes);
+  await fresh.getByRole('link', { name: 'Overview', exact: true }).click();
+  const coverage = chartCard(fresh, 'Data completeness');
+  await chooseChartView(coverage, 'Edit Time');
+  const cuts = coverage.getByRole('table', { name: 'Estimated Edit Time', exact: true });
+  await cuts.waitFor();
+  assert.deepEqual(await cuts.locator('tbody tr').nth(1).locator('td').allTextContents(), ['1m 30s', '1m 30s', '1', '2']);
+  const sortCutoff = cuts.getByRole('button', { name: 'Sort by Max gap' });
+  await sortCutoff.press('Enter');
+  await sortCutoff.press('Enter');
+  assert.deepEqual(await cuts.getByRole('rowheader').allTextContents(), ['300 s', '120 s', '60 s']);
+  await cuts.getByRole('button', { name: 'Filter Estimated total', exact: true }).press('Enter');
+  const totalFilter = fresh.getByRole('searchbox', { name: 'Filter Estimated total' });
+  await totalFilter.fill('>= 90');
+  await totalFilter.press('Enter');
+  await cuts.getByRole('rowheader', { name: '120 s', exact: true }).waitFor();
+  await cuts.getByRole('rowheader', { name: '60 s', exact: true }).waitFor({ state: 'hidden' });
   await fresh.getByRole('link', { name: 'Gear & Optics' }).click();
   const modes = fresh.getByRole('group', { name: 'Exposure compensation view' });
   await fresh.getByText('Share within each capture year · 2 of 3 entries with both readings').waitFor();
@@ -661,18 +759,48 @@ test('a read-only Lightroom catalog survives import, cache restore and snapshot 
   await fresh.getByText('Share within each exposure program · 1 of 3 entries with both readings').waitFor();
   await modes.getByRole('button', { name: 'Metering' }).click();
   await fresh.getByText('Share within each metering mode · 2 of 3 entries with both readings').waitFor();
-  await fresh.getByRole('button', { name: 'Open Exposure Compensation at Capture in Chart Explorer' }).click();
-  const csv = await download(fresh, 'Download underlying data as CSV');
+  await clickChartAction(chartCard(fresh, 'Exposure Compensation at Capture'), 'Open Exposure Compensation at Capture in Chart Explorer');
+  const exposureViewport = fresh.viewportSize();
+  await fresh.setViewportSize({ ...exposureViewport, width: 390 });
+  await previewChart(fresh).getByRole('button', { name: 'Chart actions', exact: true }).waitFor();
+  const csv = await downloadExplorerCsv(fresh);
   assert.match(csv.toString(), /"Center-weighted average","Positive EV",100,1,photos/);
   assert.match(csv.toString(), /"Pattern","Negative EV",100,1,photos/);
+  await fresh.setViewportSize(exposureViewport);
   await fresh.goBack();
   await modes.locator('button[aria-pressed="true"]').filter({ hasText: 'Metering' }).waitFor();
   await fresh.getByRole('link', { name: 'Develop & AI' }).click();
   await fresh.getByRole('heading', { name: 'Saved Develop Tools', exact: true }).waitFor();
   await fresh.getByText('2 of 3 still photos fully read', { exact: false }).waitFor();
-  const tools = fresh.getByRole('group', { name: 'Tool use view' });
-  const times = fresh.getByRole('group', { name: 'Edit time view' });
-  await tools.getByRole('button', { name: 'Table' }).click();
+  const tools = chartCard(fresh, 'Recorded Develop Tool Use by Capture Year');
+  const times = chartCard(fresh, 'Estimated Edit Time');
+  assert.deepEqual(await chartViewLabels(tools), ['Chart', 'Table']);
+  assert.deepEqual(await chartViewLabels(times), ['Edit year', 'Capture year', 'Table']);
+  await selectedChartView(times, 'Edit year').waitFor();
+  const readAnnualPlot = async year => {
+    const host = await times.locator('.chart-host').elementHandle();
+    try {
+      const result = await fresh.waitForFunction(async ({ host, year }) => {
+        const { echarts } = await import('/src/lib/echartsCore.ts');
+        const option = echarts.getInstanceByDom(host)?.getOption();
+        const years = option?.xAxis[0].data;
+        const dataIndex = years?.indexOf(year) ?? -1;
+        if (dataIndex < 0) return false;
+        return {
+          years, series: option.series[0].name, totalMinutes: option.series[0].data[dataIndex],
+          tooltip: option.tooltip[0].formatter({ dataIndex }),
+        };
+      }, { host, year });
+      try { return await result.jsonValue(); } finally { await result.dispose(); }
+    } finally {
+      await host.dispose();
+    }
+  };
+  assert.deepEqual(await readAnnualPlot('2001'), {
+    years: ['2001'], series: 'Total edit time', totalMinutes: 1.5,
+    tooltip: '<b>2001 edit year (UTC)</b><br>1m 30s total<br>1m 30s median per measured photo<br>1 photo with an estimate',
+  });
+  await chooseChartView(tools, 'Table');
   const toolTable = fresh.getByRole('table', { name: 'Recorded Develop Tool Use by Capture Year' });
   await toolTable.getByRole('button', { name: 'Sort by Exposure', exact: true }).waitFor();
   assert.equal(await toolTable.getByText('Sharpening').count(), 0);
@@ -688,32 +816,63 @@ test('a read-only Lightroom catalog survives import, cache restore and snapshot 
   await toolTable.getByRole('button', { name: 'Sort by Sharpening', exact: true }).waitFor();
   assert.equal(await exposureFilter.getAttribute('aria-label'), 'Filter Exposure');
   assert.ok(await toolTable.getByRole('rowheader').count());
-  await times.getByRole('button', { name: 'By year' }).click();
-  await fresh.getByText(/at the 120 s cutoff.*Grouped by capture year/).waitFor();
-  await times.getByRole('button', { name: 'Table' }).click();
-  const cuts = fresh.getByRole('table', { name: 'Estimated Edit Time', exact: true });
-  assert.deepEqual(await cuts.locator('tbody tr').nth(1).locator('td').allTextContents(), ['1m 30s', '1m 30s', '1', '2']);
+  await chooseChartView(times, 'Capture year');
+  await times.getByText('Total by capture year.').waitFor();
+  assert.deepEqual(await readAnnualPlot('2024'), {
+    years: ['1948', '2024'], series: 'Total edit time', totalMinutes: 1.5,
+    tooltip: '<b>2024 capture year</b><br>1m 30s total<br>1m 30s median per measured photo<br>1 of 2 photos with an estimate',
+  });
+  await chooseChartView(times, 'Table');
   const years = fresh.getByRole('table', { name: 'Edit time by capture year', exact: true });
-  assert.deepEqual(await years.locator('tbody tr').first().locator('td').allTextContents(), ['—', '0 / 1']);
-  assert.deepEqual(await years.locator('tbody tr').last().locator('td').allTextContents(), ['1m 30s', '1 / 2']);
-  const sortCutoff = cuts.getByRole('button', { name: 'Sort by Max gap' });
-  await sortCutoff.press('Enter');
-  await sortCutoff.press('Enter');
-  assert.deepEqual(await cuts.getByRole('rowheader').allTextContents(), ['300 s', '120 s', '60 s']);
-  await cuts.getByRole('button', { name: 'Filter Estimated total', exact: true }).press('Enter');
-  const totalFilter = fresh.getByRole('searchbox', { name: 'Filter Estimated total' });
-  await totalFilter.fill('>= 90');
-  await totalFilter.press('Enter');
-  await cuts.getByRole('rowheader', { name: '120 s', exact: true }).waitFor();
-  await cuts.getByRole('rowheader', { name: '60 s', exact: true }).waitFor({ state: 'hidden' });
+  await years.waitFor();
+  assert.deepEqual(await years.locator('tbody tr').first().locator('td').allTextContents(), ['—', '—', '0 / 1']);
+  assert.deepEqual(await years.locator('tbody tr').last().locator('td').allTextContents(), ['1m 30s', '1m 30s', '1 / 2']);
   await years.getByRole('button', { name: 'Filter Photos with an estimate', exact: true }).press('Enter');
   const measuredFilter = fresh.getByRole('searchbox', { name: 'Filter Photos with an estimate' });
   await measuredFilter.fill('1');
   await measuredFilter.press('Enter');
-  assert.deepEqual(await years.locator('tbody td').allTextContents(), ['1m 30s', '1 / 2']);
-  assert.equal(await years.locator('caption').textContent(), 'Edit time by capture year at 120 s');
+  assert.deepEqual(await years.locator('tbody td').allTextContents(), ['1m 30s', '1m 30s', '1 / 2']);
+  assert.equal(await years.locator('caption').count(), 0);
+  const editAction = 'Open edit time by edit year in Chart Explorer';
+  const captureAction = 'Open edit time by capture year in Chart Explorer';
+  for (const [view, action, dimension, year] of [
+    ['Edit year', editAction, 'Edit Year (UTC)', '2001'], ['Capture year', captureAction, 'Capture Year', '2024'],
+  ]) {
+    await chooseChartView(times, view);
+    await clickChartAction(times, action);
+    const explorer = chartCard(fresh, `Total Edit Time by ${dimension}`);
+    await clickChartAction(explorer, 'Show underlying data table');
+    const data = fresh.getByRole('table', { name: 'Underlying data', exact: true });
+    const measured = data.locator('tbody tr').filter({ has: fresh.getByText(year, { exact: true }) });
+    await measured.getByText('1m 30s', { exact: true }).waitFor({ timeout: 10000 });
+    await fresh.goBack();
+  }
+  await fresh.goto(new URL('#/develop?d=1948-01-01..1948-12-31', fresh.url()).href);
+  await chooseChartView(times, 'Edit year');
+  await times.getByText('No recorded gaps between eligible tool actions.', { exact: true }).waitFor();
+  assert.equal(await times.getByRole('button', { name: editAction, exact: true }).count(), 0);
+  await chooseChartView(times, 'Capture year');
+  await times.getByText('No edit time estimates for dated photos.', { exact: true }).waitFor();
+  assert.equal(await times.getByRole('button', { name: captureAction, exact: true }).count(), 0);
   await fresh.close();
   const modernRows = tableFromIPC(readParquet(bytes).intoIPCStream());
+  const beforeEditYear = modernRows.select(modernRows.schema.fields.map(field => field.name).filter(name =>
+    name !== 'develop_history_edit_years'));
+  const beforeEditYearPath = join(dir, 'Before-Edit-Year.lrstat');
+  await writeFile(beforeEditYearPath, writeParquet(Table.fromIPCStream(tableToIPC(beforeEditYear, 'stream'))));
+  const beforeEditYearPage = await importFile(beforeEditYearPath);
+  await beforeEditYearPage.getByRole('link', { name: 'Develop & AI' }).click();
+  const legacyTimes = chartCard(beforeEditYearPage, 'Estimated Edit Time');
+  await selectedChartView(legacyTimes, 'Capture year').waitFor();
+  await legacyTimes.locator('.chart-host canvas').first().waitFor();
+  assert.ok(await legacyTimes.getByRole('button', { name: captureAction, exact: true }).isEnabled());
+  await chooseChartView(legacyTimes, 'Edit year');
+  await legacyTimes.getByRole('status').getByText('Reimport the Lightroom catalog to add estimates by edit year.').waitFor();
+  assert.equal(await legacyTimes.locator('.chart-host').count(), 0);
+  assert.equal(await legacyTimes.getByRole('button', { name: editAction, exact: true }).count(), 0);
+  await chooseChartView(legacyTimes, 'Table');
+  await legacyTimes.getByRole('table', { name: 'Edit time by capture year' }).getByRole('rowheader', { name: '2024' }).waitFor();
+  await beforeEditYearPage.close();
   const oldRows = modernRows.select(modernRows.schema.fields.map(field => field.name).filter(name =>
     !name.startsWith('xmp_') && !name.startsWith('develop_history_') && !name.startsWith('saved_develop_') &&
     !['location_source', 'source_file_id', 'file_size_bytes', 'activity_hours', 'last_export_time',
@@ -733,6 +892,9 @@ test('a read-only Lightroom catalog survives import, cache restore and snapshot 
   await olderCoverage.locator('.catalog-info-item').filter({ has: older.getByRole('link', {
     name: '35 mm equivalent', exact: true,
   }) }).getByText('33.3%', { exact: true }).waitFor();
+  await chooseChartView(olderCoverage, 'Edit Time');
+  await olderCoverage.getByText('Reimport the Lightroom catalog to add edit time estimates to this snapshot.', { exact: true }).waitFor();
+  assert.equal(await olderCoverage.getByRole('table', { name: 'Estimated Edit Time', exact: true }).count(), 0);
   await olderCoverage.getByRole('button', { name: 'Catalog Info' }).click();
   const olderInfo = older.getByRole('dialog', { name: 'Catalog & Snapshot Info' });
   await olderInfo.getByText('Location sources unavailable', { exact: true }).waitFor();
@@ -844,6 +1006,7 @@ test('a read-only Lightroom catalog survives import, cache restore and snapshot 
   assert.equal(manyRows.numRows, 1039);
   assert.equal(ids.size, 1031);
   await many.close();
+  await checkCatalogDecisions(dir, importFile);
   assert.equal(await hash(), before);
   assert.deepEqual(errors, []);
 });

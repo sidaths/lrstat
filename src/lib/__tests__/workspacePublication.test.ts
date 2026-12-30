@@ -288,7 +288,7 @@ it('protects the original Explorer draft, manager confirmation and draft destina
   }, initial, afterDelete)).toThrow(/no longer available/);
   expect(() => preferencePatch({
     dashboard: { type: 'create', board: createDashboard(' custom board ') },
-  }, initial, remote)).toThrow(/already uses/);
+  }, initial, remote)).toThrow('A dashboard with this name already exists.');
 });
 
 it('normalizes explicit action receipts before comparing them to the saved board', () => {
@@ -384,4 +384,57 @@ it('keeps the old bytes and prior backup if replacement cannot finish', () => {
   pendingCommit.rollback();
   expect(records.get(WORKSPACE_STORAGE_KEY)).toBe(original);
   expect(records.get(WORKSPACE_REPLACEMENT_BACKUP_KEY)).toBe('prior backup');
+});
+
+it('saves and exports one catalog profile while preserving unrelated data and the recovery bytes', () => {
+  const { set, read } = storage();
+  const catalogId = 'd'.repeat(64);
+  const version = (key: string, body: string) => ({
+    name: 'Library.lrcat', snapshotId: key.repeat(64), catalogId,
+    decisions: [{ id: key, cameraRaw: 'Camera', lensRaw: '35 mm', model: 'My lens', body, enabled: true }],
+  });
+  const earlier = version('a', '1');
+  const later = version('b', '2');
+  const separate = { ...version('c', '1'), catalogId: 'e'.repeat(64) };
+  const config = { ...createDefaultWorkspace(), lensProfiles: [earlier, later, separate], extra: 42 };
+  const original = JSON.stringify(config);
+  set(original);
+  const write = workspaceWrite();
+  const exported = write.exportConfig();
+  expect(exported.lensProfiles).toEqual([{ ...earlier, decisions: [...earlier.decisions, ...later.decisions] }, separate]);
+  expect(parseWorkspaceImport(config, createDefaultWorkspace()).lensProfiles).toEqual(exported.lensProfiles);
+  expect(read()).toBe(original);
+  write.save({ ...write.current, theme: 'dark' });
+  expect(JSON.parse(read())).toEqual({ ...exported, theme: 'dark' });
+  write.rollback();
+  expect(read()).toBe(original);
+});
+
+it('migrates only linked records and allows a second tab to finish the same migration', () => {
+  const { set, read } = storage();
+  const old = { name: 'Library.lrcat', snapshotId: 'a'.repeat(64), decisions: [] };
+  const other = { ...old, name: 'Other', snapshotId: 'b'.repeat(64), extra: 1 };
+  const broken = { snapshotId: 'c'.repeat(64), decisions: null };
+  const raw = { ...createDefaultWorkspace(), lensProfiles: [old, other, broken], lensSpecs: [{ unsupported: 1 }] };
+  set(JSON.stringify(raw));
+  const base = workspaceWrite().current;
+  const linked = { ...old, snapshotId: 'd'.repeat(64), catalogId: 'f'.repeat(64) };
+  const next = { ...base, lensProfiles: [linked, base.lensProfiles![1]] };
+  const latest = { ...raw, theme: 'dark' };
+  set(JSON.stringify(latest));
+  const first = workspaceWrite();
+  first.saveMigratedProfiles(base, next);
+  const saved = read();
+  expect(JSON.parse(saved)).toEqual({ ...latest, lensProfiles: [linked, other, broken] });
+  const second = workspaceWrite();
+  second.saveMigratedProfiles(base, next);
+  second.rollback();
+  expect(read()).toBe(saved);
+  first.rollback();
+  expect(JSON.parse(read())).toEqual(latest);
+
+  latest.cleanupRules.camera.aliases = [];
+  set(JSON.stringify(latest));
+  expect(() => workspaceWrite().saveMigratedProfiles(base, next)).toThrow(/another tab/);
+  expect(JSON.parse(read())).toEqual(latest);
 });

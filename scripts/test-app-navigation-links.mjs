@@ -1,3 +1,4 @@
+import { chartCard, chartViews, chooseChartView, clickChartAction, getChartAction, previewChart, selectedChartView } from './browser/chart-toolbar.mjs';
 import { holdWorkspaceLock } from './workspace-lock.mjs';
 import { selectPreset } from './explorer-preset.mjs';
 import { readFile } from 'node:fs/promises';
@@ -27,7 +28,7 @@ test('Gear lens spec links keep unknown secondary values visible', async t => {
     ['Prime vs. Zoom', 'lens_type', 'lens_speed_class'],
     ['Lens Speed Class', 'lens_speed_class', 'lens_type'],
   ]) {
-    await button(page, `Open ${title} in Chart Explorer`).click();
+    await clickChartAction(chartCard(page, `${title}`), `Open ${title} in Chart Explorer`);
     await active(page, 'Chart Explorer');
     const params = new URLSearchParams(hash(page).split('?')[1]);
     assert.equal(params.get('e.x'), category);
@@ -73,14 +74,14 @@ for (const [tab, title, fixedX, fixedY] of [
     assert.equal(source.ys.length, fixedY);
     assert.ok(source.cells.length < fixedX * fixedY);
 
-    await button(page, `Open ${title} in Chart Explorer`).click();
+    await clickChartAction(chartCard(page, `${title}`), `Open ${title} in Chart Explorer`);
     const explorer = page.locator('.explorer-layout .chart-host');
     assert.deepEqual(await readHeatmap(explorer), source);
     await page.reload();
     assert.deepEqual(await readHeatmap(explorer), source);
 
     const [file] = await Promise.all([
-      page.waitForEvent('download'), button(page, 'Download underlying data as CSV').click(),
+      page.waitForEvent('download'), clickChartAction(previewChart(page), 'Download underlying data as CSV'),
     ]);
     const csv = (await readFile(await file.path(), 'utf8')).trim().split('\n').slice(1);
     assert.deepEqual(csv.map(row => row.split(',').slice(0, 4).join(',')),
@@ -99,7 +100,7 @@ for (const [tab, title, fixedX, fixedY] of [
 for (const title of ['File Formats', 'Pick Rate by Camera Model']) {
   test(`Culling ${title} can switch to a heatmap immediately after opening Explorer`, async t => {
     const page = await start(t, '#/culling?sample=1');
-    await button(page, `Open ${title} in Chart Explorer`).click();
+    await clickChartAction(chartCard(page, `${title}`), `Open ${title} in Chart Explorer`);
     await page.locator('#exp-chart-type').click();
     await page.getByRole('option', { name: '2D Heatmap', exact: true }).click();
     assert.match(await page.locator('#exp-y-dim').innerText(), /Month of Year/);
@@ -110,6 +111,519 @@ for (const title of ['File Formats', 'Pick Rate by Camera Model']) {
     assert.deepEqual(await readHeatmap(plot), result);
   });
 }
+
+test('Quick Presets finds a lens scatter by its axes and exports the days and pick rates', async t => {
+  const page = await start(t, '#/explorer?sample=1');
+  const presets = page.getByRole('region', { name: 'Quick Presets' });
+  await presets.getByRole('searchbox').fill('shooting days pick rate');
+  await button(presets, 'Lens Use vs Pick Rate').click();
+  const chart = previewChart(page);
+  await chart.getByText('Distinct Shooting Days × Pick Rate (%) by Lens', { exact: true }).waitFor();
+  const [download] = await Promise.all([
+    page.waitForEvent('download'), clickChartAction(chart, 'Download underlying data as CSV'),
+  ]);
+  const [header, ...rows] = (await readFile(await download.path(), 'utf8')).trim().split('\n');
+  assert.match(header, /^lens,distinct_days,pick_rate,row_count,/);
+  assert.equal(rows.length, 19);
+  assert.match(rows[0], /^"[^"]+",512,24\.74,582,/);
+});
+
+test('Top Shooting Days ranks each flag independently and saves all three views', async t => {
+  const page = await start(t, '#/explorer?sample=1');
+  const title = 'Top Shooting Days';
+  await button(page, title).click();
+  const chart = previewChart(page);
+  const checkBars = async (scope, date, value) => {
+    const host = await scope.locator('.chart-host').elementHandle();
+    const charts = await page.evaluateHandle(() => import('/src/lib/echartsCore.ts'));
+    try {
+      // Horizontal category axes run from the bottom up.
+      await page.waitForFunction(({ host, charts: { echarts }, date, value }) => {
+        const option = echarts.getInstanceByDom(host)?.getOption();
+        const bars = option?.series?.[0];
+        return bars?.type === 'bar' && bars.data.length === 10 && bars.data.at(-1) === value &&
+          option.yAxis[0].data.at(-1) === date && bars.data.every((n, i, a) => !i || n >= a[i - 1]);
+      }, { host, charts, date, value });
+    } finally {
+      await charts.dispose();
+      await host.dispose();
+    }
+  };
+  await checkBars(chart, '2024-01-05', 7);
+  await chooseChartView(chart, 'Rejects');
+  await checkBars(chart, '2023-12-25', 3);
+  await chooseChartView(chart, 'Picks');
+  await checkBars(chart, '2024-02-01', 4);
+  await page.reload();
+  await selectedChartView(chart, 'Picks').waitFor();
+  const [download] = await Promise.all([
+    page.waitForEvent('download'), clickChartAction(chart, 'Download underlying data as CSV'),
+  ]);
+  const lines = (await readFile(await download.path(), 'utf8')).trim().split('\n');
+  assert.equal(lines.length, 11);
+  assert.match(lines[1], /^"2024-02-01","Total",4,4,photos,/);
+  assert.match(lines[2], /^"2026-12-19","Total",4,4,photos,/);
+  assert.match(lines[3], /^"2022-02-07","Total",3,4,photos,/);
+  await saveFirstChart(page, title);
+  await openDashboard(page, 'My charts');
+  const card = chartCard(page, title);
+  await checkBars(card, '2024-02-01', 4);
+  await chooseChartView(card, 'Total');
+  await checkBars(card, '2024-01-05', 7);
+});
+
+async function readTableHeadingLayout(table) {
+  return table.evaluate(el => {
+    const textBounds = node => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      return range.getBoundingClientRect();
+    };
+    return [...el.querySelectorAll('thead th')].map((head, index) => {
+      const label = textBounds(head.querySelector('.chart-table-label'));
+      const cell = textBounds(el.tBodies[0].rows[0].cells[index]);
+      const buttons = [...head.querySelectorAll('.chart-table-header-actions button')]
+        .map(button => button.getBoundingClientRect());
+      const numeric = head.classList.contains('num');
+      const bounds = head.getBoundingClientRect();
+      return {
+        alignment: Math.abs(numeric ? label.right - cell.right : label.left - cell.left),
+        controlsAlignment: Math.abs(numeric ? label.right - buttons[1].right : label.left - buttons[0].left),
+        labelTop: label.top, labelBottom: label.bottom, controlsTop: buttons[0].top,
+        controlsShareRow: buttons[0].top === buttons[1].top,
+        overlappingControls: buttons[0].left < bounds.left || buttons[1].right > bounds.right,
+      };
+    });
+  });
+}
+
+for (const [subject, dimension, count] of [['Lens', 'Lens', 19], ['Camera', 'Camera Model', 7]]) {
+  test(`Explorer ${subject} History compares use dates, active days and pick rate`, async t => {
+    const page = await start(t, '#/explorer?sample=1', { hasTouch: true });
+    await selectPreset(page, `${subject} History`);
+    const chart = previewChart(page);
+    const table = chart.getByRole('table', { name: 'Underlying data' });
+    const headings = async expected => {
+      await table.getByRole('columnheader', { name: expected.at(-1), exact: true }).waitFor();
+      await table.locator('tbody tr').nth(count - 1).waitFor();
+      assert.deepEqual(await table.getByRole('columnheader').evaluateAll(cells =>
+        cells.map(cell => cell.getAttribute('aria-label'))), expected);
+    };
+    const verifyAlignment = async width => {
+      await page.setViewportSize({ width, height: 900 });
+      await chart.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const layout = await readTableHeadingLayout(table);
+      assert.ok(layout.every(column => column.alignment < 1), JSON.stringify({ width, layout }));
+      assert.ok(layout.every(column => column.controlsAlignment < 1 && column.controlsShareRow &&
+        column.labelTop === layout[0].labelTop && column.controlsTop === layout[0].controlsTop &&
+        column.controlsTop >= column.labelBottom && !column.overlappingControls), JSON.stringify({ width, layout }));
+    };
+
+    await selectedChartView(chart, 'Use Dates').waitFor();
+    await headings([dimension, 'First Use', 'Most Recent Use']);
+    await table.locator('tbody tr').first().getByText('2026-12-27', { exact: true }).waitFor();
+    for (const width of [1440, 390]) await verifyAlignment(width);
+    const firstUse = table.getByRole('columnheader', { name: 'First Use', exact: true });
+    await firstUse.locator('.chart-table-label').click();
+    await firstUse.and(page.locator('[aria-sort="ascending"]')).waitFor();
+    await firstUse.getByRole('button', { name: 'Sort by First Use', exact: true }).click();
+    await firstUse.and(page.locator('[aria-sort="descending"]')).waitFor();
+    await firstUse.getByRole('button', { name: 'Filter First Use', exact: true }).click();
+    const filter = chart.getByRole('searchbox', { name: 'Filter First Use' });
+    await filter.fill('2027');
+    await filter.press('Enter');
+    await table.getByText('No rows match the column filters.').waitFor();
+    await button(chart, 'Reset table').click();
+    const [download] = await Promise.all([
+      page.waitForEvent('download'), clickChartAction(chart, 'Download underlying data as CSV'),
+    ]);
+    const [header, first] = (await readFile(await download.path(), 'utf8')).split(/\r?\n/);
+    assert.equal(header, `${subject.toLowerCase()},first_use,most_recent_use`);
+    assert.match(first, /,20\d\d-\d\d-\d\d,2026-12-27$/);
+
+    await chooseChartView(chart, 'Active Days');
+    await headings([dimension, 'Distinct Shooting Days', 'Photos per Shooting Day']);
+    for (const width of [1440, 390]) await verifyAlignment(width);
+    await chooseChartView(chart, 'Pick Rate');
+    await table.getByRole('columnheader', { name: 'Pick Rate (%)', exact: true }).waitFor();
+  });
+}
+
+test('Overview table aligns its sortable year label and numeric values with their headings', async t => {
+  const name = 'Parameter Averages by Year';
+  const page = await start(t, '#/overview?sample=1', { hasTouch: true });
+  const table = chartCard(page, name).getByRole('table', { name, exact: true });
+  await table.getByRole('row').nth(1).waitFor();
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    const layout = await readTableHeadingLayout(table);
+    assert.ok(layout.every(column => column.alignment < 1), JSON.stringify({ width, layout }));
+  }
+});
+
+test('Overview opens the full annual parameter table in Explorer and preserves it through CSV and saving', async t => {
+  const title = 'Parameter Averages by Year';
+  const sourceLabel = '35mm sources (EXIF / Database / Override)';
+  const metrics = 'count,avg_aperture,avg_iso,avg_focal_length_35mm,focal_length_35mm_sources';
+  const page = await start(t, '#/overview?sample=1', { hasTouch: true });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const card = chartCard(page, title);
+  const preview = previewChart(page);
+  const table = preview.getByRole('table', { name: 'Underlying data' });
+  const rows = async table => {
+    await table.locator('tbody tr td:not(.chart-table-empty)').first().waitFor();
+    return table.locator('tbody tr').evaluateAll(rows => rows.map(row => Array.from(row.cells, cell => cell.innerText)));
+  };
+  const overview = await rows(card.getByRole('table', { name: title }));
+  assert.ok(overview.every(row => row.length === 6));
+  assert.deepEqual(overview.map(row => row[0]), overview.map(row => row[0]).sort());
+  await clickChartAction(card, `Open ${title} in Chart Explorer`);
+  await active(page, 'Chart Explorer');
+  await preview.getByRole('heading', { name: title, exact: true }).waitFor();
+  assert.deepEqual(await rows(table), overview);
+  const explorerHash = hash(page);
+  const params = new URLSearchParams(explorerHash.split('?')[1]);
+  assert.equal(params.get('e.type'), 'table');
+  assert.equal(params.get('e.by'), 'none');
+  assert.equal(params.get('e.cols'), metrics);
+  assert.equal(params.get('e.round'), '1');
+
+  for (const [width, height] of [[1440, 900], [1440, 1800], [1024, 900], [390, 900], [320, 640]]) {
+    await page.setViewportSize({ width, height });
+    const layout = await readTableHeadingLayout(table);
+    assert.ok(layout.every(column => column.alignment < 1 && column.controlsShareRow && !column.overlappingControls),
+      JSON.stringify({ width, layout }));
+    const labelLines = await table.locator('.chart-table-label').evaluateAll(labels => labels.map(label => {
+      const range = document.createRange();
+      range.selectNodeContents(label);
+      return range.getClientRects().length;
+    }));
+    assert.deepEqual(labelLines.slice(0, 2), [1, 1], `Year and Photos stay on one line at ${width}px`);
+    const containment = await table.evaluate(table => {
+      const root = document.documentElement;
+      const scroller = table.closest('.chart-table');
+      const preview = table.closest('.explorer-preview').getBoundingClientRect();
+      const wrapper = scroller.getBoundingClientRect();
+      // A stable scrollbar gutter can make the layout narrower than the client width.
+      const available = Math.min(root.clientWidth, root.offsetWidth);
+      const position = scroller.scrollLeft;
+      const pagePosition = window.scrollX;
+      scroller.scrollLeft = scroller.scrollWidth;
+      const scrolledInside = scroller.scrollLeft > 0 && window.scrollX === pagePosition;
+      scroller.scrollLeft = position;
+      return {
+        noPageOverflow: root.scrollWidth <= available && preview.left >= 0 && preview.right <= available + 1,
+        tableContained: wrapper.left >= preview.left && wrapper.right <= preview.right,
+        scrolledInside,
+      };
+    });
+    assert.ok(containment.noPageOverflow && containment.tableContained,
+      `Annual table escapes its panel at ${width}×${height}px: ${JSON.stringify(containment)}`);
+    if (width <= 390) assert.ok(containment.scrolledInside, `Annual table should scroll inside its panel at ${width}px`);
+  }
+  await page.setViewportSize({ width: 390, height: 900 });
+
+  const source = table.getByRole('columnheader', { name: sourceLabel });
+  await source.locator('.chart-table-label').click();
+  await source.and(page.locator('[aria-sort="ascending"]')).waitFor();
+  const totalOf = row => row.at(-1).split(' / ').reduce((total, n) => total + Number(n.replaceAll(',', '')), 0);
+  const ascending = overview.map(totalOf).sort((a, b) => a - b);
+  await table.locator('tbody tr').first().getByText(
+    overview.find(row => totalOf(row) === ascending[0]).at(-1), { exact: true },
+  ).waitFor();
+  assert.deepEqual((await rows(table)).map(totalOf), ascending);
+  await source.getByRole('button', { name: `Filter ${sourceLabel}` }).click();
+  const filter = preview.getByRole('searchbox', { name: `Filter ${sourceLabel}` });
+  assert.equal(await filter.getAttribute('title'), 'Compare the total across EXIF, Database and Override.');
+  const threshold = ascending[Math.floor(ascending.length / 2)];
+  await filter.fill(`>= ${threshold}`);
+  await filter.press('Enter');
+  const filtered = ascending.filter(value => value >= threshold);
+  await preview.getByText(`${filtered.length} of ${overview.length} rows`, { exact: true }).waitFor();
+  assert.deepEqual((await rows(table)).map(totalOf), filtered);
+  const reset = button(preview.locator('.card-header:not([data-tools-below])'), 'Reset table');
+  await reset.click();
+
+  await page.goBack();
+  await active(page, 'Overview');
+  await page.goForward();
+  await active(page, 'Chart Explorer');
+  assert.equal(hash(page), explorerHash);
+  assert.deepEqual(await rows(table), overview);
+
+  await button(page, 'More actions').click();
+  await page.getByRole('menuitem', { name: 'Copy view link' }).click();
+  const shared = await page.getByRole('textbox', { name: /View link/ }).inputValue();
+  assert.equal(new URL(shared).hash, explorerHash);
+  await page.keyboard.press('Escape');
+  await page.goto(shared);
+  assert.deepEqual(await rows(table), overview);
+
+  const [download] = await Promise.all([
+    page.waitForEvent('download'), clickChartAction(preview, 'Download underlying data as CSV'),
+  ]);
+  const [header, ...csvRows] = (await readFile(await download.path(), 'utf8')).trim().split(/\r?\n/);
+  assert.equal(header, 'year,count,avg_aperture,avg_iso,avg_focal_length_35mm,focal_length_35mm_sources_exif_database_override');
+  const csvValue = value => value === '—' ? '' : value.replaceAll(',', '').replace(/^f\//, '').replace(/ mm$/, '');
+  assert.deepEqual(csvRows.map(row => row.split(',')), overview.map(row => [
+    `"${row[0]}"`, ...row.slice(1, 5).map(value => value === '—' ? '' : String(Number(csvValue(value)))), csvValue(row[5]),
+  ]));
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.locator('#exp-save-title').fill(title);
+  await saveFirstChart(page, title);
+  await openDashboard(page, 'My charts');
+  assert.deepEqual(await rows(card.getByRole('table', { name: title })), overview);
+  await clickChartAction(card, `Open ${title} in Chart Explorer`);
+  await active(page, 'Chart Explorer');
+  assert.equal(hash(page), explorerHash);
+  assert.deepEqual(await rows(table), overview);
+});
+
+test('Explorer filters unrounded aperture and focal length by their displayed readings', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=table&e.by=none&e.cols=avg_aperture,avg_focal_length_35mm&e.m=avg_aperture');
+  const preview = previewChart(page);
+  const table = preview.getByRole('table', { name: 'Underlying data' });
+  await table.locator('tbody tr').nth(7).waitFor();
+  for (const [index, name, numeric] of [
+    [1, 'Average Aperture (f/)', /^f\/(\d+\.\d{2})$/],
+    [2, 'Average Focal Length (35mm)', /^(\d+\.\d) mm$/],
+  ]) {
+    const cells = table.locator('tbody tr').getByRole('cell');
+    const displays = await table.locator(`tbody tr td:nth-child(${index + 1})`).allTextContents();
+    const display = displays.find(text => numeric.test(text));
+    assert.ok(display, `no measured ${name} at the expected precision`);
+    const [, number] = numeric.exec(display);
+    await button(table, `Filter ${name}`).click();
+    const filter = preview.getByRole('searchbox', { name: `Filter ${name}` });
+    await filter.fill(number);
+    await filter.press('Enter');
+    await preview.getByText(`${displays.filter(text => text === display).length} of ${displays.length} rows`, { exact: true }).waitFor();
+    const filtered = await table.locator(`tbody tr td:nth-child(${index + 1})`).allTextContents();
+    assert.deepEqual(filtered, displays.filter(text => text === display));
+    await button(preview, 'Reset table').click();
+    await cells.nth(23).waitFor();
+  }
+});
+
+test('Develop table reset stays beside the view switcher on desktop and touch screens', async t => {
+  const toolTitle = 'Recorded Develop Tool Use by Capture Year';
+  for (const width of [1440, 320]) {
+    const touch = width === 320;
+    const page = await start(t, '#/develop?sample=1&d=2014-01-01..', { hasTouch: touch });
+    await page.setViewportSize({ width, height: 850 });
+    const card = chartCard(page, toolTitle);
+    const table = card.getByRole('table', { name: toolTitle });
+    const reset = button(card, 'Reset table');
+    const region = card.getByRole('region', { name: toolTitle });
+    await chooseChartView(card, 'Table', { touch });
+    await card.getByRole('checkbox', { name: 'Include likely batches' }).check();
+    await table.getByRole('rowheader').first().waitFor();
+    const source = table.locator('tbody tr');
+    const originals = await source.allTextContents();
+    const sort = button(table, 'Sort by Capture year');
+    const layout = () => card.evaluate(async element => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const reset = element.querySelector('.chart-table-reset');
+      const view = element.querySelector('.chart-view-control');
+      const bounds = node => node.getBoundingClientRect();
+      const panelBounds = bounds(element);
+      const resetBounds = bounds(reset);
+      const views = bounds(view);
+      return {
+        height: panelBounds.height,
+        inHeader: element.querySelector('.card-toolbar').contains(reset),
+        besideViews: resetBounds.x >= panelBounds.x && resetBounds.right <= views.left &&
+          resetBounds.top < views.bottom && resetBounds.bottom > views.top,
+        labelVisible: Boolean(reset.querySelector('.chart-table-reset-label').getClientRects().length),
+        switcherFits: views.right <= panelBounds.right,
+      };
+    });
+    const idle = await layout();
+    assert.equal(await reset.count(), 0);
+    if (touch) await sort.tap();
+    else await sort.press('Enter');
+    await table.locator('th[aria-sort="ascending"]').waitFor();
+    await reset.waitFor();
+    const sorted = await layout();
+    assert.equal(sorted.height, idle.height, `height after sorting at ${width}px`);
+    assert.ok(sorted.inHeader && sorted.besideViews && sorted.switcherFits, JSON.stringify({ width, sorted }));
+    if (!touch) assert.ok(sorted.labelVisible, JSON.stringify({ width, sorted }));
+    assert.equal(await card.locator('.chart-table-footer').count(), 0);
+
+    await button(table, 'Filter Capture year').press('Enter');
+    const filter = card.getByRole('searchbox', { name: 'Filter Capture year' });
+    await filter.fill('>= 2000');
+    await filter.press('Enter');
+    const matching = card.getByText(`${originals.length} of ${originals.length} rows`, { exact: true });
+    await card.getByRole('status').and(matching).waitFor();
+    assert.equal((await layout()).height, idle.height, `height after filtering at ${width}px`);
+    if (touch) await reset.tap();
+    else await reset.press('Enter');
+    assert.equal(await reset.count(), 0);
+    assert.equal(await region.evaluate(element => element.ownerDocument.activeElement === element), true);
+    assert.deepEqual(await source.allTextContents(), originals);
+  }
+});
+
+test('Explorer places the underlying table reset in its own panel and fullscreen chart header', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=line&e.x=year&e.by=none');
+  const chart = previewChart(page);
+  await clickChartAction(chart, 'Show underlying data table');
+  const panel = chartCard(page, 'Photo Count by Year — Underlying Data');
+  const table = panel.getByRole('table', { name: 'Underlying data' });
+  const sort = owner => button(owner, 'Sort by Photos');
+  await table.locator('tbody td.num').first().waitFor();
+  await sort(table).click();
+  await button(panel.locator('.card-header'), 'Reset table').waitFor();
+  assert.equal(await button(chart, 'Reset table').count(), 0);
+  await clickChartAction(chart, 'View Photo Count by Year full screen');
+  const dialog = page.getByRole('dialog', { name: 'Photo Count by Year', exact: true });
+  const inlineTable = dialog.getByRole('table', { name: 'Underlying data' });
+  await sort(inlineTable).click();
+  await button(dialog.locator('.card-header'), 'Reset table').press('Enter');
+  assert.equal(await dialog.locator(':focus').getAttribute('aria-label'), 'Underlying data');
+  assert.equal(await inlineTable.locator('th[aria-sort]').count(), 0);
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
+  await table.waitFor();
+});
+
+test('Default Data Tables stay within four columns and retain specialized detail', async t => {
+  const route = '#/explorer?sample=1&e.type=table';
+  const page = await start(t, route);
+  for (const [fields, expected, size] of [
+    ['x=camera&e.by=none&e.m=first_use', 'First Use', 2],
+    ['x=camera&e.by=file_extension&e.m=most_recent_use', 'Most Recent Use', 3],
+    ['x=year&e.by=camera&e.m=photos_per_shooting_day', 'Shooting Days', 4],
+    ['x=year&e.by=camera&e.m=median_first_export_days', 'Items with export before capture', 4],
+  ]) {
+    await page.evaluate(fragment => { location.hash = fragment; }, `${route}&e.${fields}`);
+    const table = previewChart(page).getByRole('table', { name: 'Underlying data' });
+    await table.getByRole('columnheader', { name: expected, exact: true }).waitFor();
+    await table.locator('tbody tr td:not(.chart-table-empty)').first().waitFor();
+    assert.equal(await table.getByRole('columnheader').count(), size);
+  }
+});
+
+test('Custom tables keep photos visible when video duration has no value', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=table&e.x=camera&e.by=none&e.m=total_video_minutes' +
+    '&e.cols=count,total_video_minutes');
+  const preview = previewChart(page);
+  const table = preview.getByRole('table', { name: 'Underlying data' });
+  await table.getByRole('columnheader', { name: 'Photo Count', exact: true }).waitFor();
+  await table.getByRole('columnheader', { name: 'Total Video Duration (min)', exact: true }).waitFor();
+  await table.locator('tbody tr').nth(6).waitFor();
+  const cells = await table.locator('tbody tr').first().getByRole('cell').allTextContents();
+  assert.match(cells[1], /^\d[\d,]*$/);
+  assert.equal(cells[2], '—');
+  assert.equal(await preview.getByRole('button', { name: 'Use videos for this card', exact: true }).count(), 0);
+  await preview.getByText(/Video duration is blank in Photos only/).waitFor();
+  const title = 'Photo counts and video duration';
+  await page.locator('#exp-save-title').fill(title);
+  await saveFirstChart(page, title);
+  await openDashboard(page, 'My charts');
+  const card = chartCard(page, title);
+  await card.getByText(/Photo Count · Total Video Duration \(min\)/).waitFor();
+  await card.getByRole('table', { name: title }).locator('tbody tr').nth(6).waitFor();
+});
+
+test('Explorer matches displayed video minutes in underlying and standalone tables', async t => {
+  const view = '#/explorer?sample=1&media=v&e.x=camera&e.by=none&e.m=total_video_minutes';
+  const page = await start(t, view + '&e.type=bar');
+  const chart = previewChart(page);
+  const underlying = page.getByRole('table', { name: 'Underlying data', exact: true });
+  const durationLabel = 'Total Video Duration (min)';
+
+  await clickChartAction(chart, 'Show underlying data table');
+  await underlying.locator('tbody td.num').first().waitFor();
+  const rawDurations = new Map(await page.evaluate(async () => {
+    const { duckdbEngine } = await import('/src/lib/duckdbEngine.ts');
+    const { parseUrlState } = await import('/src/lib/urlState.ts');
+    const { state } = parseUrlState(location.hash);
+    return (await duckdbEngine.queryExplorer(state.explorer, state.filters)).map(row => [row.x_val, row.metric_val]);
+  }));
+  async function displayedRows(table) {
+    const column = await table.getByRole('columnheader', { name: durationLabel, exact: true }).evaluate(cell => cell.cellIndex);
+    return table.locator('tbody tr').evaluateAll((rows, column) => rows.map(row =>
+      [row.cells[0].textContent, row.cells[column].textContent]), column);
+  }
+  const readings = await displayedRows(underlying);
+  const target = readings.find(([group, shown]) => /^\d[\d,]*\.\d+$/.test(shown)
+    && rawDurations.has(group) && rawDurations.get(group) !== Number(shown.replaceAll(',', ''))
+    && readings.filter(([, value]) => value === shown).length === 1);
+  assert.ok(target, 'the sample should have a unique, rounded value with a fractional part');
+
+  async function checkDuration(table, prefix = '') {
+    const [group, shown] = target;
+    await table.getByRole('row').filter({ hasText: group }).getByRole('cell', { name: shown, exact: true }).waitFor();
+    const totalRows = await table.locator('tbody tr').count();
+    await button(table, `Filter ${durationLabel}`).click();
+    const input = page.getByRole('searchbox', { name: `Filter ${durationLabel}`, exact: true });
+    await input.fill(prefix + shown);
+    await input.press('Enter');
+    await page.getByText(`1 of ${totalRows} rows`, { exact: true }).waitFor();
+    assert.deepEqual(await displayedRows(table), [target]);
+  }
+  await checkDuration(underlying);
+  await page.evaluate(fragment => { location.hash = fragment; }, view + '&e.type=table');
+  await checkDuration(chart.getByRole('table', { name: 'Underlying data', exact: true }), '=');
+});
+
+test('Video Duration fixes Media for both views without changing the global selection', async t => {
+  const page = await start(t, '#/explorer?sample=1');
+  const title = 'Video Duration';
+  await selectPreset(page, title);
+  const chart = previewChart(page);
+  const useVideos = button(chart, 'Use videos for this card');
+  await useVideos.waitFor();
+  const before = hash(page);
+  await useVideos.click();
+  const checkVideos = async scope => {
+    await scope.getByText(/Fixed · Media: Videos only/).first().waitFor();
+    const [download] = await Promise.all([
+      page.waitForEvent('download'), clickChartAction(scope, 'Download underlying data as CSV'),
+    ]);
+    const [, ...rows] = (await readFile(await download.path(), 'utf8')).trim().split('\n');
+    const values = rows.map(row => {
+      assert.match(row, /,videos,\d+,,,total_video_minutes$/);
+      return row.split(',').map(Number);
+    });
+    assert.equal(values.reduce((total, row) => total + row[3], 0), 132);
+    assert.ok(Math.abs(values.reduce((total, row) => total + row[2], 0) - 61.425) < 1e-8);
+    return rows.length;
+  };
+  assert.equal(await checkVideos(chart), 46);
+  assert.equal(hash(page), before);
+  await chooseChartView(chart, 'By Camera');
+  assert.equal(await checkVideos(chart), 7);
+  await saveFirstChart(page, title);
+  await openDashboard(page, 'My charts');
+  const card = chartCard(page, title);
+  await selectedChartView(card, 'By Camera').waitFor();
+  await page.reload();
+  await selectedChartView(card, 'By Camera').waitFor();
+  await card.getByText(/Fixed · Media: Videos only/).waitFor();
+  await card.getByText(/7 camera models · Based on videos with recorded durations/).waitFor();
+  await card.locator('.chart-host canvas').first().waitFor();
+  assert.equal(new URLSearchParams(hash(page).split('?')[1]).has('media'), false);
+});
+
+test('changing the metric on a daily photo ranking selects new days and keeps Top N', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.x=capture_date&e.type=bar&e.by=none&e.top=2&e.sort=metric_desc');
+  const chart = previewChart(page);
+  await clickChartAction(chart, 'Show underlying data table');
+  const table = page.getByRole('region', { name: 'Underlying data' });
+  for (const [metric, expected] of [
+    ['Pick Count', ['2024-02-01', 'Total', '4', '4', '2026-12-19', 'Total', '4', '4']],
+    ['Reject Count', ['2023-12-25', 'Total', '3', '3', '2024-10-04', 'Total', '2', '2']],
+  ]) {
+    await button(page, 'Metric').click();
+    await page.getByRole('option', { name: metric, exact: true }).click();
+    await table.getByText(expected[0], { exact: true }).waitFor();
+    assert.deepEqual(await table.locator('tbody td').allTextContents(), expected);
+  }
+});
 
 test('Explorer remembers median choices in history and saved cards', async t => {
   const page = await start(t, '#/explorer?sample=1&e.type=line&e.x=year_month&e.by=none');
@@ -165,7 +679,7 @@ test('Explorer remembers median choices in history and saved cards', async t => 
   assert.doesNotMatch(hash(page), /e\.median/);
   await openDashboard(page, 'My charts');
   await expectLine('y', true);
-  await button(page, 'Open Monthly exposure in Chart Explorer').click();
+  await clickChartAction(chartCard(page, 'Monthly exposure'), 'Open Monthly exposure in Chart Explorer');
   assert.equal(await iso.isChecked(), true);
   assert.equal(hash(page), saved);
   await selectPreset(page, 'Pick Rate by Lens');
@@ -224,22 +738,34 @@ test('Explorer keeps a single median label visible and reveals breakdown labels 
   }
 });
 
-test('manual fragment edits and history restore Cleanup without transferring a draft', async t => {
+test('Cleanup fragments keep new rule drafts local to their field and open view', async t => {
   const page = await start(t, '#/cleanup?sample=1&v.field=country');
   const countries = page.getByRole('region', { name: 'Countries', exact: true });
   const search = countries.getByRole('searchbox', { name: 'Search countries', exact: true });
+  const lensRules = button(page.getByRole('region', { name: 'Lenses', exact: true }), 'Lens rules');
+  const draft = 'unfinished-lens-rule';
+  const assertPrivate = async () => assert.equal(await page.evaluate(draft => [
+    location.href, JSON.stringify(history.state), ...Object.values(localStorage), ...Object.values(sessionStorage),
+  ].some(value => value.includes(draft)), draft), false);
   await search.waitFor();
   await page.evaluate(() => { location.hash = '#/cleanup?sample=1&v.field=lens'; });
-  await button(page.getByRole('region', { name: 'Lenses', exact: true }), 'Lens rules').click();
+  await lensRules.click();
   const pattern = page.getByPlaceholder(/^Regex pattern/).first();
-  await pattern.fill('PRIVATE draft');
+  await pattern.fill(draft);
+  await assertPrivate();
   await page.goBack();
   await search.waitFor();
   await button(countries, 'Country rules').click();
   assert.equal(await pattern.inputValue(), '');
+  await assertPrivate();
   await page.goForward();
-  await button(page.getByRole('region', { name: 'Lenses', exact: true }), 'Lens rules').click();
+  await lensRules.click();
+  assert.equal(await pattern.inputValue(), draft);
+  await assertPrivate();
+  await page.reload();
+  await lensRules.click();
   assert.equal(await pattern.inputValue(), '');
+  await assertPrivate();
 });
 
 test('gear links restore an explicit brand plus a model minus an exclusion', async t => {
@@ -347,20 +873,22 @@ test('Built-in chart save notices restart, pause for hover and focus, and respec
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   const title = 'Shots per Year by Camera Model';
   const boardName = 'Analysis and charts for our complete travel photo archive';
-  const add = button(page, `Add ${title} to dashboard`);
+  const add = () => clickChartAction(chartCard(page, title), `Add ${title} to dashboard`);
   const dialog = page.getByRole('dialog', { name: 'Add to dashboard' });
   const toast = page.locator('.info-toast');
   const message = toast.getByRole('status').filter({ hasText: `Saved to ${boardName}.` });
+  const destination = toast.getByRole('link', { name: boardName, exact: true });
   const dismiss = button(toast, 'Dismiss notification');
   const ring = toast.locator('.info-toast-progress');
+  const footerLink = page.getByRole('contentinfo').getByRole('link').last();
   const save = async () => {
-    await add.click();
+    await add();
     await button(dialog, 'Add card').click();
     await dialog.waitFor({ state: 'hidden' });
     await message.waitFor();
   };
 
-  await add.click();
+  await add();
   await button(dialog, 'Create dashboard…').click();
   const manager = page.getByRole('dialog', { name: 'Dashboard Manager' });
   await manager.getByLabel('Dashboard name').fill(boardName);
@@ -371,34 +899,55 @@ test('Built-in chart save notices restart, pause for hover and focus, and respec
   assert.equal(await countdown.evaluate(animation => animation.effect.getTiming().duration), 10_000);
 
   const readCountdown = () => countdown.evaluate(async animation => {
+    const cssState = getComputedStyle(animation.effect.target).animationPlayState;
     await animation.ready;
-    return { time: animation.currentTime, state: animation.playState };
+    return { time: animation.currentTime, state: animation.playState, cssState };
   });
+  const hoveredToast = toast.and(page.locator('[data-hovered]'));
+  const focusedToast = toast.and(page.locator(':focus-within'));
   // Seek the actual countdown so the test needn't wait for it to drain.
   await countdown.evaluate(animation => { animation.currentTime = 4000; });
   const closeIcon = dismiss.locator('.info-toast-close-icon');
-  const buttonSize = await dismiss.boundingBox();
+  const buttonSize = () => dismiss.evaluate(el => ({ width: el.offsetWidth, height: el.offsetHeight }));
+  const normalSize = await buttonSize();
   await dismiss.hover();
   await closeIcon.waitFor();
-  assert.deepEqual(await dismiss.boundingBox(), buttonSize);
+  assert.deepEqual(await buttonSize(), normalSize);
   await message.hover();
+  await hoveredToast.waitFor();
+  assert.equal(await focusedToast.count(), 0);
   const paused = await readCountdown();
   assert.equal(paused.state, 'paused');
+  assert.equal(paused.cssState, 'paused');
   const drain = await ring.evaluate(el => parseFloat(getComputedStyle(el).strokeDashoffset));
   assert.ok(drain > 0 && drain < 1, 'the circle should be partially drained');
 
   await closeIcon.waitFor({ state: 'hidden' });
-  await page.getByRole('contentinfo').getByRole('link').last().focus();
+  // Scrolling to the footer docks the filters and moves the toast out from
+  // under the pointer. Preserve the hover when moving focus to the footer.
+  await footerLink.evaluate(link => link.focus({ preventScroll: true }));
+  await page.keyboard.press('Tab');
+  assert.equal(await destination.evaluate(el => el.matches(':focus-visible')), true);
   await page.keyboard.press('Tab');
   assert.equal(await dismiss.evaluate(el => el.matches(':focus-visible')), true);
   assert.ok(await closeIcon.isVisible());
-  assert.deepEqual(await dismiss.boundingBox(), buttonSize);
+  assert.deepEqual(await buttonSize(), normalSize);
+  await hoveredToast.and(focusedToast).waitFor();
   await page.mouse.move(1, 1);
+  await hoveredToast.waitFor({ state: 'hidden' });
+  assert.ok(await focusedToast.isVisible());
   assert.deepEqual(await readCountdown(), paused);
+
   await message.hover();
+  await hoveredToast.and(focusedToast).waitFor();
   await page.keyboard.press('Shift+Tab');
+  assert.equal(await destination.evaluate(el => el.matches(':focus-visible')), true);
+  await footerLink.evaluate(link => link.focus({ preventScroll: true }));
+  await focusedToast.waitFor({ state: 'hidden' });
+  assert.ok(await hoveredToast.isVisible());
   assert.deepEqual(await readCountdown(), paused);
   await page.mouse.move(1, 1);
+  await hoveredToast.waitFor({ state: 'hidden' });
   const resumed = await readCountdown();
   assert.equal(resumed.state, 'running');
   assert.ok(resumed.time >= paused.time && resumed.time < paused.time + 1000);
@@ -473,6 +1022,31 @@ test('Built-in chart save notices restart, pause for hover and focus, and respec
   await sharing.waitFor({ state: 'hidden' });
   assert.equal(await toast.count(), 0);
   assert.deepEqual(await pageTops(), beforeSave);
+});
+
+test('a chart save at a docked filter summary keeps the summary clear and links to its board', async t => {
+  const page = await start(t, '#/overview?sample=1&y=2023');
+  const pin = button(page, 'Pin filter summary');
+  if (await pin.getAttribute('aria-pressed') !== 'true') await pin.click();
+  const add = await getChartAction(chartCard(page, 'Shots per Year by Camera Model'), 'Add Shots per Year by Camera Model to dashboard');
+  await add.scrollIntoViewIfNeeded();
+  await add.click();
+  const dialog = page.getByRole('dialog', { name: 'Add to dashboard' });
+  await button(dialog, 'Create dashboard…').click();
+  const manager = page.getByRole('dialog', { name: 'Dashboard Manager' });
+  await manager.getByLabel('Dashboard name').fill('Filter review');
+  await button(manager, 'Create dashboard and save chart').click();
+  await dialog.waitFor({ state: 'hidden' });
+  await page.evaluate(() => window.scrollTo(0, 800));
+  const surface = page.locator('.filter-surface[data-docked="true"]');
+  await surface.waitFor();
+  const toast = page.locator('.info-toast');
+  await toast.waitFor();
+  const [summary, notice] = await Promise.all([surface.locator('.filter-summary').boundingBox(), toast.boundingBox()]);
+  assert.ok(notice.y >= summary.y + summary.height);
+  await toast.getByRole('link', { name: 'Filter review', exact: true }).click();
+  await page.getByRole('heading', { name: 'Filter review', exact: true }).waitFor();
+  assert.match(new URL(page.url()).hash, /y=2023/);
 });
 
 test('long links remain selectable even when clipboard access is blocked', async t => {
@@ -1288,7 +1862,7 @@ test('keyword shares carry the same population to Explorer, CSV and the Board', 
   assert.deepEqual(expected.slice(-2), ['% within year', 'Keyword assignments']);
   const values = await row.locator('td').allTextContents();
   const [file] = await Promise.all([
-    page.waitForEvent('download'), button(page, 'Download underlying data as CSV').click(),
+    page.waitForEvent('download'), clickChartAction(previewChart(page), 'Download underlying data as CSV'),
   ]);
   const [header, first] = (await readFile(await file.path(), 'utf8')).trim().split(/\r?\n/);
   const fields = header.split(',');
@@ -1325,7 +1899,7 @@ test('Explorer metadata survives a share link, CSV export and a saved Board card
   const values = await copyRow.getByRole('cell').allTextContents();
   assert.equal(values.at(-1), '53');
   const [file] = await Promise.all([
-    page.waitForEvent('download'), button(page, 'Download underlying data as CSV').click(),
+    page.waitForEvent('download'), clickChartAction(previewChart(page), 'Download underlying data as CSV'),
   ]);
   const csv = await readFile(await file.path(), 'utf8');
   assert.ok(csv.split('\n').includes(`"Virtual Copy","Total",${values.at(-2)},53,photos,,53,group`));
@@ -1359,7 +1933,7 @@ test('a late-page preset follows its link across tabs, return visits and reshuff
   const next = button(page, 'Next preset page');
   const prev = button(page, 'Previous preset page');
   await pager.waitFor();
-  const [initialPage, pageCount] = (await pager.locator('.chart-legend-pager-label').innerText()).split('/').map(Number);
+  const [initialPage, pageCount] = (await pager.locator('.preset-pager-label').innerText()).split('/').map(Number);
   const latePage = Math.min(initialPage + 3, pageCount);
   const waitForPage = number => pager.getByText(`${number} / ${pageCount}`, { exact: true }).waitFor();
   for (let i = initialPage + 1; i <= latePage; i++) {
@@ -1498,8 +2072,8 @@ test('a Quick Preset replaces the whole chart only after confirmation', async t 
   const width = button(page, 'Saved card width');
   const height = button(page, 'Saved card height');
   const dialog = page.getByRole('dialog', { name: 'Replace unsaved chart?' });
-  const showTable = button(page, 'Show underlying data table');
-  const hideTable = button(page, 'Hide underlying data table');
+  const chart = previewChart(page);
+  const data = page.getByRole('table', { name: 'Underlying data', exact: true });
   const rate = page.getByRole('group', { name: 'Culling rate' });
 
   await editor.getByRole('tab', { name: 'Lens picks' }).click();
@@ -1511,7 +2085,7 @@ test('a Quick Preset replaces the whole chart only after confirmation', async t 
   await page.getByRole('option', { name: '2/3 Width', exact: true }).click();
   await height.click();
   await page.getByRole('option', { name: 'Full Height', exact: true }).click();
-  await showTable.click();
+  await clickChartAction(chart, 'Show underlying data table');
   const previous = hash(page);
   const checkDraft = async () => {
     assert.equal(hash(page), previous);
@@ -1521,7 +2095,7 @@ test('a Quick Preset replaces the whole chart only after confirmation', async t 
     assert.equal(await title.inputValue(), 'My camera and lens chart');
     assert.equal(await width.innerText(), '2/3 Width');
     assert.equal(await height.innerText(), 'Full Height');
-    await hideTable.waitFor();
+    await data.waitFor();
   };
 
   await selectPreset(page, 'Photo Locations');
@@ -1543,7 +2117,7 @@ test('a Quick Preset replaces the whole chart only after confirmation', async t 
   assert.equal(await title.inputValue(), '');
   assert.equal(await width.innerText(), '1/2 Width');
   assert.equal(await height.innerText(), '1/2 Height');
-  await showTable.waitFor();
+  await data.waitFor({ state: 'hidden' });
   const params = new URLSearchParams(hash(page).split('?')[1]);
   assert.equal(params.get('y'), '2025-2026');
   assert.equal(params.get('e.view'), '1');
@@ -1580,7 +2154,7 @@ test('a delayed Explorer save leaves a replacement preset and its new title alon
   // Clearing the new title leaves the untouched preset at its default size.
   await title.clear();
   await selectPreset(page, 'Photo Locations');
-  await dialog.or(button(page, 'World Map')).waitFor();
+  await dialog.or(selectedChartView(previewChart(page), 'World Map')).waitFor();
   assert.equal(await dialog.count(), 0);
 });
 
@@ -1589,7 +2163,8 @@ test('switching a preset view and saving edits both allow loading a preset witho
   const dialog = page.getByRole('dialog', { name: 'Replace unsaved chart?' });
   const editor = page.getByRole('tablist', { name: 'Edit view' });
   const selectedTab = name => editor.getByRole('tab', { name, selected: true, exact: true }).waitFor();
-  const preview = page.getByRole('group', { name: 'Chart view' });
+  const chart = previewChart(page);
+  const preview = chartViews(chart);
   const rate = page.getByRole('group', { name: 'Culling rate' });
   const selectedPreset = page.locator('.preset-list').getByRole('button', {
     name: 'Photo Locations', pressed: true, exact: true,
@@ -1597,11 +2172,11 @@ test('switching a preset view and saving edits both allow loading a preset witho
 
   await selectPreset(page, 'Photo Locations');
   await selectedTab('World Map');
-  await button(preview, 'Country Table').click();
+  await chooseChartView(chart, 'Country Table');
   await selectedTab('Country Table');
   await page.getByRole('columnheader', { name: 'Country', exact: true }).waitFor();
   await selectedPreset.waitFor();
-  await button(preview, 'City Treemap').click();
+  await chooseChartView(chart, 'City Treemap');
   await selectedTab('City Treemap');
   assert.equal(await button(page, 'Chart Type').innerText(), 'Treemap');
   await selectPreset(page, 'Pick Rate by Lens');
@@ -1613,7 +2188,7 @@ test('switching a preset view and saving edits both allow loading a preset witho
   await button(rate, '3★+').click();
   await button(page, 'Add view').click();
   await selectedTab('View 2');
-  await button(preview, 'View 1').click();
+  await chooseChartView(chart, 'View 1');
   await selectedTab('View 1');
   const title = 'Saved lens ratings';
   await page.getByRole('textbox', { name: 'Card title' }).fill(title);
@@ -1639,7 +2214,7 @@ test('Back restores the preset warning only for entries with unsaved changes', a
   await link(page, 'Chart Explorer').click();
   await selectPreset(page, 'Photo Locations');
   await button(dialog, 'Load preset').click();
-  await button(page, 'World Map').waitFor();
+  await selectedChartView(previewChart(page), 'World Map').waitFor();
   await page.goBack();
   await draft.waitFor();
   assert.equal(hash(page), edited);
@@ -1648,11 +2223,11 @@ test('Back restores the preset warning only for entries with unsaved changes', a
   assert.equal(await button(dialog, 'Keep editing').and(page.locator(':focus')).count(), 1);
   await page.goForward();
   await dialog.waitFor({ state: 'hidden' });
-  await button(page, 'World Map').waitFor();
+  await selectedChartView(previewChart(page), 'World Map').waitFor();
   await selectPreset(page, 'Shooting Rhythm');
-  await button(page, 'Day × Hour').waitFor();
+  await selectedChartView(previewChart(page), 'Day × Hour').waitFor();
   await page.goBack();
-  await button(page, 'World Map').waitFor();
+  await selectedChartView(previewChart(page), 'World Map').waitFor();
   await selectPreset(page, 'Pick Rate by Lens');
   await page.getByRole('group', { name: 'Culling rate' }).waitFor();
 });
@@ -1761,7 +2336,7 @@ test('Changing Metric keeps the most frequent cameras until the sort changes', a
     await button(page, control).click();
     await page.getByRole('option', { name: option, exact: true }).click();
   };
-  await button(page, 'Show underlying data table').click();
+  await clickChartAction(previewChart(page), 'Show underlying data table');
   const table = page.getByRole('region', { name: 'Underlying data' });
   const cameras = table.locator('tbody td:first-child');
   await cameras.first().waitFor();
@@ -1825,7 +2400,7 @@ test('Series Order rearranges focal ranges without changing cameras, percentages
   await openDashboard(page, 'My charts');
   const card = page.locator('section.card').filter({ has: page.getByRole('heading', { name: 'Focal ranges' }) });
   assert.deepEqual(await stack(card.locator('.chart-host'), '151–200 mm'), reversed);
-  await button(card, 'Open Focal ranges in Chart Explorer').click();
+  await clickChartAction(card, 'Open Focal ranges in Chart Explorer');
   await choose('Ascending');
   assert.deepEqual(await stack(plot, '0–14 mm'), original);
   assert.doesNotMatch(hash(page), /e\.series=/);
@@ -1835,10 +2410,10 @@ test('focal coverage names the overlapping unit in the chart, table and CSV', as
   const page = await start(t, '#/explorer?sample=1');
   await selectPreset(page, 'Focal Coverage by Camera');
   await page.getByText(/Each bar shows the share of focal band memberships/).waitFor();
-  await button(page, 'Show underlying data table').click();
+  await clickChartAction(previewChart(page), 'Show underlying data table');
   await page.getByRole('columnheader', { name: 'Focal band memberships' }).waitFor();
   const [download] = await Promise.all([
-    page.waitForEvent('download'), button(page, 'Download underlying data as CSV').first().click(),
+    page.waitForEvent('download'), clickChartAction(previewChart(page), 'Download underlying data as CSV'),
   ]);
   const [, ...lines] = (await readFile(await download.path(), 'utf8')).trim().split(/\r?\n/);
   const cameras = new Map();
@@ -1854,4 +2429,161 @@ test('focal coverage names the overlapping unit in the chart, table and CSV', as
   assert.ok(cameras.size > 1);
   for (const { total, denominator } of cameras.values()) assert.equal(total, denominator);
   assert.ok([...cameras.values()].reduce((sum, c) => sum + c.total, 0) > 3415);
+});
+
+test('Explorer renders and saves both ISO percentile band views', async t => {
+  const route = '#/explorer?sample=1&e.type=line&e.by=none&e.m=iso_percentile_range&e.view=1' +
+    '&e.label1=By+Year&e.label2=By+Camera&e.alt.type=line&e.alt.x=camera&e.alt.by=none&e.alt.m=iso_percentile_range';
+  const page = await start(t, route);
+  const readBand = async (card, firstLabel) => {
+    const plot = card.locator('.chart-host');
+    await plot.waitFor();
+    const host = await plot.elementHandle();
+    const core = await page.evaluateHandle(() => import('/src/lib/echartsCore.ts'));
+    try {
+      const rendered = await page.waitForFunction(({ host, core: { echarts }, firstLabel }) => {
+        const chart = echarts.getInstanceByDom(host);
+        const option = chart?.getOption();
+        if (option?.xAxis?.[0]?.data?.[0] !== firstLabel || !chart.getZr().animation.isFinished()) return false;
+        const base = option.series.find(item => item.id === 'iso-p10-base');
+        const fillIndex = option.series.findIndex(item => item.id === 'iso-p90-fill');
+        if (!base || fillIndex === -1) return false;
+        const polygon = chart.getZr().storage.getDisplayList().find(item => item.type === 'ec-polygon');
+        if (!polygon) return false;
+        const lower = base.data[0];
+        const upper = lower + option.series[fillIndex].data[0];
+        const median = option.series[0].data[0];
+        const [px, py] = chart.convertToPixel({ seriesIndex: 0 }, [0, median]);
+        const { left, top } = host.getBoundingClientRect();
+        const band = [polygon.shape.stackedOnPoints[1], polygon.shape.points[1]];
+        const expected = [lower, upper].map(value => chart.convertToPixel({ seriesIndex: 0 }, [0, value])[1]);
+        return { lower, median, upper, band, expected, x: left + px, y: top + py };
+      }, { host, core, firstLabel });
+      const band = await rendered.jsonValue();
+      await rendered.dispose();
+      assert.ok(band.lower <= band.median && band.median <= band.upper);
+      assert.ok(band.band.every((value, i) => Math.abs(value - band.expected[i]) < 1));
+      return band;
+    } finally {
+      await core.dispose();
+      await host.dispose();
+    }
+  };
+  const card = previewChart(page);
+  await card.getByRole('heading', { name: 'Median ISO (P10–P90 band) by Year', exact: true }).waitFor();
+  await card.locator('.chart-host').scrollIntoViewIfNeeded();
+  const band = await readBand(card, '2019');
+  await page.mouse.move(band.x, band.y);
+  const tip = card.locator('.chart-axis-tooltip');
+  await tip.getByText('Median ISO', { exact: true }).waitFor();
+  await tip.getByText(/P10–P90 /).waitFor();
+  await clickChartAction(card, 'Show underlying data table');
+  const table = page.getByRole('table', { name: 'Underlying data', exact: true });
+  for (const name of ['Median ISO', 'ISO P10', 'ISO P90']) {
+    await table.getByRole('columnheader', { name, exact: true }).waitFor();
+  }
+  assert.equal(await table.getByRole('columnheader', { name: 'Series', exact: true }).count(), 0);
+  const [download] = await Promise.all([
+    page.waitForEvent('download'), clickChartAction(card, 'Download underlying data as CSV'),
+  ]);
+  const [header, first] = (await readFile(await download.path(), 'utf8')).split(/\r?\n/);
+  assert.match(header, /^x_value,series,metric_value,row_count,/);
+  assert.match(header, /,iso_p10,iso_p90,metric$/);
+  const fields = first.split(',');
+  const row = Object.fromEntries(header.split(',').map((column, index) => [column, fields[index]]));
+  assert.equal(row.series, '"Total"');
+  assert.equal(row.metric, 'iso_percentile_range');
+  assert.deepEqual([row.metric_value, row.iso_p10, row.iso_p90].map(Number), [band.median, band.lower, band.upper]);
+
+  const title = 'ISO range across my sample';
+  await page.locator('#exp-save-title').fill(title);
+  await saveFirstChart(page, title);
+  await openDashboard(page, 'My charts');
+  const saved = chartCard(page, title);
+  await readBand(saved, '2019');
+  await chooseChartView(saved, 'By Camera');
+  await readBand(saved, 'Canon EOS 5D Mark IV');
+  await page.reload();
+  await selectedChartView(saved, 'By Camera').waitFor();
+  await readBand(saved, 'Canon EOS 5D Mark IV');
+  await chooseChartView(saved, 'By Year');
+  await readBand(saved, '2019');
+});
+
+test('ISO percentile tables show all three readings together on phones', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=table&e.x=camera&e.by=none&e.m=iso_percentile_range',
+    { hasTouch: true });
+  const checkTable = async (table, width) => {
+    await page.setViewportSize({ width, height: 844 });
+    await table.getByRole('row').nth(1).waitFor();
+    const headings = await table.getByRole('columnheader').evaluateAll(cells =>
+      cells.map(cell => cell.getAttribute('aria-label')));
+    assert.deepEqual(headings, ['Camera Model', 'Median ISO', 'ISO P10', 'ISO P90']);
+    const layout = await table.evaluate(table => {
+      const scroller = table.closest('.chart-table');
+      const limit = scroller.getBoundingClientRect().left + scroller.clientLeft + scroller.clientWidth;
+      const headers = [...table.querySelectorAll('thead th')].slice(1, 4);
+      const cells = [...table.querySelectorAll('tbody tr:first-child td')].slice(1, 4);
+      const buttons = [...table.querySelectorAll('thead button')].map(button => button.getBoundingClientRect());
+      const readings = [...headers, ...cells].map(cell => cell.getBoundingClientRect());
+      return {
+        right: Math.max(...[...readings, ...buttons].map(rect => rect.right)),
+        limit,
+        readingsPresent: headers.length === 3 && cells.length === 3 &&
+          readings.every(rect => rect.width > 0 && rect.height > 0),
+        controlsUsable: buttons.length === 8 && buttons.every(button => button.width >= 28 && button.height >= 36),
+      };
+    });
+    assert.ok(layout.readingsPresent, `Missing percentile headings or values at ${width}px`);
+    assert.ok(layout.right <= layout.limit + 1, `Percentiles clipped at ${width}px: ${JSON.stringify(layout)}`);
+    assert.ok(layout.controlsUsable, `Sort or filter target too small at ${width}px`);
+  };
+  const preview = previewChart(page);
+  await preview.getByRole('heading', { name: 'Median ISO (P10–P90) by Camera Model — Underlying Data' }).waitFor();
+  const previewTable = preview.getByRole('table', { name: 'Underlying data' });
+  await checkTable(previewTable, 390);
+  await checkTable(previewTable, 320);
+
+  const title = 'Camera ISO percentiles';
+  await page.locator('#exp-save-title').fill(title);
+  await saveFirstChart(page, title);
+  await openDashboard(page, 'My charts');
+  const saved = chartCard(page, title);
+  const savedTable = saved.getByRole('table', { name: title });
+  await checkTable(savedTable, 390);
+  await checkTable(savedTable, 320);
+});
+
+test('ISO percentile range falls back only for local chart and breakdown edits', async t => {
+  const route = '#/explorer?sample=1&e.type=line&e.by=none&e.m=iso_percentile_range';
+  const page = await start(t, route);
+  const title = name => previewChart(page).getByRole('heading', { name, exact: true });
+  const choose = async (control, option) => {
+    await button(page, control).click();
+    await page.getByRole('option', { name: option, exact: true }).click();
+  };
+  const reset = async () => {
+    await page.goto(app.origin + '/' + route);
+    await title('Median ISO (P10–P90 band) by Year').waitFor();
+  };
+  await choose('Chart Type', 'Area');
+  await title('Median ISO by Year').waitFor();
+  assert.match(hash(page), /e\.m=median_iso/);
+
+  await reset();
+  await choose('Chart Type', 'Donut / Pie');
+  await title('Photo Count by Year').waitFor();
+  assert.doesNotMatch(hash(page), /e\.m=/);
+
+  await reset();
+  await choose('Breakdown', 'Camera Model');
+  await title('Median ISO by Year (Camera Model)').waitFor();
+  assert.match(hash(page), /e\.m=median_iso/);
+  await previewChart(page).locator('canvas').first().waitFor();
+
+  const queryCount = await trackExplorerQueries(page);
+  await page.evaluate(route => { location.hash = route.replace('e.type=line', 'e.type=area'); }, route);
+  await page.getByText('Choose Line or Data Table to show the ISO percentile range.', { exact: true }).first().waitFor();
+  assert.match(hash(page), /e\.m=iso_percentile_range/);
+  assert.equal(await queryCount(), 0);
 });

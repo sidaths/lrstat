@@ -1,0 +1,261 @@
+.card-header.chart-card-header {
+  --chart-action-size: 30px;
+  --chart-action-gap: 4px;
+  --chart-header-gap: 12px;
+  --chart-block-gap: 6px;
+  --chart-action-inset: 0px;
+  --chart-toolbar-gap: 6px;
+  --chart-view-height: 29px;
+  --chart-reset-label-width: 76px;
+  --chart-reset-count-width: 114px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-auto-rows: max-content;
+  gap: 0 var(--chart-header-gap);
+  align-items: start;
+}
+
+.chart-card-header:not([data-tools-below]):has(> .card-toolbar > .chart-header-options:not(:empty), .chart-header-views > :not(.chart-table-header-slot:empty)) {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+}
+
+.chart-card-header > .card-title {
+  display: flex;
+  align-items: center;
+  min-block-size: calc(var(--chart-action-size) - 2 * var(--chart-action-inset));
+}
+
+.chart-card-header:has(.chart-table-header-slot:not(:empty)) > .card-title,
+.chart-header-title-wrap {
+  text-wrap: balance;
+}
+
+.chart-header-context {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  display: grid;
+  row-gap: 6px;
+  margin-block-start: var(--chart-block-gap);
+}
+
+.chart-header-context:empty { display: none; }
+.chart-header-context > .card-subtitle { grid-row: auto; }
+
+.chart-card-header > .card-toolbar {
+  grid-column: 2;
+  grid-row: 1;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: end;
+  justify-self: end;
+  align-self: center;
+  gap: var(--chart-toolbar-gap);
+  max-inline-size: 100%;
+  min-inline-size: 0;
+}
+
+.chart-card-header[data-tools-below] > .card-toolbar {
+  grid-column: 1 / -1;
+  grid-row: 3;
+  margin-block-start: var(--chart-block-gap);
+}
+
+.chart-card-header > .card-toolbar:not(:has(> .chart-header-options:not(:empty), .chart-header-views > :not(.chart-table-header-slot:empty))),
+.chart-header-views:not(:has(> :not(.chart-table-header-slot:empty))),
+.chart-table-header-slot:empty {
+  display: none;
+}
+
+.chart-header-views,
+.chart-table-header-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--chart-toolbar-gap);
+  min-inline-size: 0;
+}
+
+.chart-table-header-slot {
+  flex: none;
+}
+
+.chart-table-reset {
+  display: inline-grid;
+  place-items: center;
+  min-block-size: var(--chart-view-height);
+  inline-size: var(--chart-reset-label-width);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-size: 12px;
+  text-decoration: underline;
+  white-space: nowrap;
+}
+
+.chart-table-reset[data-idle] {
+  visibility: hidden;
+}
+
+.chart-table-reset > svg,
+.chart-card-header[data-table-tools="icon"] .chart-table-reset-label {
+  display: none;
+}
+
+.chart-table-reset[data-idle],
+.chart-card-header[data-table-tools="icon"] .chart-table-reset {
+  inline-size: var(--chart-view-height);
+}
+
+.chart-card-header[data-table-tools="icon"] .chart-table-reset > svg {
+  display: block;
+}
+
+.chart-card-header[data-table-tools="count"] .chart-table-result-count:not([data-idle]) {
+  position: static;
+  inline-size: var(--chart-reset-count-width);
+  block-size: auto;
+  margin: 0;
+  clip-path: none;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+  text-overflow: ellipsis;
+}
+
+.chart-header-options,
+.chart-header-option-size {
+  display: flex;
+  align-items: center;
+  gap: var(--chart-toolbar-gap);
+  inline-size: max-content;
+}
+
+.chart-header-options {
+  flex: none;
+  flex-wrap: wrap;
+  justify-content: end;
+  max-inline-size: 100%;
+  min-inline-size: 0;
+}
+
+.chart-header-options:empty { display: none; }
+
+/* Keep the view labels readable in a narrow controls row. Let the picker
+   wrap when its reserved label width and the options cannot fit together. */
+.chart-card-header[data-tools-below] > .card-toolbar:has(.chart-view-picker) {
+  flex-wrap: wrap;
+  inline-size: 100%;
+}
+
+.chart-card-header[data-tools-below] .chart-header-views:has(.chart-view-picker) {
+  justify-content: end;
+  flex: 0 1 auto;
+  max-inline-size: max-content;
+}
+
+.chart-card-header .chart-population-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: end;
+  gap: var(--chart-toolbar-gap);
+}
+
+.chart-card-header > .card-actions {
+  grid-column: -2 / -1;
+  grid-row: 1;
+  align-self: start;
+  margin-block: calc(-1 * var(--chart-action-inset));
+}
+
+.chart-view-control { flex: 0 1 auto; min-inline-size: 0; }
+.chart-view-control > .chart-picker { max-inline-size: 100%; }
+
+.chart-card-header :is(.chart-view-switch, .chart-view-tabs-size) {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 4px;
+  max-inline-size: none;
+  padding: 2px;
+  overflow: visible;
+}
+
+.chart-card-header :is(.chart-view-switch > button, .chart-view-tabs-size > span) {
+  flex: none;
+  min-block-size: calc(var(--chart-view-height) - 6px);
+  padding: 3px 9px;
+  border: 1px solid transparent;
+  font-size: 12px;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.chart-header-sizes {
+  position: absolute;
+  inline-size: 0;
+  block-size: 0;
+  visibility: hidden;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.chart-header-title-size,
+.chart-header-title-wrap {
+  display: block;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.chart-header-title-size {
+  inline-size: max-content;
+  white-space: nowrap;
+}
+
+.chart-header-title-wrap {
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+:is(.chart-header-title-size, .chart-header-title-wrap)::before { content: attr(data-title); }
+
+:is(.chart-view-picker-size, .chart-minimum-width) {
+  display: grid;
+  inline-size: max-content;
+  min-inline-size: 64px;
+  padding-inline-end: 39px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+:is(.chart-view-picker-size, .chart-minimum-width) > span { grid-area: 1 / 1; }
+
+.chart-mode-width {
+  display: inline-flex;
+  gap: 2px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.chart-mode-width > span { padding-inline: 9px; }
+
+.chart-unrated-width {
+  padding-inline-end: 42px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+/* Adjacent cards can have different widths but share the same input device. */
+@media (pointer: coarse) {
+  .card-header.chart-card-header {
+    --chart-action-size: 44px;
+    --chart-header-gap: 8px;
+    --chart-action-inset: 4px;
+    --chart-block-gap: 4px;
+    --chart-view-height: 36px;
+  }
+}

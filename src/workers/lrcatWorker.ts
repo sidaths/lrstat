@@ -3,6 +3,7 @@ import SQLiteESMFactory from '@journeyapps/wa-sqlite/dist/wa-sqlite.mjs';
 import sqliteWasmUrl from '@journeyapps/wa-sqlite/dist/wa-sqlite.wasm?url';
 import { createPhotoArrowAccumulator } from './photoArrow';
 import { FileSliceVfs } from './lrcatVfs';
+import { readCatalogId } from '../lib/catalogIdentity';
 import { preloadCountryLookup } from '../lib/geoLookup';
 import {
   buildMainPhotoQuery,
@@ -42,6 +43,7 @@ export type IngestWorkerResponse =
       bytesReadFromDisk: number;
       scanDurationMs: number;
       catalogDbVersion?: string;
+      catalogId?: string;
     }
   | { type: 'error'; error: string };
 
@@ -316,7 +318,9 @@ async function runIngest(file: File, enableOfflineGps: boolean): Promise<void> {
     await sqlite3.exec(db, 'PRAGMA cache_size = -32768;');
 
     let catalogDbVersion: string | undefined;
+    let catalogId: string | undefined;
     if (await tableExists(sqlite3, db, 'Adobe_variablesTable')) {
+      catalogId = await readCatalogId(queryRows.bind(null, sqlite3, db));
       const verRows = await queryRows(
         sqlite3,
         db,
@@ -476,6 +480,7 @@ async function runIngest(file: File, enableOfflineGps: boolean): Promise<void> {
         bytesReadFromDisk: stats.bytesReadFromDisk,
         scanDurationMs: Math.max(1, Math.round(performance.now() - startedAt)),
         catalogDbVersion,
+        catalogId,
       } satisfies IngestWorkerResponse,
       [transferBuf]
     );

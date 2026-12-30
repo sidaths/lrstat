@@ -5,6 +5,7 @@ import { buildSeriesOption, hasSeriesMedians } from '../chartOptions';
 import type { DuckDbEngine, ExplorerRow } from '../duckdbEngine';
 import { createDefaultFilters } from '../sqlQueryBuilder';
 import { METRICS } from '../explorerOptions';
+import { isTableOnlyMetric } from '../metrics';
 import { openAnalyticsCatalog } from './analyticsHarness';
 import { createAnalyticsCatalog } from './fixtures/analyticsCatalog';
 
@@ -80,25 +81,36 @@ describe('Explorer breakdown analytics', () => {
     const expected: Partial<Record<MetricKey, number | null>> = {
       count: 3, pct: 60, cumulative: 3, distinct_days: 3, total_megapixels: 72, total_file_size_mb: 36,
       median_file_size_mb: 12, recorded_export_rate: 0,
-      total_edit_seconds: null, avg_edit_seconds: null,
+      median_first_export_days: 59, // 5 January to 5 March, despite two exports in the same hour.
+      total_video_minutes: 0.2,
+      first_use: Date.UTC(2022, 0, 5) / 86_400_000,
+      most_recent_use: Date.UTC(2022, 9, 10) / 86_400_000,
+      photos_per_shooting_day: 1, picks_per_shooting_day: 0.67, flag_coverage: 66.67, pick_share_of_flags: 100,
+      total_edit_seconds: null, avg_edit_seconds: null, edit_estimate_count: 0,
       median_edit_seconds_60: null, median_edit_seconds_120: null, median_edit_seconds_300: null,
-      pick_rate: 66.67, rated_3_plus_rate: 66.67, edited_rate: 0, avg_iso: 233.3, median_iso: 200,
-      avg_focal_length: 50, avg_focal_length_35mm: 50, avg_crop_factor: 1,
+      pick_count: 2, reject_count: 0, pick_rate: 66.67, rated_3_plus_rate: 66.67,
+      edited_rate: 0, avg_iso: 233.3, median_iso: 200,
+      iso_p10: 120, iso_p90: 360, iso_percentile_range: 200,
+      avg_focal_length: 50, avg_focal_length_35mm: 50, focal_length_35mm_sources: 3, avg_crop_factor: 1,
       avg_aperture: 2, avg_aperture_35mm: 2,
       export_events: 2, develop_actions: 4,
     };
     expect([...METRICS].sort()).toEqual(Object.keys(expected).sort());
     for (const metric of METRICS) {
+      const videos = metric === 'total_video_minutes';
+      const sources = metric === 'focal_length_35mm_sources';
       const rows = await engine.queryExplorer({
-        ...monthly, xDim: 'year', metric, sortOrder: 'metric_desc',
-      }, filters);
+        ...monthly, xDim: 'year', metric, sortOrder: 'metric_desc', chartType: isTableOnlyMetric(metric) ? 'table' : monthly.chartType,
+      }, videos ? { ...filters, media: 'videos' } : filters);
       const group = rows.find(row => row.x_val === '2022' && row.series_val === 'Canon EOS R5');
-      const rowCount = metric === 'export_events' || metric === 'develop_actions' ? expected[metric] : 3;
+      const rowCount = metric === 'export_events' || metric === 'develop_actions' ? expected[metric] : videos ? 1 : 3;
       expect(group, metric).toMatchObject({ row_count: rowCount, metric_val: expected[metric] });
+      if (sources) expect(group).toMatchObject({ focal35Native: 0, focal35Database: 3, focal35Override: 0 });
+      if (metric === 'edit_estimate_count') expect(group).toMatchObject({ edit_estimate_population: 3 });
     }
   });
 
-  it.each(METRICS)('checks date median eligibility from query to camera chart for %s', async metric => {
+  it.each(METRICS.filter(metric => !isTableOnlyMetric(metric)))('checks date median eligibility from query to camera chart for %s', async metric => {
     const area: ExplorerChartConfig = { ...monthly, chartType: 'area', metric };
     const rows = await engine.queryExplorer(area, filters);
     const expected = ['count', 'pct', 'cumulative', 'develop_actions', 'export_events'].includes(metric);

@@ -270,16 +270,18 @@ export function GearDashboard({
           loading={lensesChart.loading}
           emptyMessage={lensesChart.issue ??
             (!lensesChart.loading && lensesChart.rows.length === 0 ? 'No matching lens data' : undefined)}
-          headerRight={<>
+          headerRight={
             <DashboardScaleSwitch
               label="Top lenses scale" value={lensMode} count="stacked_hbar" share="stacked_hbar_100"
               onChange={mode => onGearChange({ lensMode: mode })}
             />
+          }
+          viewControl={
             <ChartViewSwitch
               config={activeLensesConfig} ariaLabel="Top lenses breakdown"
               onSelect={index => onSelectView?.('lenses', index)}
             />
-          </>}
+          }
           onPointClick={(p) => onCrossFilter({ lenses: [p.name] })}
           onOpenInExplorer={() => onOpenInExplorer(activeLensesConfig)}
           onAddToDashboard={onAddToDashboard?.(activeLensesConfig)}
@@ -375,7 +377,7 @@ export function GearDashboard({
             ? 'No matching focal length data'
             : undefined)
         }
-        headerRight={
+        viewControl={
           <ChartViewSwitch config={focalConfig} ariaLabel="Focal length view" onSelect={index => onSelectView?.('focal', index)} />
         }
         onPointClick={(p) => onCrossFilter({ focalLength35mmBuckets: [p.name] })}
@@ -436,15 +438,17 @@ export function GearDashboard({
             ? `No ${mediaLabel.toLowerCase()} match the current filters`
             : `No matching items with both exposure compensation and ${grouping} readings`
           : undefined)}
-        headerRight={<>
+        headerRight={
           <DashboardScaleSwitch
             label="Exposure compensation scale" value={compensationCount ? compensationScale.count : compensationScale.share}
             {...compensationScale}
             onChange={scale => onGearChange({ compensationCount: scale === compensationScale.count || undefined })}
           />
+        }
+        viewControl={
           <ChartViewSwitch config={compensationConfig} ariaLabel="Exposure compensation view"
             onSelect={index => onSelectView?.('compensation', index)} />
-        </>}
+        }
         onOpenInExplorer={() => onOpenInExplorer(compensationConfig)}
         onAddToDashboard={onAddToDashboard?.(compensationConfig)}
       />

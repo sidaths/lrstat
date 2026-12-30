@@ -1,10 +1,13 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Plus } from 'lucide-react';
 import {
   addChartView, DEFAULT_VIEW_LABELS, MAX_CHART_VIEWS, removeChartView, renameChartView,
   selectChartView, VIEW_LABEL_LENGTH,
 } from '../lib/chartViews';
 import type { ExplorerChartConfig } from '../types/photo';
+import { CompactChartViews } from './ChartCardHeader';
+import { ChartPicker } from './ChartPicker';
+import { useChartControlFocus } from './useChartControlFocus';
 
 interface ViewProps {
   config: ExplorerChartConfig;
@@ -17,30 +20,51 @@ interface SwitchProps {
   onSelect: (index: number) => void;
 }
 
-export function ChartViewSwitch({ config, onSelect, ariaLabel = 'Chart view' }: SwitchProps) {
+export function ChartViewSwitch({ config, ...props }: SwitchProps) {
+  const views = config.viewSwitch;
+  if (!views || views.labels.length === 1) return null;
+  return <ChartViewOptions {...props} views={views} />;
+}
+
+export function ChartViewOptions({ views, onSelect, ariaLabel = 'Chart view' }: Omit<SwitchProps, 'config'> & {
+  views: { labels: readonly string[]; active: number };
+}) {
+  const compact = useContext(CompactChartViews);
+  const { root: slot, lastFocused, ...focusEvents } = useChartControlFocus();
+  const picker = useRef<HTMLButtonElement>(null);
+  const previousCompact = useRef(compact);
   // A board save can wait for another tab. Capture focus when React is
   // actually removing this switch, even if Enter was several frames ago.
   const keyboardTarget = useRef<{ button: HTMLButtonElement; index: number } | null>(null);
   // A switch between two plots can reuse the buttons. Its keypress must
   // not cause a later Back or Forward to focus a different view.
-  useLayoutEffect(() => { keyboardTarget.current = null; }, [config.viewSwitch?.active]);
+  useLayoutEffect(() => { keyboardTarget.current = null; }, [views.active]);
   useLayoutEffect(() => () => {
     const target = keyboardTarget.current;
-    if (!target || document.activeElement !== target.button) return;
+    if (!target || target.button.ownerDocument.activeElement !== target.button) return;
     const { button, index } = target;
     const owner = button.closest('.explorer-preview, .custom-board-slot, .dashboard-chart-slot, [data-chart-view-owner]');
+    const document = button.ownerDocument;
     // The replacement panel is in the DOM when this commit finishes.
     queueMicrotask(() => {
       if (!button.isConnected && document.activeElement === document.body) {
-        const next = owner?.querySelectorAll<HTMLButtonElement>('.chart-view-switch button')[index];
-        if (next?.getAttribute('aria-pressed') === 'true') next.focus();
+        const replacement = owner?.querySelector(`[data-chart-active-view="${index}"]`);
+        replacement?.querySelector<HTMLButtonElement>('.chart-view-picker, .chart-view-switch button[aria-pressed="true"]')
+          ?.focus({ preventScroll: true });
       }
     });
   }, []);
 
-  const views = config.viewSwitch;
-  if (!views || views.labels.length === 1) return null;
-  return (
+  useLayoutEffect(() => {
+    if (compact === previousCompact.current) return;
+    previousCompact.current = compact;
+    const owner = slot.current;
+    if (!owner || !lastFocused.current || owner.ownerDocument.activeElement !== owner.ownerDocument.body) return;
+    owner.querySelector<HTMLButtonElement>('.chart-view-picker, .chart-view-switch button[aria-pressed="true"]')
+      ?.focus({ preventScroll: true });
+  }, [compact]);
+
+  const tabs = (
     <div className="segmented chart-view-switch" role="group" aria-label={ariaLabel}>
       {views.labels.map((name, index) => (
         <button
@@ -55,6 +79,23 @@ export function ChartViewSwitch({ config, onSelect, ariaLabel = 'Chart view' }: 
           {name}
         </button>
       ))}
+    </div>
+  );
+  return (
+    <div ref={slot} className="chart-view-control" data-chart-active-view={views.active} {...focusEvents}>
+      {compact ? <ChartPicker ref={picker} className="chart-view-picker" label={ariaLabel}
+        value={String(views.active)} choices={views.labels.map((label, index) => ({ label, value: String(index) }))}
+        onSelect={(value, keyboard) => {
+          const index = Number(value);
+          if (index === views.active) return;
+          const button = picker.current;
+          keyboardTarget.current = keyboard && button ? { button, index } : null;
+          onSelect(index);
+        }} /> : tabs}
+      <div className="chart-header-sizes" aria-hidden="true" inert>
+        <div className="segmented chart-view-tabs-size">{views.labels.map((name, index) => <span key={index}>{name}</span>)}</div>
+        <div className="chart-view-picker-size">{views.labels.map((name, index) => <span key={index}>{name}</span>)}</div>
+      </div>
     </div>
   );
 }

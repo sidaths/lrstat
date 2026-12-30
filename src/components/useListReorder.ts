@@ -1,7 +1,6 @@
 import { useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
-import type { DashboardAction } from '../lib/dashboards';
+import './listReorder.css';
 
-type Move = Extract<DashboardAction, { type: 'move' }>;
 type Point = { x: number; y: number };
 type Row = { element: HTMLElement; midpoint: number };
 type Gesture = {
@@ -18,9 +17,11 @@ type Gesture = {
 };
 type Options = {
   list: RefObject<HTMLOListElement | null>;
-  dialog: RefObject<HTMLDialogElement | null>;
-  isBusy: () => boolean;
-  onMove: (move: Move, index: number, total: number) => Promise<boolean>;
+  dialog?: RefObject<HTMLDialogElement | null>;
+  rowSurface?: string;
+  isBusy?: () => boolean;
+  pageViewportTop?: () => number;
+  onMove: (from: number, to: number) => boolean | Promise<boolean>;
 };
 
 const PICKUP_DISTANCE = 5;
@@ -28,7 +29,6 @@ const SLOT_MARGIN = 8;
 const SCROLL_ZONE = 72;
 const MAX_SCROLL_STEP = 22;
 const LANDING_MS = 220;
-const FACE = '.dashboard-manager-grip, .dashboard-manager-page, .dashboard-manager-controls';
 const INTERACTIVE = 'button, a, input, select, textarea, label, summary, [role="button"], [contenteditable]';
 
 function pointOf(event: PointerEvent | ReactPointerEvent): Point {
@@ -41,10 +41,11 @@ function translate(x: number, y: number) {
 
 function makeCopy(row: HTMLElement, width: number) {
   const copy = document.createElement('div');
-  copy.className = 'dashboard-manager-row dashboard-manager-drag-copy';
+  copy.className = row.className + ' list-reorder-copy';
   for (const child of row.children) {
-    if (child.matches(FACE)) copy.append(child.cloneNode(true));
+    if (!child.hasAttribute('data-reorder-detail')) copy.append(child.cloneNode(true));
   }
+  copy.querySelectorAll('[id]').forEach(element => element.removeAttribute('id'));
   copy.setAttribute('aria-hidden', 'true');
   copy.inert = true;
   copy.style.width = `${width}px`;
@@ -61,12 +62,11 @@ function showSlot(drag: Gesture, slot: number) {
   drag.shownSlot = slot;
 }
 
-function preview(drag: Gesture, list: HTMLOListElement, dialog: HTMLDialogElement) {
+function preview(drag: Gesture, list: HTMLOListElement, scrollTop: number, viewportTop: number, viewportBottom: number) {
   const { x, y } = drag.point;
   const bounds = list.getBoundingClientRect();
-  const viewportTop = dialog.getBoundingClientRect().top + dialog.clientTop;
   const top = Math.max(bounds.top, viewportTop);
-  const bottom = Math.min(bounds.bottom, viewportTop + dialog.clientHeight);
+  const bottom = Math.min(bounds.bottom, viewportBottom);
   if (x < bounds.left || x > bounds.right || y < top || y > bottom) {
     showSlot(drag, drag.index);
     return;
@@ -75,24 +75,30 @@ function preview(drag: Gesture, list: HTMLOListElement, dialog: HTMLDialogElemen
   // The remaining rows' midpoints separate the insertion slots. Skip the source,
   // so the original slot can return from either direction using the same boundary.
   const midpoint = (index: number) => drag.rows[index < drag.index ? index : index + 1].midpoint;
-  const scrollY = y + dialog.scrollTop;
+  const scrollY = y + scrollTop;
   while (drag.slot < drag.rows.length - 1 && scrollY > midpoint(drag.slot) + SLOT_MARGIN) drag.slot++;
   while (drag.slot > 0 && scrollY < midpoint(drag.slot - 1) - SLOT_MARGIN) drag.slot--;
   showSlot(drag, drag.slot);
-  return { top, bottom };
+  return {
+    top, bottom,
+    clippedAbove: Math.max(0, viewportTop - bounds.top),
+    clippedBelow: Math.max(0, bounds.bottom - viewportBottom),
+  };
 }
 
-export function useDashboardReorder({ list, dialog, isBusy, onMove }: Options) {
+export function useListReorder({ list, dialog, rowSurface, isBusy, pageViewportTop, onMove }: Options) {
   const active = useRef<{ cancel: () => void; rows?: Row[] } | null>(null);
   const landing = useRef<(() => void) | null>(null);
   const clearClickSuppression = useRef<(() => void) | null>(null);
   const clearHighlight = useRef<(() => void) | null>(null);
+  const moveItem = useRef(onMove);
   const [, renderSavedOrder] = useState(0);
 
   useLayoutEffect(() => {
+    moveItem.current = onMove;
     const drag = active.current;
     const children = list.current?.children;
-    if (drag?.rows && (isBusy() || children?.length !== drag.rows.length ||
+    if (drag?.rows && (isBusy?.() || children?.length !== drag.rows.length ||
       drag.rows.some(({ element }, index) => children[index] !== element))) drag.cancel();
     landing.current?.();
   });
@@ -133,22 +139,22 @@ export function useDashboardReorder({ list, dialog, isBusy, onMove }: Options) {
   }
 
   function onPointerDown(event: ReactPointerEvent<HTMLOListElement>) {
-    if (!event.isPrimary || event.button !== 0 || active.current || isBusy()) return;
+    if (!event.isPrimary || event.button !== 0 || active.current || isBusy?.()) return;
     const target = event.target;
     if (!(target instanceof Element)) return;
-    const row = target.closest<HTMLElement>('[data-dashboard-page]');
-    const scroller = dialog.current;
+    const row = target.closest<HTMLLIElement>('li');
     const items = event.currentTarget;
-    if (!row || row.parentElement !== items || !scroller || items.children.length < 2) return;
-    const grip = target.closest('.dashboard-manager-grip');
+    if (!row || row.parentElement !== items || items.children.length < 2) return;
+    const grip = target.closest('[data-reorder-grip]');
     const action = target.closest(INTERACTIVE);
-    if (target.closest('.dashboard-manager-form, .dashboard-manager-confirm')) return;
-    if (event.pointerType === 'touch' && !grip) return;
-    if (action && !action.matches('.dashboard-manager-grip, .dashboard-manager-page')) return;
-    trackPointer(event, row, items, scroller);
+    if (target.closest('[data-reorder-detail]')) return;
+    if (grip && action?.getAttribute('aria-expanded') === 'true') return;
+    if (!grip && (!rowSurface || event.pointerType === 'touch' || (action && !action.matches(rowSurface)))) return;
+    trackPointer(event, row, items, dialog?.current);
   }
 
-  function trackPointer(event: ReactPointerEvent, row: HTMLElement, items: HTMLOListElement, scroller: HTMLDialogElement) {
+  function trackPointer(event: ReactPointerEvent, row: HTMLElement, items: HTMLOListElement, modal?: HTMLDialogElement | null) {
+    const scroller = modal ?? document.documentElement;
     const pointerId = event.pointerId;
     const start = pointOf(event);
     const pressedRow = row.getBoundingClientRect();
@@ -162,14 +168,14 @@ export function useDashboardReorder({ list, dialog, isBusy, onMove }: Options) {
     active.current = { cancel: () => finish() };
 
     // Focus remains where it was when a mouse or pen press becomes a drag.
-    // The page button's normal click and keyboard activation still apply.
+    // A press below the drag threshold still allows click and keyboard activation.
     if (event.pointerType !== 'touch') event.preventDefault();
 
     function stopTracking() {
       listeners.abort();
       if (items.hasPointerCapture(pointerId)) items.releasePointerCapture(pointerId);
       if (drag) cancelAnimationFrame(drag.frame);
-      document.documentElement.classList.remove('dashboard-manager-grabbing');
+      document.documentElement.classList.remove('list-reorder-grabbing');
     }
 
     function clearPreview(current: Gesture) {
@@ -181,7 +187,7 @@ export function useDashboardReorder({ list, dialog, isBusy, onMove }: Options) {
       const scroll = scroller.scrollTop;
       clearPreview(current);
       delete scroller.dataset.reordering;
-      scroller.style.blockSize = originalBlockSize;
+      if (modal) scroller.style.blockSize = originalBlockSize;
       scroller.scrollTop = scroll;
     }
 
@@ -197,23 +203,22 @@ export function useDashboardReorder({ list, dialog, isBusy, onMove }: Options) {
       restoreLayout(drag);
       delete drag.source.dataset.dragSource;
       drag.copy.remove();
-      if (scroller.open && document.activeElement === document.body &&
-          focused instanceof HTMLElement && scroller.contains(focused)) {
+      if ((!modal || modal.open) && document.activeElement === document.body &&
+          focused instanceof HTMLElement && (modal ?? items).contains(focused)) {
         focused.focus({ preventScroll: true });
       }
       if (confirmed) highlight(drag.source, matchMedia('(prefers-reduced-motion: reduce)').matches);
     }
 
     function pickUp(point: Point) {
-      if (!row.isConnected || isBusy()) {
+      if (row.parentElement !== items || items.children.length < 2 || isBusy?.()) {
         finish();
         return;
       }
       const copy = makeCopy(row, pressedRow.width);
-      const scrollerBounds = scroller.getBoundingClientRect();
       // Keep the modal centred in the same place while hiding expanded row details
       // and while a save clears its feedback message.
-      scroller.style.blockSize = `${scrollerBounds.height}px`;
+      if (modal) scroller.style.blockSize = `${modal.getBoundingClientRect().height}px`;
       scroller.dataset.reordering = '';
       items.dataset.dragging = '';
       const scroll = scroller.scrollTop;
@@ -230,9 +235,9 @@ export function useDashboardReorder({ list, dialog, isBusy, onMove }: Options) {
       };
       active.current!.rows = rows;
       updateCopy(drag);
-      scroller.append(copy);
+      (modal ?? document.body).append(copy);
       row.dataset.dragSource = '';
-      document.documentElement.classList.add('dashboard-manager-grabbing');
+      document.documentElement.classList.add('list-reorder-grabbing');
       document.getSelection()?.removeAllRanges();
       suppressReleaseClick();
       items.setPointerCapture(pointerId);
@@ -243,21 +248,31 @@ export function useDashboardReorder({ list, dialog, isBusy, onMove }: Options) {
       copy.style.transform = translate(point.x - offset.x, point.y - offset.y);
     }
 
+    function previewSlot(current: Gesture) {
+      const scrollerTop = modal ? modal.getBoundingClientRect().top + modal.clientTop : 0;
+      const top = modal ? scrollerTop : pageViewportTop?.() ?? 0;
+      return preview(current, items, scroller.scrollTop, top, scrollerTop + scroller.clientHeight);
+    }
+
     function updateSlot() {
       if (!drag) return;
       cancelAnimationFrame(drag.frame);
-      const viewport = preview(drag, items, scroller);
+      const viewport = previewSlot(drag);
       if (!viewport) return;
       const zone = Math.min(SCROLL_ZONE, (viewport.bottom - viewport.top) / 2);
       if (zone <= 0) return;
-      const fromTop = drag.point.y - viewport.top;
-      const fromBottom = viewport.bottom - drag.point.y;
+      const fromTop = viewport.clippedAbove ? drag.point.y - viewport.top : Infinity;
+      const fromBottom = viewport.clippedBelow ? viewport.bottom - drag.point.y : Infinity;
       const edge = Math.min(fromTop, fromBottom);
       if (edge >= zone) return;
-      const step = Math.ceil(MAX_SCROLL_STEP * (1 - edge / zone));
+      const upwards = fromTop < fromBottom;
+      // Stop at the list edge so a stationary pointer remains inside the drop area.
+      const remaining = upwards ? viewport.clippedAbove : viewport.clippedBelow;
+      const step = Math.min(Math.floor(remaining), Math.ceil(MAX_SCROLL_STEP * (1 - edge / zone)));
+      if (step <= 0) return;
       drag.frame = requestAnimationFrame(() => {
         const before = scroller.scrollTop;
-        scroller.scrollTop += fromTop < fromBottom ? -step : step;
+        scroller.scrollTop += upwards ? -step : step;
         if (scroller.scrollTop !== before) updateSlot();
       });
     }
@@ -301,7 +316,7 @@ export function useDashboardReorder({ list, dialog, isBusy, onMove }: Options) {
 
       current.point = pointOf(event);
       updateCopy(current);
-      if (!preview(current, items, scroller)) {
+      if (!previewSlot(current)) {
         finish();
         return;
       }
@@ -314,12 +329,6 @@ export function useDashboardReorder({ list, dialog, isBusy, onMove }: Options) {
       }
 
       const scroll = scroller.scrollTop;
-      const move: Move = {
-        type: 'move',
-        boardId: current.source.dataset.dashboardPage!,
-        relativeTo: rows[slot].element.dataset.dashboardPage!,
-        position: slot > index ? 'after' : 'before',
-      };
       let ready = false;
       landing.current = () => {
         // React moves the real rows after the save. Read the destination only
@@ -332,7 +341,7 @@ export function useDashboardReorder({ list, dialog, isBusy, onMove }: Options) {
         glide(current, true);
       };
       try {
-        if (!await onMove(move, slot + 1, rows.length)) {
+        if (!await moveItem.current(index, slot)) {
           finish();
           return;
         }
@@ -357,6 +366,7 @@ export function useDashboardReorder({ list, dialog, isBusy, onMove }: Options) {
     }, options);
     window.addEventListener('blur', () => finish(), { signal: listeners.signal });
     window.addEventListener('resize', () => finish(), options);
+    window.addEventListener('popstate', () => finish(), options);
     window.addEventListener('keydown', event => {
       if (event.key === 'Escape') {
         if (drag) {
@@ -366,7 +376,7 @@ export function useDashboardReorder({ list, dialog, isBusy, onMove }: Options) {
         finish();
       }
     }, options);
-    scroller.addEventListener('scroll', updateSlot, { passive: true, signal: listeners.signal });
+    (modal ?? window).addEventListener('scroll', updateSlot, { passive: true, signal: listeners.signal });
   }
 
   return onPointerDown;

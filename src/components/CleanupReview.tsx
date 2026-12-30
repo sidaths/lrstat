@@ -103,7 +103,7 @@ export function CleanupReview({
     if (pendingOnly && !pending.has(row.id)) return false;
     if (!query) return true;
     const prior = applied ? previous.get(row.id) : undefined;
-    return [row.raw, row.key, row.name, row.camera?.name, row.camera?.brand, row.camera?.type, row.camera?.mount,
+    return [row.raw, row.key, row.name, row.mapRegion, row.camera?.name, row.camera?.brand, row.camera?.type, row.camera?.mount,
       row.camera && factor(row.camera), field !== 'camera' ? mappingSubject(field, row) : undefined,
       lensScope(row), prior?.name, prior?.lens?.chartName].some(s => s?.toLowerCase().includes(query));
   });
@@ -116,7 +116,7 @@ export function CleanupReview({
   ] : [
     { label: subject, value: r => mappingSubject(field, r), search: r => [r.raw, lensScope(r)].join(' ') },
     { label: resultLabel, value: r => field === 'cropFactor' ? reviewCrop(r.camera!.crop) : r.name,
-      search: r => [field === 'cropFactor' ? crop(r.camera!) : r.name, mappingSource(field, r, rules[field])].join(' ') },
+      search: r => [field === 'cropFactor' ? crop(r.camera!) : r.mapRegion, mappingSource(field, r, rules[field])].join(' ') },
   ];
   const tableView = useReviewTable<ReviewRow>(matching ?? [], [
     ...columns, { label: 'Items', value: r => r.count, num: true }, { label: 'Action', num: true },
@@ -159,7 +159,8 @@ export function CleanupReview({
 
   return <PanelCard ariaLabel={title} className="camera-review"
     onEscape={selected ? close : undefined} title={count === null || showingRules ? title : `${title} (${count})`}
-    subtitle={showingRules ? 'Use the pencil to edit a rule. Toggles and deletions take effect immediately.'
+    subtitle={showingRules && field === 'country' && step === 'database' ? 'Search the map regions and their alternate names using the column filters.'
+      : showingRules ? 'Use the pencil to edit a rule. Toggles and deletions take effect immediately.'
       : selected ? 'Preview changes in this snapshot before saving.'
       : pendingOnly ? reviewReasons[field]
       : 'All items in this snapshot · Select a source to see each step'}

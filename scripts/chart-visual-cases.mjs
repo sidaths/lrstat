@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
+import { selectFile } from './browser/catalog-actions.mjs';
+import { chooseChartView, getChartPng, selectedChartView, waitForChartPng } from './browser/chart-toolbar.mjs';
 
 const card = (page, name) => page.locator('section.card').filter({
   has: page.getByRole('heading', { name, exact: true }),
@@ -57,6 +59,20 @@ function clearScale(frame, pattern) {
   return ticks;
 }
 
+async function heatmapColumns(plot) {
+  const frame = await painted(plot);
+  const expected = await plot.evaluate(async el => {
+    const { echarts } = await import('/src/lib/echartsCore.ts');
+    const [axis] = echarts.getInstanceByDom(el).getOption().xAxis;
+    return axis.data.map(label => axis.axisLabel.formatter?.(label) ?? label);
+  });
+  const ticks = frame.labels.filter(label => expected.includes(label.text)).sort((a, b) => a.x - b.x);
+  inside(frame, ticks);
+  assert.ok(frame.scale.y - Math.max(...ticks.map(tick => tick.bottom)) >= 3);
+  assert.ok(ticks.every((tick, index) => index === 0 || tick.x >= ticks[index - 1].right - 1), JSON.stringify(ticks));
+  return ticks.map(tick => tick.text);
+}
+
 async function scrollSeriesList(list, input) {
   // Chrome can report the final scrollTop before it finishes the gesture.
   const completion = await list.evaluateHandle(el => {
@@ -110,7 +126,7 @@ async function checkHeatmapPixels(plot, theme) {
 async function checkExport(page, panel, frame, dark) {
   const [file] = await Promise.all([
     page.waitForEvent('download'),
-    panel.getByRole('button', { name: /screenshot as PNG/ }).click(),
+    (await getChartPng(panel)).click(),
   ]);
   const ctx = await decodePng(page, await readFile(await file.path()));
   const image = await panel.locator('.chart-host').evaluate(async (host, { ctx, dark }) => {
@@ -138,30 +154,42 @@ async function checkExport(page, panel, frame, dark) {
   assert.ok(Math.abs(image.centre - image.target) < 2, JSON.stringify(image));
 }
 
-export function registerChartVisualTests(openApp) {
+export function registerChartVisualTests(openApp, snapshot) {
   const sample = '#/overview?sample=1';
   test('chart visuals · twelve city labels fit on desktop and stay readable on a phone', async t => {
     const route = '#/explorer?sample=1&e.type=heatmap&e.x=city&e.y=year&e.hx=12&e.hy=6&e.hxs=frequency_desc&e.hys=dim_desc';
     const page = await openApp(t, route, { viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
     const plot = page.locator('.explorer-layout .chart-host');
-    const cityTicks = async () => {
-      const frame = await painted(plot);
-      const expected = await plot.evaluate(async el => {
-        const { echarts } = await import('/src/lib/echartsCore.ts');
-        const [axis] = echarts.getInstanceByDom(el).getOption().xAxis;
-        return axis.data.map(label => axis.axisLabel.formatter?.(label) ?? label);
-      });
-      const ticks = frame.labels.filter(label => expected.includes(label.text)).sort((a, b) => a.x - b.x);
-      inside(frame, ticks);
-      assert.ok(frame.scale.y - Math.max(...ticks.map(tick => tick.bottom)) >= 3);
-      assert.ok(ticks.every((tick, index) => index === 0 || tick.x >= ticks[index - 1].right - 1));
-      return ticks.map(tick => tick.text);
-    };
-    assert.equal((await cityTicks()).length, 12);
+    assert.equal((await heatmapColumns(plot)).length, 12);
     await page.setViewportSize({ width: 390, height: 844 });
-    assert.ok((await cityTicks()).length < 12);
+    assert.ok((await heatmapColumns(plot)).length < 12);
     await page.setViewportSize({ width: 1280, height: 900 });
-    assert.equal((await cityTicks()).length, 12);
+    assert.equal((await heatmapColumns(plot)).length, 12);
+  });
+
+  test('chart visuals · similar lens names retain distinguishing text without overlapping', async t => {
+    const route = '#/explorer?e.type=heatmap&e.x=lens&e.y=camera';
+    const page = await openApp(t, route, { viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
+    const lenses = Array.from({ length: 10 }, (_, i) => `North Optics ${i + 30}mm Prime Professional Edition`);
+    await selectFile(page, snapshot('Similar lens names.lrstat', lenses.length, {
+      capture_time: lenses.map(() => '2024-06-01T12:00:00'),
+      lens_raw: lenses,
+      camera_raw: lenses.map((_, i) => i % 2 ? 'Camera A' : 'Camera B'),
+      is_video: lenses.map(() => false),
+      is_virtual_copy: lenses.map(() => false),
+    }));
+    const plot = page.locator('.explorer-layout .chart-host');
+    const check = async (minimum, maximum = minimum) => {
+      const labels = await heatmapColumns(plot);
+      assert.ok(labels.length >= minimum && labels.length <= maximum, JSON.stringify(labels));
+      assert.equal(new Set(labels).size, labels.length);
+      assert.ok(labels.every(label => /3[0-9]mm/.test(label)), JSON.stringify(labels));
+    };
+    await check(10);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await check(4, 9);
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await check(10);
   });
   for (const [width, theme] of [[390, 'dark'], [1320, 'light']]) {
     const options = {
@@ -325,6 +353,103 @@ export function registerChartVisualTests(openApp) {
     assert.deepEqual(await colours(true), initial);
   });
 
+  for (const [kind, touch] of [
+    ['stacked_bar', false], ['line', false], ['area', false],
+    ['stacked_bar', true], ['line', true], ['area', true],
+  ]) {
+    test(`chart visuals · ${kind} legend focus and visibility with ${touch ? 'touch' : 'a mouse'}`, async t => {
+      const page = await openApp(t, 'scripts/axis-chart.html', {
+        viewport: { width: 390, height: 844 }, hasTouch: touch,
+      });
+      await page.evaluate(type => window.renderChart(type, 20, false, true), kind);
+      const plot = page.locator('.chart-host');
+      await painted(plot);
+      const first = 'Camera 1';
+      const second = 'Camera 2';
+      const point = (name, swatch = false) => plot.evaluate((host, { name, swatch }) => {
+        const label = window.chart.getZr().storage.getDisplayList()
+          .find(item => item.type === 'tspan' && item.style.text === name);
+        const element = swatch ? label.parent.parent.childAt(0) : label;
+        const bounds = element.getBoundingRect().clone();
+        bounds.applyTransform(element.getComputedTransform());
+        const { left, top } = host.getBoundingClientRect();
+        return [left + bounds.x + bounds.width / 2, top + bounds.y + bounds.height / 2];
+      }, { name, swatch });
+      const expectFocus = (active = null, hidden = null) => page.waitForFunction(({ active, hidden, kind }) => {
+        const chart = window.chart;
+        const model = chart.getModel();
+        const types = kind === 'stacked_bar' ? ['rect'] : kind === 'line'
+          ? ['ec-polyline'] : ['ec-polyline', 'ec-polygon'];
+        const series = model.getSeries().filter(s => !s.option.silent);
+        if (!chart.getZr().animation.isFinished()) return false;
+        const labelled = chart.getOption().series.filter(s => s.markLine?.data[0].label.show).map(s => s.name);
+        const expectedLabels = active && kind !== 'stacked_bar' ? [active] : [];
+        if (labelled.length !== expectedLabels.length || labelled[0] !== expectedLabels[0]) return false;
+        return series.every(s => {
+          if (model.isSeriesFiltered(s) !== (s.name === hidden)) return false;
+          if (s.name === hidden) return true;
+          const shapes = [];
+          chart.getViewOfSeriesModel(s).group.traverse(shape => {
+            if (types.includes(shape.type)) shapes.push(shape);
+          });
+          const emphasis = active === s.name;
+          const blur = active !== null && !emphasis;
+          return shapes.length >= types.length && shapes.every(shape => {
+            const opacity = (shape.type === 'ec-polygon' ? 0.22 : 1) * (blur ? 0.1 : 1);
+            return Math.abs(shape.style.opacity - opacity) < 0.001 &&
+              shape.currentStates.includes('emphasis') === emphasis &&
+              (shape.type !== 'ec-polyline' || shape.style.lineWidth === (emphasis ? 3 : 2));
+          });
+        });
+      }, { active, hidden, kind }, { timeout: 3000 });
+      const toggle = async (name, swatch) => {
+        const [x, y] = await point(name, swatch);
+        if (touch) await page.touchscreen.tap(x, y);
+        else await page.mouse.click(x, y);
+      };
+
+      await expectFocus();
+      if (!touch) {
+        // Move straight from the plot to the legend, then within the same key.
+        const [x, y] = await plot.evaluate(host => {
+          const chart = window.chart;
+          const { left, top } = host.getBoundingClientRect();
+          const bar = chart.getModel().getSeriesByIndex(0).getData().getItemLayout(1);
+          const [x, y] = bar?.width ? [bar.x + bar.width / 2, bar.y + bar.height / 2]
+            : chart.convertToPixel({ seriesIndex: 0 }, [1, 50]);
+          return [left + x, top + y];
+        });
+        await page.mouse.move(x, y);
+        await expectFocus(first);
+        await page.mouse.move(...await point(second, true));
+        await expectFocus(second);
+        await page.mouse.move(...await point(second));
+        await expectFocus(second);
+      }
+      await toggle(first, true);
+      await expectFocus(null, first);
+      if (!touch) {
+        // A hidden series must leave the other series readable on re-entry.
+        await page.mouse.move(...await point(second));
+        await expectFocus(second, first);
+        await page.mouse.move(...await point(first));
+        await expectFocus(null, first);
+      }
+      await toggle(first);
+      await expectFocus(first);
+      if (!touch) {
+        await page.mouse.move(2, 2);
+        await expectFocus();
+        await page.mouse.move(...await point(first));
+        await expectFocus(first);
+      }
+      const next = page.getByRole('button', { name: 'Next legend page' });
+      if (touch) await next.tap();
+      else await next.press('Enter');
+      await expectFocus();
+    });
+  }
+
   for (const [kind, count, touch] of [
     ['stacked_bar', 3, false], ['line', 3, false], ['stacked_bar', 3, true],
     ['bar', 20, false], ['line', 20, false], ['stacked_bar', 20, true],
@@ -461,12 +586,12 @@ export function registerChartVisualTests(openApp) {
     const page = await openApp(t, '#/gear?sample=1', { viewport: { width: 390, height: 844 } });
     const panel = card(page, 'Top Lenses');
     const plot = panel.locator('.chart-host');
-    const breakdown = panel.getByRole('group', { name: 'Top lenses breakdown' });
     for (const width of [390, 1320]) {
       await page.setViewportSize({ width, height: 844 });
       for (const mode of ['Camera', 'Focal range']) {
-        await breakdown.getByRole('button', { name: mode, exact: true }).click();
-        await panel.getByTitle('Save chart screenshot (PNG)').and(page.locator(':enabled')).waitFor();
+        await chooseChartView(panel, mode);
+        await selectedChartView(panel, mode).waitFor();
+        await waitForChartPng(panel);
         const frame = await painted(plot);
         const legend = await plot.evaluate(async el => {
           const { echarts } = await import('/src/lib/echartsCore.ts');
@@ -504,7 +629,7 @@ export function registerChartVisualTests(openApp) {
       try {
         const [file] = await Promise.all([
           page.waitForEvent('download'),
-          panel.getByRole('button', { name: /screenshot as PNG/ }).click(),
+          (await getChartPng(panel)).click(),
         ]);
         const png = await readFile(await file.path());
         const labels = await capture.evaluate(({ paints }, height) =>

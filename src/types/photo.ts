@@ -21,6 +21,7 @@ export interface RegexRule {
   pattern: string;
   replacement: string;
   enabled: boolean;
+  updatedAt?: string;
 }
 
 export interface AliasRule {
@@ -28,6 +29,7 @@ export interface AliasRule {
   from: string;
   to: string;
   enabled: boolean;
+  updatedAt?: string;
 }
 
 export interface FieldCleanupRules {
@@ -178,11 +180,14 @@ export type ChartKind =
   | 'world_map'
   | 'gps_clusters'
   | 'scatter'
+  | 'develop-tool-table'
   | 'table';
 
 export type DimensionKey =
   | 'year'
+  | 'edit_year'
   | 'capture_year'
+  | 'capture_date'
   | 'year_month'
   | 'last_export_month'
   | 'last_export_date'
@@ -255,23 +260,38 @@ export type MetricKey =
   | 'count'
   | 'pct'
   | 'cumulative'
+  | 'pick_count'
+  | 'reject_count'
+  | 'picks_per_shooting_day'
+  | 'photos_per_shooting_day'
+  | 'flag_coverage'
+  | 'pick_share_of_flags'
   | 'pick_rate'
   | 'rated_3_plus_rate'
   | 'recorded_export_rate'
+  | 'median_first_export_days'
   | 'export_events'
   | 'develop_actions'
   | 'edited_rate'
   | 'avg_iso'
   | 'median_iso'
+  | 'iso_p10'
+  | 'iso_p90'
+  | 'iso_percentile_range'
   | 'avg_focal_length'
   | 'avg_focal_length_35mm'
+  | 'focal_length_35mm_sources'
   | 'avg_aperture'
   | 'avg_aperture_35mm'
   | 'avg_crop_factor'
   | 'distinct_days'
+  | 'first_use'
+  | 'most_recent_use'
   | 'total_file_size_mb'
   | 'median_file_size_mb'
+  | 'total_video_minutes'
   | 'total_edit_seconds'
+  | 'edit_estimate_count'
   | 'avg_edit_seconds'
   | 'median_edit_seconds_60'
   | 'median_edit_seconds_120'
@@ -305,6 +325,13 @@ export interface ExplorerViewConfig {
   yDim: DimensionKey; // used when chartType === 'heatmap'
   breakdownDim: DimensionKey | 'none';
   metric: MetricKey;
+  // Explicit metric columns of a standalone table, in display order.
+  // The ranking metric is included even when it is not the first column.
+  tableColumns?: MetricKey[];
+  // Include history entries attributed to likely batch edits in tool-use tables.
+  includeLikelyBatches?: true;
+  // Round the source averages to whole ISO and one decimal place for aperture.
+  roundExposureAverages?: true;
   // Keep the original single key for saved views and links.
   developTool?: string;
   developTools?: string[];
@@ -376,6 +403,7 @@ export type ResolvedTheme = 'dark' | 'light';
 
 export interface LensDecision {
   id: string;
+  updatedAt?: string;
   cameraRaw: string;
   lensRaw: string;
   body?: string;
@@ -389,6 +417,7 @@ export interface LensDecision {
 
 export interface LensProfile {
   snapshotId: string;
+  catalogId?: string;
   name: string;
   scanAt?: string;
   itemCount?: number;
@@ -438,6 +467,7 @@ export interface EmbeddedSnapshotMetadata {
   lightroomLocationCount?: number;
   offlineGpsFilled?: number;
   catalogDbVersion?: string;
+  catalogId?: string;
 }
 
 export interface SnapshotMetadata {
@@ -456,6 +486,7 @@ export interface SnapshotMetadata {
   offlineGpsFilled?: number;
   parquetBytes: number;
   catalogDbVersion?: string;
+  catalogId?: string;
 }
 
 export interface IngestProgress {

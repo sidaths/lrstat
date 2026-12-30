@@ -1,3 +1,4 @@
+import { chartViewLabels, chartViews, chooseChartView, clickChartAction, selectedChartView, waitForChartPng } from './browser/chart-toolbar.mjs';
 import { holdWorkspaceLock } from './workspace-lock.mjs';
 import { selectPreset } from './explorer-preset.mjs';
 import { readFile } from 'node:fs/promises';
@@ -24,10 +25,10 @@ test('ten filter controls fit at desktop and tablet widths and stay usable on ph
     [1024, [5, 5]], [768, [5, 5]], [761, [5, 5]],
     [760, [2]], [640, [2]], [390, [2]], [320, [2]],
   ];
-  for (const [width, expected] of cases) {
+  async function checkLayout(width, expected) {
     await page.setViewportSize({ width, height: 850 });
     await button(page, width <= 760 ? 'Show filters' : 'Hide filters').waitFor();
-    const result = await controls.evaluate(el => {
+    const { insets, ...result } = await controls.evaluate(el => {
       const rows = new Map();
       for (const field of el.querySelectorAll('.sfd-field')) {
         if (!field.getClientRects().length) continue;
@@ -38,27 +39,35 @@ test('ten filter controls fit at desktop and tablet widths and stay usable on ph
         .filter(label => label.getClientRects().length && label.scrollWidth > label.clientWidth + 1)
         .map(label => label.textContent);
       const panel = el.closest('.filter-bar');
+      const summary = panel.querySelector('.filter-summary');
       const panelBounds = panel.getBoundingClientRect();
       const gridBounds = el.getBoundingClientRect();
-      const summaryBounds = panel.querySelector('.filter-summary').getBoundingClientRect();
-      const contentBounds = [gridBounds, summaryBounds];
-      const insets = [
-        Math.min(...contentBounds.map(r => r.top)) - panelBounds.top,
-        panelBounds.right - Math.max(...contentBounds.map(r => r.right)),
-        panelBounds.bottom - Math.max(...contentBounds.map(r => r.bottom)),
-        Math.min(...contentBounds.map(r => r.left)) - panelBounds.left,
-      ];
+      const summaryBounds = summary.getBoundingClientRect();
+      const gridSides = [gridBounds.left - panelBounds.left, panelBounds.right - gridBounds.right];
+      const summarySides = [summaryBounds.left - panelBounds.left, panelBounds.right - summaryBounds.right];
+      const panelInsets = [gridBounds.top - panelBounds.top, ...gridSides, panelBounds.bottom - summaryBounds.bottom];
+      // The summary can use the side gutters while the picker grid keeps its padding.
+      const summaryAligned = Math.abs(summarySides[0] - summarySides[1]) <= 1 &&
+        summarySides.every((inset, index) => inset >= 0 && inset <= gridSides[index] + 1);
       return {
-        rows: [...rows.values()], clipped,
-        overflow: [el, panel].some(node => node.scrollWidth > node.clientWidth + 1),
-        balancedPadding: Math.max(...insets) - Math.min(...insets) <= 1,
+        rows: [...rows.values()], clipped, insets: { panelInsets, summarySides },
+        overflow: [el, panel, summary].some(node => node.scrollWidth > node.clientWidth + 1),
+        balancedPadding: Math.max(...panelInsets) - Math.min(...panelInsets) <= 1,
+        summaryAligned,
         pickersAboveSummary: gridBounds.bottom <= summaryBounds.top + 1,
       };
     });
     assert.deepEqual(result, {
-      rows: expected, clipped: [], overflow: false, balancedPadding: true, pickersAboveSummary: true,
-    }, String(width));
+      rows: expected, clipped: [], overflow: false, balancedPadding: true,
+      summaryAligned: true, pickersAboveSummary: true,
+    }, JSON.stringify({ width, ...insets }));
   }
+  for (const [width, expected] of cases) await checkLayout(width, expected);
+  // Reserve a 15 px classic scrollbar gutter on overlay-scrollbar hosts too.
+  const classicGutter = await page.addStyleTag({ content: 'body { max-inline-size: 305px; }' });
+  await checkLayout(320, [2]);
+  await classicGutter.evaluate(el => el.remove());
+
   await button(page, 'Show filters').tap();
   for (const width of [320, 390]) {
     await page.setViewportSize({ width, height: 850 });
@@ -72,6 +81,487 @@ test('ten filter controls fit at desktop and tablet widths and stay usable on ph
   await page.getByText('Primary Focal Class (35mm equiv.)', { exact: true }).waitFor();
   await page.keyboard.press('Escape');
   await specs.waitFor();
+});
+
+test('global filter search combines picks across filters in one history entry', async t => {
+  const initial = '#/overview?sample=1&country=Japan';
+  const page = await start(t, initial);
+  await total(page, '418');
+  const trigger = button(page, 'Search filters');
+  const dialog = page.getByRole('dialog', { name: 'Search filters', exact: true });
+  const search = dialog.getByRole('searchbox', { name: 'Search all filters', exact: true });
+  const cameraName = 'Sony α7R III';
+  const sony = button(dialog, cameraName);
+  const picked = button(dialog, 'Picked');
+
+  await trigger.click();
+  await search.and(page.locator(':focus')).waitFor();
+  for (const name of ['Dates', 'Camera Specs', 'Camera Models', 'Lens Specs', 'Lenses',
+    'Exposure', 'Locations', 'Ratings & Tags', 'Edits', 'Media']) {
+    await button(dialog, name).waitFor();
+  }
+  await search.fill('ILCE-7RM3');
+  await sony.waitFor();
+  await dialog.getByText('Loading filter options…').waitFor({ state: 'hidden' });
+  await search.press('Enter');
+  assert.equal(await sony.getAttribute('aria-pressed'), 'true');
+  await search.fill('Picked');
+  await picked.click();
+  assert.equal(await picked.getAttribute('aria-pressed'), 'true');
+  assert.equal(hash(page), initial);
+
+  await button(dialog, 'Apply').click();
+  await dialog.waitFor({ state: 'hidden' });
+  await page.waitForURL(url => new URLSearchParams(url.hash.split('?')[1]).get('pick') === 'picked');
+  const applied = hash(page);
+  const params = new URLSearchParams(applied.split('?')[1]);
+  assert.equal(params.get('cam'), cameraName);
+  assert.equal(params.has('cbrand'), false);
+  assert.equal(params.get('country'), 'Japan');
+  await page.goBack();
+  assert.equal(hash(page), initial);
+  await page.goForward();
+  assert.equal(hash(page), applied);
+
+  await trigger.click();
+  await search.fill('ILCE-7RM3');
+  assert.equal(await sony.getAttribute('aria-pressed'), 'true');
+  await sony.click();
+  assert.equal(await sony.getAttribute('aria-pressed'), 'false');
+  await button(dialog, 'Cancel').click();
+  await dialog.waitFor({ state: 'hidden' });
+  await trigger.and(page.locator(':focus')).waitFor();
+  assert.equal(hash(page), applied);
+});
+
+test('global filter search distinguishes shared names and previews the combined draft', async t => {
+  const page = await start(t, '#/overview?sample=1');
+  await total(page, '3,415');
+  await button(page, 'Search filters').click();
+  const dialog = page.getByRole('dialog', { name: 'Search filters' });
+  const search = dialog.getByRole('searchbox');
+  await search.fill('Sony');
+  const cameras = dialog.getByRole('group', { name: 'Camera Models · Brands' });
+  const lenses = dialog.getByRole('group', { name: 'Lenses · Brands' });
+  await button(lenses, 'Sony').waitFor();
+  await search.press('ArrowDown');
+  await button(cameras, 'Sony').and(page.locator(':focus')).waitFor();
+  assert.equal(await button(cameras, 'Sony').getAttribute('aria-pressed'), 'false');
+  await page.keyboard.press('Enter');
+  assert.equal(await button(lenses, 'Sony').getAttribute('aria-pressed'), 'false');
+  await dialog.getByText('603 matching', { exact: true }).waitFor();
+  await button(dialog, 'Exclude Sony α7R III').click();
+  await dialog.getByText('0 matching', { exact: true }).waitFor();
+  await button(dialog, 'Undo exclusion of Sony α7R III').click();
+  await dialog.getByText('603 matching', { exact: true }).waitFor();
+  await button(dialog, 'Clear search').click();
+  await button(dialog, 'Dates').click();
+  await search.fill('20230230');
+  await dialog.getByText(/No matching filters/).waitFor();
+  await search.fill('20230101..20230131');
+  await search.press('Enter');
+  await search.press('Control+Enter');
+  await dialog.waitFor({ state: 'hidden' });
+  const params = new URLSearchParams(hash(page).split('?')[1]);
+  assert.equal(params.get('d'), '2023-01-01..2023-01-31');
+  assert.equal(params.get('cbrand'), 'Sony');
+  assert.equal(params.has('cam.exclude'), false);
+});
+
+test('global filter search flags zero matches and applies only the current positive draft by shortcut', async t => {
+  const page = await start(t, canonSample);
+  await total(page, '683');
+  const lens = 'FE 24-70mm F2.8 GM';
+  await page.evaluate(async lens => {
+    const { duckdbEngine: db } = await import('/src/lib/duckdbEngine.ts');
+    const query = db.queryFilterCount.bind(db);
+    const held = new Set(['zero', 'positive']);
+    window.releaseSearchCount = {};
+    db.queryFilterCount = async filters => {
+      const count = await query(filters);
+      const draft = filters.cameras.length ? 'zero' : 'positive';
+      if (filters.lenses.includes(lens) && held.delete(draft)) {
+        await new Promise(resolve => { window.releaseSearchCount[draft] = resolve; });
+      }
+      return count;
+    };
+  }, lens);
+  const waitForCount = draft => page.waitForFunction(draft => Boolean(window.releaseSearchCount[draft]), draft);
+  const releaseCount = draft => page.evaluate(draft => {
+    window.releaseSearchCount[draft]();
+    return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  }, draft);
+
+  await button(page, 'Search filters').click();
+  const dialog = page.getByRole('dialog', { name: 'Search filters' });
+  const search = dialog.getByRole('searchbox');
+  const alert = dialog.getByRole('alert').getByText('0 matching', { exact: true });
+  const apply = button(dialog, 'Apply');
+  const hints = dialog.getByRole('group', { name: 'Keyboard shortcuts' });
+  const applyHint = hints.getByText(/^(⌘|Ctrl) Enter$/);
+  const clearCamera = button(dialog, 'Clear Camera Models filter · Canon EOS 5D Mark IV');
+  await search.fill(lens);
+  await button(dialog, lens).waitFor();
+  await search.press('Enter');
+  assert.equal(await button(dialog, lens).getAttribute('aria-pressed'), 'true');
+  await waitForCount('zero');
+  await search.press('Meta+Enter');
+  assert.ok(await dialog.isVisible());
+  assert.equal(hash(page), canonSample);
+
+  await releaseCount('zero');
+  await alert.waitFor();
+  assert.equal(await apply.getAttribute('aria-keyshortcuts'), null);
+  assert.equal(await applyHint.count(), 0);
+  await search.press('Control+Enter');
+  await button(dialog, 'Cancel').press('Meta+Enter');
+  assert.ok(await dialog.isVisible());
+  assert.equal(hash(page), canonSample);
+
+  await clearCamera.click();
+  await waitForCount('positive');
+  await search.press('Meta+Enter');
+  await search.fill('Canon EOS 5D Mark IV');
+  await button(dialog, 'Canon EOS 5D Mark IV').click();
+  await alert.waitFor();
+  await releaseCount('positive');
+  assert.ok(await alert.isVisible());
+  assert.equal(hash(page), canonSample);
+
+  await clearCamera.click();
+  await dialog.getByText('176 matching', { exact: true }).waitFor();
+  assert.equal(await alert.count(), 0);
+  assert.equal(await apply.getAttribute('aria-keyshortcuts'), 'Control+Enter Meta+Enter');
+  await applyHint.waitFor();
+  await search.press('Meta+Enter');
+  await dialog.waitFor({ state: 'hidden' });
+  await page.waitForURL(url => new URLSearchParams(url.hash.split('?')[1]).get('lens') === lens);
+  assert.equal(new URLSearchParams(hash(page).split('?')[1]).has('cam'), false);
+  await total(page, '176');
+});
+
+test('global filter search checks only displayed results across groups before applying', async t => {
+  const initial = '#/overview?sample=1';
+  const page = await start(t, initial);
+  await total(page, '3,415');
+  await button(page, 'Search filters').click();
+  const dialog = page.getByRole('dialog', { name: 'Search filters' });
+  const search = dialog.getByRole('searchbox');
+  const date = button(dialog.getByRole('group', { name: 'Dates · Date Range' }), '2026');
+  const hints = dialog.getByRole('group', { name: 'Keyboard shortcuts' });
+  const shoots = dialog.getByRole('group', { name: 'Media · Shoots / Folders' });
+  const rows = shoots.locator('[data-choice]');
+  const checked = shoots.locator('[data-choice][aria-pressed="true"]');
+  const more = shoots.getByRole('button', { name: /^Show more/ });
+  await search.fill('2026');
+  await more.waitFor();
+  await dialog.getByText('Loading filter options…').waitFor({ state: 'hidden' });
+  const shown = await rows.allTextContents();
+  assert.equal(shown.length, 6);
+  assert.match(await shoots.getByRole('heading').innerText(), /6 of 202 shown/);
+  assert.match(await hints.innerText(), /Enter Check 7 of 203/);
+
+  await search.press('ArrowDown');
+  await date.and(page.locator(':focus')).waitFor();
+  assert.match(await hints.innerText(), /Enter or Space Toggle result/);
+  assert.doesNotMatch(await hints.innerText(), /Check 7 of 203/);
+  await page.keyboard.press('Space');
+  assert.equal(await date.getAttribute('aria-pressed'), 'true');
+  assert.equal(await checked.count(), 0);
+  await page.keyboard.press('Enter');
+  assert.equal(await date.getAttribute('aria-pressed'), 'false');
+  await page.keyboard.press('ArrowUp');
+  await search.and(page.locator(':focus')).waitFor();
+
+  for (let press = 0; press < 2; press++) {
+    await page.keyboard.press('Enter');
+    assert.equal(await date.getAttribute('aria-pressed'), 'true');
+    assert.deepEqual(await checked.allTextContents(), shown);
+    await search.and(page.locator(':focus')).waitFor();
+    assert.deepEqual(await search.evaluate(input => [input.value, input.selectionStart, input.selectionEnd]), ['2026', 0, 4]);
+    assert.equal(hash(page), initial);
+  }
+
+  await more.click();
+  assert.ok(await rows.count() > shown.length);
+  assert.match(await shoots.getByRole('heading').innerText(), /26 of 202 shown/);
+  assert.deepEqual(await checked.allTextContents(), shown);
+  await button(dialog, 'Cancel').press('Meta+Enter');
+  await dialog.waitFor({ state: 'hidden' });
+  await page.waitForURL(url => new URLSearchParams(url.hash.split('?')[1]).get('y') === '2026');
+  const params = new URLSearchParams(hash(page).split('?')[1]);
+  assert.deepEqual(params.getAll('shoot').sort(), shown.sort());
+});
+
+test('global filter search offers a choice when only one collection can be selected', async t => {
+  const page = await start(t, '#/overview?sample=1');
+  await total(page, '3,415');
+  await button(page, 'Search filters').click();
+  const dialog = page.getByRole('dialog', { name: 'Search filters' });
+  const search = dialog.getByRole('searchbox');
+  const hints = dialog.getByRole('group', { name: 'Keyboard shortcuts' });
+  await button(dialog, 'Ratings & Tags').click();
+  await search.fill('Collections');
+  const travel = button(dialog, 'Travel Highlights');
+  await travel.click();
+  assert.equal(await travel.getAttribute('aria-pressed'), 'true');
+  await search.focus();
+  assert.match(await hints.innerText(), /Enter Go to choices/);
+  await search.press('Enter');
+  await dialog.locator('[data-choice]').first().and(page.locator(':focus')).waitFor();
+  assert.equal(await travel.getAttribute('aria-pressed'), 'true');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Space');
+  assert.equal(await travel.getAttribute('aria-pressed'), 'false');
+  assert.equal(await dialog.locator('[data-choice][aria-pressed=true]').count(), 1);
+});
+
+test('global filter search keeps choices across media changes and prioritizes exact field names', async t => {
+  const page = await start(t, '#/overview?sample=1');
+  await total(page, '3,415');
+  await button(page, 'Search filters').click();
+  const dialog = page.getByRole('dialog', { name: 'Search filters' });
+  const search = dialog.getByRole('searchbox');
+  const choose = async (text, label = text) => {
+    await search.fill(text);
+    await button(dialog, label).click();
+  };
+  await choose('keyword golden hour', 'golden hour');
+  await choose('Travel Highlights');
+  await dialog.getByText('12 matching', { exact: true }).waitFor();
+  await choose('Include virtual copies');
+  await dialog.getByText('Loading filter options…').waitFor({ state: 'hidden' });
+  await search.fill('golden hour');
+  assert.equal(await button(dialog, 'golden hour').getAttribute('aria-pressed'), 'true');
+  await choose('2026.12 Munich');
+  await choose('camera type', 'Mirrorless');
+  await search.fill('lens type');
+  const first = dialog.locator('.filter-search-list').getByRole('group').first();
+  assert.equal(await first.getAttribute('aria-label'), 'Lens Specs · Lens Type');
+  await button(dialog, 'Prime').click();
+  await choose('FE 35mm F1.4 ZA');
+  await choose('Not edited');
+  await choose('Global Exposure');
+  await button(dialog, 'Apply').click();
+  await dialog.waitFor({ state: 'hidden' });
+  const params = new URLSearchParams(hash(page).split('?')[1]);
+  for (const [key, value] of Object.entries({
+    kw: 'golden hour', col: 'Travel Highlights', media: 'p,vc', shoot: '2026.12 Munich',
+    ctype: 'Mirrorless', ltype: 'Prime', lens: 'FE 35mm F1.4 ZA', feat: 'global_exposure',
+  })) assert.equal(params.get(key), value, key);
+  assert.equal(params.has('edit'), false, 'a specific edit replaces the status filter');
+});
+
+test('global filter search shows all ten groups when they fit and scrolls only the list on short screens', async t => {
+  const page = await start(t, '#/overview?sample=1&country=Japan&pick=picked&ctype=Mirrorless&media=p,vc&y=2025');
+  await button(page, 'Search filters').click();
+  const dialog = page.getByRole('dialog', { name: 'Search filters' });
+  await button(dialog, 'Media').waitFor();
+  await dialog.getByText('Loading filter options…').waitFor({ state: 'hidden' });
+  await page.evaluate(() => document.fonts.ready);
+  for (const [width, height, fits] of [[1360, 768, true], [1024, 640, true], [430, 932, true],
+    [390, 844, true], [320, 568, false], [320, 320, false]]) {
+    await page.setViewportSize({ width, height });
+    const result = await dialog.evaluate(async el => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const list = el.querySelector('.filter-search-list');
+      const groups = el.querySelectorAll('.filter-search-browse button');
+      const bounds = list.getBoundingClientRect();
+      const footer = el.querySelector('.filter-search-footer').getBoundingClientRect();
+      const hints = el.querySelector('.filter-search-shortcuts');
+      const actions = el.querySelector('.filter-search-footer-actions').getBoundingClientRect();
+      const hintBounds = hints.getBoundingClientRect();
+      const rows = new Map();
+      for (const group of hints.children) {
+        const { left, top, right } = group.getBoundingClientRect();
+        rows.set(top, { left: rows.get(top)?.left ?? left, right });
+      }
+      const visible = [...groups].filter(group => {
+        const rect = group.getBoundingClientRect();
+        return rect.top >= bounds.top && rect.bottom <= bounds.bottom;
+      });
+      list.scrollTop = list.scrollHeight;
+      const last = groups[groups.length - 1].getBoundingClientRect();
+      list.scrollTop = 0;
+      return {
+        allVisible: visible.length === 10, scrolls: list.scrollHeight > list.clientHeight,
+        reachable: last.bottom <= bounds.bottom + 1 && last.top >= bounds.top,
+        footerVisible: footer.top >= bounds.bottom && footer.bottom <= innerHeight,
+        hintsAboveActions: hintBounds.bottom <= actions.top,
+        hintsCentered: innerHeight <= 440 ? !hintBounds.height : hintBounds.height > 0 && [...rows.values()].every(
+          row => Math.abs(row.left + row.right - footer.left - footer.right) < 2),
+        contained: el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth,
+      };
+    });
+    assert.deepEqual(result, {
+      allVisible: fits, scrolls: !fits, reachable: true, footerVisible: true, contained: true,
+      hintsAboveActions: true, hintsCentered: true,
+    }, width + ' × ' + height);
+  }
+});
+
+test('global filter search clears text, leaves the group and discards the draft on successive Escapes', async t => {
+  const initial = '#/overview?sample=1';
+  const page = await start(t, initial);
+  await total(page, '3,415');
+  const trigger = button(page, 'Search filters');
+  await trigger.click();
+  const dialog = page.getByRole('dialog', { name: 'Search filters' });
+  const all = dialog.getByRole('searchbox', { name: 'Search all filters' });
+  const locations = dialog.getByRole('searchbox', { name: 'Search Locations' });
+  const hints = dialog.getByRole('group', { name: 'Keyboard shortcuts' });
+  const tokyo = button(dialog, 'Tokyo');
+  await button(dialog, 'Locations').click();
+  await locations.fill('Tokyo');
+  await tokyo.click();
+  assert.match(await hints.innerText(), /Esc Clear search/);
+  await tokyo.press('Escape');
+  await locations.and(page.locator(':focus')).waitFor();
+  assert.equal(await locations.inputValue(), '');
+  assert.match(await hints.innerText(), /Esc Back to groups/);
+  await dialog.getByRole('group', { name: 'Current choices' }).getByText('Tokyo').waitFor();
+  await locations.fill('Tokyo');
+  assert.equal(await tokyo.getAttribute('aria-pressed'), 'true');
+
+  await locations.fill(' ');
+  await button(dialog, 'Apply').press('Escape');
+  await locations.and(page.locator(':focus')).waitFor();
+  assert.equal(await locations.inputValue(), '');
+  await button(dialog, 'Apply').press('Escape');
+  await all.and(page.locator(':focus')).waitFor();
+  assert.equal(await all.inputValue(), '');
+  assert.equal(await dialog.locator('.filter-search-browse button').count(), 10);
+  assert.match(await hints.innerText(), /Esc Close/);
+  await dialog.getByRole('group', { name: 'Current choices' }).getByText('Tokyo').waitFor();
+  await button(dialog, 'Cancel').press('Escape');
+  await page.locator('dialog.filter-search').waitFor({ state: 'detached' });
+  await trigger.and(page.locator(':focus')).waitFor();
+  assert.equal(hash(page), initial);
+
+  await trigger.click();
+  await button(dialog, 'Locations').click();
+  await locations.fill('Tokyo');
+  assert.equal(await tokyo.getAttribute('aria-pressed'), 'false');
+});
+
+test('global filter search shortcuts leave text entry and browser Find available', async t => {
+  const page = await start(t, '#/overview?sample=1');
+  await total(page, '3,415');
+  const trigger = button(page, 'Search filters');
+  const dialog = page.getByRole('dialog', { name: 'Search filters', exact: true });
+  const search = dialog.getByRole('searchbox', { name: 'Search all filters', exact: true });
+  await trigger.waitFor();
+  const mac = await page.evaluate(() => navigator.platform.startsWith('Mac'));
+  assert.equal(await trigger.getAttribute('title'), mac
+    ? 'Search filters (⌃⇧Space, ⌃⇧F, /, ⌘K)' : 'Search filters (Ctrl+Shift+Space, Ctrl+Shift+F, /)');
+  const keys = ['Control+Shift+Space', 'Control+Shift+F', '/', ...(mac ? ['Meta+K'] : [])];
+  assert.equal(await trigger.getAttribute('aria-keyshortcuts'), keys.join(' '));
+
+  // Use a plain input so the edit guard is tested without another picker owning focus.
+  const unhandled = await page.evaluate(() => {
+    const input = document.createElement('input');
+    document.body.append(input);
+    input.focus({ preventScroll: true });
+    const dispatch = (target, init) => target.dispatchEvent(
+      new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }),
+    );
+    const insideInput = [
+      { key: ' ', ctrlKey: true, shiftKey: true }, { key: 'F', ctrlKey: true, shiftKey: true },
+      { key: '/' }, { key: 'k', metaKey: true },
+    ].every(init => dispatch(input, init));
+    input.remove();
+    const editor = document.createElement('div');
+    editor.contentEditable = 'true';
+    document.body.append(editor);
+    const insideEditor = dispatch(editor, { key: '/' });
+    editor.remove();
+    return insideInput && insideEditor && [
+      { key: 'f', ctrlKey: true }, { key: 'f', metaKey: true },
+      { key: ' ', metaKey: true, shiftKey: true }, { key: 'k', ctrlKey: true },
+      { key: '/', repeat: true }, { key: '/', isComposing: true },
+    ].every(init => dispatch(document, init));
+  });
+  assert.ok(unhandled);
+  assert.equal(await dialog.isVisible(), false);
+
+  for (const shortcut of keys) {
+    await page.keyboard.press(shortcut);
+    await search.and(page.locator(':focus')).waitFor();
+    const apply = button(dialog, 'Apply');
+    assert.equal(await apply.getAttribute('aria-keyshortcuts'), 'Control+Enter Meta+Enter');
+    assert.equal(await apply.innerText(), 'Apply');
+    const hints = dialog.getByRole('group', { name: 'Keyboard shortcuts' });
+    await hints.getByText(mac ? '⌘ Enter' : 'Ctrl Enter', { exact: true }).waitFor();
+    await page.keyboard.press('/');
+    assert.equal(await search.inputValue(), '/');
+    await page.keyboard.press('Escape');
+    assert.equal(await search.inputValue(), '');
+    await page.keyboard.press('Escape');
+    // Native focus returns before the close event clears the active dialog.
+    await page.locator('dialog.filter-search').waitFor({ state: 'detached' });
+    await trigger.and(page.locator(':focus')).waitFor();
+  }
+});
+
+test('global filter search can disable slash locally and keeps other shortcuts available', async t => {
+  const page = await start(t, '#/overview?sample=1');
+  await total(page, '3,415');
+  const trigger = button(page, 'Search filters');
+  const dialog = page.getByRole('dialog', { name: 'Search filters' });
+  const slash = dialog.getByRole('checkbox', { name: 'Use / shortcut' });
+  await page.keyboard.press('/');
+  await slash.uncheck();
+  await button(dialog, 'Cancel').click();
+  await dialog.waitFor({ state: 'hidden' });
+  await page.reload();
+  await total(page, '3,415');
+  assert.doesNotMatch(await trigger.getAttribute('title'), /\//);
+  assert.doesNotMatch(await trigger.getAttribute('aria-keyshortcuts'), /\//);
+  await page.keyboard.press('/');
+  assert.equal(await dialog.isVisible(), false);
+  await page.keyboard.press('Control+Shift+F');
+  await slash.check();
+  await button(dialog, 'Cancel').click();
+  await page.locator('dialog.filter-search').waitFor({ state: 'detached' });
+  await page.keyboard.press('/');
+  await dialog.getByRole('searchbox').and(page.locator(':focus')).waitFor();
+});
+
+test('global filter search finds lazy city and exposure values on phones without requerying on typing', async t => {
+  const page = await start(t, '?perf=1#/overview?sample=1&country=Japan', { hasTouch: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await total(page, '418');
+  await button(page, 'Show filters').waitFor();
+  const dialog = page.getByRole('dialog', { name: 'Search filters', exact: true });
+  const search = dialog.getByRole('searchbox', { name: 'Search all filters', exact: true });
+  const tokyo = button(dialog, 'Tokyo');
+  const iso = button(dialog, '1000–1600');
+  const optionQueries = () => page.evaluate(() => window.__lrstatPerf.getReport().queries
+    .map(query => query.name).filter(name => name === 'filterSearch:cities' || name === 'filterOpts:exposure'));
+  assert.deepEqual(await optionQueries(), []);
+
+  await button(page, 'Search filters').tap();
+  await search.fill('Tokyo');
+  await tokyo.tap();
+  await search.fill('ISO 1000-1600');
+  await iso.tap();
+  const initialQueries = (await optionQueries()).sort();
+  assert.deepEqual(initialQueries, ['filterOpts:exposure', 'filterSearch:cities']);
+
+  await search.fill('Tok');
+  assert.equal(await tokyo.getAttribute('aria-pressed'), 'true');
+  await search.fill('1000–1600');
+  assert.equal(await iso.getAttribute('aria-pressed'), 'true');
+  assert.deepEqual((await optionQueries()).sort(), initialQueries);
+  await button(dialog, 'Clear search').tap();
+  assert.equal(await search.inputValue(), '');
+
+  await button(dialog, 'Apply').tap();
+  await dialog.waitFor({ state: 'hidden' });
+  await page.waitForURL(url => new URLSearchParams(url.hash.split('?')[1]).get('city') === 'Tokyo');
+  const params = new URLSearchParams(hash(page).split('?')[1]);
+  assert.equal(params.get('country'), 'Japan');
+  assert.equal(params.get('iso'), '1000–1600');
 });
 
 const canonSample = '#/overview?sample=1&cam=Canon+EOS+5D+Mark+IV';
@@ -400,6 +890,8 @@ test('checkbox search applies bulk actions only to the shown ranges or formats',
     assert.equal(await all.getAttribute('aria-pressed'), 'true');
     await button(picker, 'Cancel').click();
     await picker.waitFor({ state: 'hidden' });
+    // Cancel restores focus on the next frame, before Enter opens the next picker.
+    await button(page, trigger).and(page.locator(':focus')).waitFor();
     assert.equal(hash(page), '#/overview?sample=1');
   }
 });
@@ -568,6 +1060,86 @@ test('a failed tag lookup keeps ratings and the current keywords editable and re
   assert.equal(hash(page), '#/overview?sample=1&r=5');
 });
 
+test('global filter search expands every Sony GM lens beyond both original page sizes', async t => {
+  const page = await start(t, '#/overview?sample=1');
+  await total(page, '3,415');
+  const names = Array.from({ length: 18 }, (_, i) => `FE ${20 + i}mm F1.4 GM`);
+  await page.evaluate(async models => {
+    const { duckdbEngine: db } = await import('/src/lib/duckdbEngine.ts');
+    const query = db.queryFilterOptions.bind(db);
+    db.queryFilterOptions = async filters => ({
+      ...await query(filters),
+      lenses: [
+        ...models.map(value => ({ value, brands: ['Sony'], count: 1 })),
+        { value: 'FE 35mm F1.4 ZA', brands: ['Sony'], count: 1 },
+        { value: 'Other GM', brands: ['Other'], count: 1 },
+      ],
+    });
+    location.hash = '#/overview?sample=1&pick=picked';
+  }, names);
+  await button(page, 'Search filters').click();
+  const dialog = page.getByRole('dialog', { name: 'Search filters' });
+  const search = dialog.getByRole('searchbox');
+  const rows = dialog.locator('[data-choice]');
+  await search.fill('Sony GM');
+  await button(dialog, names.at(-1)).waitFor();
+  await dialog.getByText('Loading filter options…').waitFor({ state: 'hidden' });
+  assert.deepEqual(await rows.allTextContents(), names);
+  assert.equal(await dialog.getByRole('button', { name: /^Show more/ }).count(), 0);
+  await search.press('Enter');
+  assert.deepEqual(await dialog.locator('[data-choice][aria-pressed=true]').allTextContents(), names);
+  await search.press('Escape');
+  await button(dialog, 'Lenses').click();
+  await dialog.getByRole('button', { name: /^Show more/ }).waitFor();
+  await search.fill('GM Sony');
+  assert.deepEqual(await rows.allTextContents(), names);
+  await dialog.getByRole('alert').getByText('0 matching', { exact: true }).waitFor();
+  await button(dialog, 'Apply').click();
+  await dialog.waitFor({ state: 'hidden' });
+  await page.waitForURL(url => new URLSearchParams(url.hash.split('?')[1]).has('lens'));
+  const params = new URLSearchParams(hash(page).split('?')[1]);
+  assert.deepEqual(params.get('lens').split(','), names);
+  assert.equal(params.has('lbrand'), false);
+});
+
+test('global and inline search find Sony GM models without selecting the entire brand', async t => {
+  const page = await start(t, '#/overview?sample=1');
+  await total(page, '3,415');
+  const names = ['FE 16-35mm F2.8 GM', 'FE 24-70mm F2.8 GM', 'FE 70-200mm F2.8 GM OSS'];
+  await button(page, 'Search filters').click();
+  const dialog = page.getByRole('dialog', { name: 'Search filters' });
+  const global = dialog.getByRole('searchbox');
+  await global.fill('Sony GM');
+  await dialog.getByText('Loading filter options…').waitFor({ state: 'hidden' });
+  const results = dialog.locator('[data-choice]');
+  assert.deepEqual((await results.allTextContents()).sort(), names);
+  await global.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  await results.nth(1).and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('Tab');
+  await button(dialog, 'Exclude ' + (await results.nth(1).textContent())).and(page.locator(':focus')).waitFor();
+  await global.press('Enter');
+  assert.deepEqual((await dialog.locator('[data-choice][aria-pressed="true"]').allTextContents()).sort(), names);
+  await global.fill('GM Sony 70-200');
+  assert.deepEqual(await results.allTextContents(), [names[2]]);
+  await global.press('Enter');
+  assert.equal(await button(dialog, names[2]).getAttribute('aria-pressed'), 'true');
+  await button(dialog, 'Cancel').click();
+  await dialog.waitFor({ state: 'hidden' });
+
+  await button(page, 'Lenses: All lenses').click();
+  const picker = page.getByRole('dialog', { name: 'Lenses filter' });
+  const search = picker.getByRole('textbox');
+  await search.fill('gm  SONY');
+  assert.equal(await picker.getByRole('checkbox').count(), 3);
+  for (const name of names) await countedCheckbox(picker, name).waitFor();
+  await search.press('Enter');
+  await total(page, '342');
+  const params = new URLSearchParams(hash(page).split('?')[1]);
+  assert.deepEqual(params.get('lens').split(',').sort(), names);
+  assert.equal(params.has('lbrand'), false);
+});
+
 test('lens search includes zero counts and restores the preceding disclosure state', async t => {
   const page = await start(t, canonSample);
   await total(page, '683');
@@ -680,6 +1252,48 @@ test('the phone Exposure sheet reveals ISO ranges in numerical order', async t =
   await checkedZero.press('Space');
   await button(iso, 'Show 3 with 0 matches').and(page.locator(':focus')).waitFor();
   assert.equal(await checkedZero.count(), 0);
+});
+
+test('camera cleanup names find one selectable and excludable camera model', async t => {
+  const sample = '#/overview?sample=1';
+  const page = await start(t, sample);
+  await total(page, '3,415');
+  const trigger = button(page, 'Camera Models: All cameras');
+  const picker = page.getByRole('dialog', { name: 'Camera Models filter' });
+  const search = picker.getByRole('textbox', { name: 'Search camera models options' });
+  const models = picker.getByRole('group', { name: 'Camera Models', exact: true });
+  const name = 'Sony α7R III';
+  const sony = countedCheckbox(models, name);
+  const parameters = () => new URLSearchParams(hash(page).split('?')[1]);
+
+  await trigger.click();
+  for (const term of ['ILCE-7RM3', 'Sony Alpha 7R III', 'Sony a7R III', name]) {
+    await search.fill(term);
+    await sony.waitFor();
+    assert.equal(await models.getByRole('checkbox').count(), 1, term);
+  }
+  await search.fill('ILCE-7RM3');
+  await button(models, 'Select shown').click();
+  assert.ok(await sony.isChecked());
+  await button(picker, 'Cancel').click();
+  assert.equal(hash(page), sample);
+
+  await trigger.click();
+  await search.fill('Sony a7R III');
+  await sony.waitFor();
+  await search.press('Enter');
+  await total(page, '603');
+  assert.deepEqual(parameters().getAll('cam'), [name]);
+  assert.equal(parameters().has('cbrand'), false);
+
+  await button(page, 'Reset camera models filter').click();
+  await trigger.click();
+  await search.fill('Sony Alpha 7R III');
+  await button(models, 'Exclude ' + name).click();
+  await button(picker, 'Apply').click();
+  await total(page, '2,812');
+  assert.equal(parameters().has('cam'), false);
+  assert.deepEqual(parameters().getAll('cam.exclude'), [name]);
 });
 
 test('clearing camera inclusions preserves explicit model exclusions', async t => {
@@ -816,7 +1430,7 @@ test('desktop filters summarize the applied selection against the eligible media
   await page.setViewportSize({ width: 390, height: 844 });
   await summary.getByText('1 active', { exact: true }).waitFor();
   assert.equal(await summary.locator('.filter-summary-values').isVisible(), false);
-  assert.equal(await result.isVisible(), false);
+  assert.equal(await result.isVisible(), true);
   await button(bar, 'Reset all filters').click();
   await total(page, '3,415');
 });
@@ -836,6 +1450,20 @@ test('filter summary indicates extra groups and wheel scrolling stays inside a p
   assert.equal(label, `+${concealed} more`);
   assert.match(await summary.getAttribute('title'), /5 ★ · Picked/);
   assert.match(await summary.getAttribute('title'), /Japan/);
+  await page.evaluate(() => {
+    const observe = ResizeObserver.prototype.observe;
+    window.summaryObservations = 0;
+    ResizeObserver.prototype.observe = function (element, options) {
+      if (element.matches('.filter-summary-values')) window.summaryObservations += 1;
+      observe.call(this, element, options);
+    };
+  });
+  await button(page, 'Saved filters').click();
+  const saved = page.getByRole('dialog', { name: 'Saved filters' });
+  await saved.waitFor();
+  await page.keyboard.press('Escape');
+  await saved.waitFor({ state: 'hidden' });
+  assert.equal(await page.evaluate(() => window.summaryObservations), 0);
 
   await button(page, 'Locations: Japan').click();
   const picker = page.getByRole('dialog', { name: 'Locations filter' });
@@ -856,6 +1484,29 @@ test('filter summary indicates extra groups and wheel scrolling stays inside a p
   assert.equal(await picker.isVisible(), true);
   await search.press('Escape');
   await picker.waitFor({ state: 'hidden' });
+});
+
+test('touch scrolling from fixed picker controls stays off the underlying page', async t => {
+  const page = await start(t, '#/overview?sample=1', { hasTouch: true });
+  await page.setViewportSize({ width: 1024, height: 800 });
+  await total(page, '3,415');
+  await page.evaluate(() => { window.scrollTo(0, 800); });
+  await button(page, 'Show filters').tap();
+  await button(page, 'Media: Photos only').tap();
+  const picker = page.getByRole('dialog', { name: 'Media filter' });
+  const cdp = await page.context().newCDPSession(page);
+  for (const selector of ['.sfd-search-wrap', '.sfd-footer']) {
+    const { x, y, width, height } = await picker.locator(selector).boundingBox();
+    const touch = (type, delta) => cdp.send('Input.dispatchTouchEvent', {
+      type, touchPoints: type === 'touchEnd' ? [] : [{ x: x + width / 2, y: y + height / 2 - delta }],
+    });
+    const before = await page.evaluate(() => scrollY);
+    await touch('touchStart', 0);
+    for (let offset = 30; offset <= 180; offset += 30) await touch('touchMove', offset);
+    await touch('touchEnd', 0);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await page.evaluate(() => scrollY), before, selector);
+  }
 });
 
 test('desktop filters collapse to the applied summary and keep their own disclosure state', async t => {
@@ -934,6 +1585,45 @@ test('desktop filters collapse to the applied summary and keep their own disclos
   await controls.waitFor({ state: 'hidden' });
   assert.ok(await reset.isDisabled());
   assert.equal(hash(page), '#/overview?sample=1');
+});
+
+test('phone filter summaries show an unclipped match count inline and when pinned', async t => {
+  const page = await start(t, '#/overview?sample=1', { hasTouch: true });
+  const row = page.locator('.filter-summary');
+  const count = row.getByRole('status');
+  await count.filter({ hasText: /^3,415 of 3,415 photos/ }).waitFor();
+  await page.evaluate(async () => {
+    const { duckdbEngine } = await import('/src/lib/duckdbEngine.ts');
+    const query = duckdbEngine.queryFilterOptions.bind(duckdbEngine);
+    duckdbEngine.queryFilterOptions = async filters => {
+      const options = await query(filters);
+      return {
+        ...options,
+        mediaCounts: { ...options.mediaCounts, photos: 123_456 },
+        mediaTotals: { ...options.mediaTotals, photos: 234_567 },
+      };
+    };
+    location.hash = '#/overview?sample=1&pick=picked';
+  });
+  await count.filter({ hasText: /^123,456 of 234,567 photos/ }).waitFor();
+  // Exercise a 15px classic scrollbar on hosts with overlay scrollbars too.
+  await page.addStyleTag({ content: '@media (max-width: 320px) { body { max-inline-size: 305px; } }' });
+  for (const width of [440, 390, 384, 320]) {
+    await page.setViewportSize({ width, height: 700 });
+    for (const docked of [false, true]) {
+      await page.evaluate(top => window.scrollTo({ top, behavior: 'instant' }), docked ? 800 : 0);
+      await row.and(page.locator(`[data-docked="${docked}"]`)).waitFor();
+      assert.ok(await count.isVisible());
+      assert.ok(await count.evaluate(el => el.scrollWidth <= el.clientWidth));
+      const fit = await row.evaluate(el => ({
+        available: el.clientWidth,
+        used: el.scrollWidth,
+        children: [...el.children].map(child => [child.className, child.getBoundingClientRect().width]),
+      }));
+      assert.ok(fit.used <= fit.available + 1, JSON.stringify({ width, docked, ...fit }));
+      await button(row, 'Compare selections').waitFor();
+    }
+  }
 });
 
 for (const width of [320, 1440]) {
@@ -1173,6 +1863,12 @@ test('pinned filters animate a shared surface and cancel closing when the pointe
   assert.ok(closing.end.height < closingHeight && closingHeight < opening.end.height, 'the editor closes through a partial height');
   assert.deepEqual(closing.end, closed);
 
+  await disclosure.press('Enter');
+  assert.deepEqual(await measure(), opening, 'Show uses the hover opening animation');
+  await disclosure.press('Enter');
+  assert.deepEqual(await measure(), closing, 'Hide uses the hover closing animation');
+  await disclosure.and(page.locator(':focus')).waitFor();
+
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await row.hover();
   await page.clock.fastForward(400);
@@ -1185,6 +1881,78 @@ test('pinned filters animate a shared surface and cancel closing when the pointe
   assert.equal(await surface.evaluate(el => el.getAnimations({ subtree: true }).length), 0);
   assert.deepEqual(await readLayout(), closed);
 });
+
+for (const width of [1440, 390]) {
+  test(`inline filter disclosure animates both ways at ${width}px`, async t => {
+    const page = await start(t, '#/overview?sample=1&cam.exclude=MissingCamera', { hasTouch: width === 390 });
+    await page.setViewportSize({ width, height: 800 });
+    const bar = page.getByRole('search', { name: 'Catalog filters' });
+    await bar.getByText(/These camera exclusions have no effect/).waitFor();
+    const toggle = () => bar.evaluate(async el => {
+      const disclosure = el.querySelector('.filter-disclosure');
+      const summary = el.querySelector('.filter-summary');
+      const surface = el.querySelector('.filter-surface');
+      const slot = el.querySelector('.filter-editor-slot');
+      const editor = el.querySelector('.filter-editor');
+      const controls = el.querySelector('.filter-controls');
+      const read = () => ({
+        height: el.getBoundingClientRect().height,
+        summaryTop: summary.getBoundingClientRect().top,
+      });
+      const start = read();
+      disclosure.focus({ preventScroll: true });
+      disclosure.click();
+      await Promise.resolve();
+      const available = !controls.inert && getComputedStyle(controls).visibility === 'visible';
+      await new Promise(requestAnimationFrame);
+      const animations = surface.getAnimations({ subtree: true });
+      const slide = animations.find(animation => animation.effect.target === slot ||
+        (animation.effect.target === editor && animation.transitionProperty === 'grid-template-rows'));
+      let middle;
+      if (slide) {
+        for (const animation of animations) animation.pause();
+        await Promise.all(animations.map(animation => animation.ready));
+        for (const animation of animations) animation.currentTime = animation.effect.getTiming().duration / 2;
+        middle = read();
+        for (const animation of animations) animation.finish();
+        await new Promise(requestAnimationFrame);
+      }
+      return {
+        start,
+        middle,
+        end: read(),
+        available,
+        expanded: disclosure.getAttribute('aria-expanded') === 'true',
+        focused: document.activeElement === disclosure,
+        visible: [...controls.querySelectorAll('.sfd-field')].filter(field =>
+          field.getClientRects().length && getComputedStyle(field).visibility === 'visible'
+        ).length,
+        scrollY: window.scrollY,
+      };
+    });
+    const initialExpanded = width !== 390;
+    for (const expanded of [!initialExpanded, initialExpanded]) {
+      const { start, middle, end, visible, scrollY, ...state } = await toggle();
+      assert.ok(middle, 'the inline picker track animates');
+      for (const key of ['height', 'summaryTop']) {
+        assert.ok(expanded ? start[key] < middle[key] && middle[key] < end[key]
+          : end[key] < middle[key] && middle[key] < start[key], JSON.stringify({ key, start, middle, end }));
+      }
+      assert.deepEqual(state, { expanded, focused: true, available: expanded || width === 390 });
+      assert.equal(visible, expanded ? 10 : width === 390 ? 1 : 0);
+      assert.equal(scrollY, 0);
+    }
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    for (const expanded of [!initialExpanded, initialExpanded]) {
+      const result = await toggle();
+      assert.equal(result.middle, undefined);
+      assert.equal(result.expanded, expanded);
+      assert.equal(result.focused, true);
+      assert.equal(result.visible, expanded ? 10 : width === 390 ? 1 : 0);
+    }
+    await bar.getByText(/These camera exclusions have no effect/).waitFor();
+  });
+}
 
 test('pinned filters open on hover and let the pointer reach the picker without losing the chart', async t => {
   const page = await start(t, '#/overview?sample=1&fl35=50%E2%80%9369+mm&pick=picked');
@@ -1288,6 +2056,39 @@ test('hidden pinned filters ignore hover and open on demand without changing the
   await row.waitFor({ state: 'hidden' });
   assert.equal(await show.getAttribute('aria-expanded'), 'false');
   assert.ok(await rating.isHidden());
+});
+
+test('an explicit Hide keeps pinned filters closed until the mouse leaves the summary', async t => {
+  const page = await start(t, '#/overview?sample=1');
+  await page.setViewportSize({ width: 1440, height: 800 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await total(page, '3,415');
+  const row = page.locator('.filter-summary[data-docked="true"]');
+  const disclosure = row.locator('.filter-disclosure');
+  await page.evaluate(() => window.scrollTo({ top: 800, behavior: 'instant' }));
+  await button(row, 'Show filters').waitFor();
+  await page.clock.install();
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+
+  // Show by clicking the control, with the default expanded desktop layout.
+  await disclosure.click();
+  assert.equal(await disclosure.getAttribute('aria-expanded'), 'true');
+  await disclosure.click();
+  await row.hover();
+  await page.clock.fastForward(180);
+  assert.equal(await disclosure.getAttribute('aria-expanded'), 'false');
+
+  // The user can still use Show without leaving the summary first.
+  await disclosure.click();
+  assert.equal(await disclosure.getAttribute('aria-expanded'), 'true');
+  await disclosure.click();
+  await page.mouse.move(1, 1);
+  await row.hover();
+  await page.clock.fastForward(180);
+  assert.equal(await disclosure.getAttribute('aria-expanded'), 'true');
+  await page.mouse.move(1, 1);
+  await page.clock.fastForward(600);
+  assert.equal(await disclosure.getAttribute('aria-expanded'), 'false');
 });
 
 test('tabbing out of pinned filters leaves the next chart control unobscured', async t => {
@@ -1483,6 +2284,8 @@ test('phone filters keep a draft anchored when resizing to a collapsed desktop',
   const applied = hash(page);
   await button(bar, 'Hide filters').click();
   await page.setViewportSize({ width: 390, height: 844 });
+  // The desktop controls may still be fading out while the phone layout loads.
+  await bar.locator('.filter-controls[data-mode="compact"]').waitFor();
   await button(bar, 'Show filters').waitFor();
   await media.press('Enter');
   await picker.locator(':focus').waitFor();
@@ -1512,7 +2315,8 @@ test('phone filters keep a draft anchored when resizing to a collapsed desktop',
 
 test('phone filters preserve the draft, active order, focus and history', async t => {
   const page = await start(t, '#/overview?sample=1', { hasTouch: true });
-  await page.setViewportSize({ width: 390, height: 844 });
+  const phone = { width: 390, height: 844 };
+  await page.setViewportSize(phone);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   const bar = page.getByRole('search', { name: 'Catalog filters' });
   const disclosure = bar.locator('.filter-disclosure');
@@ -1533,8 +2337,17 @@ test('phone filters preserve the draft, active order, focus and history', async 
     'years', 'camera-specs', 'camera', 'lens-specs', 'lens',
     'exposure', 'location', 'rating', 'edits', 'media',
   ]);
-  assert.equal(await disclosure.innerText(), 'Hide');
-  assert.equal(await disclosure.getAttribute('aria-expanded'), 'true');
+  const hide = bar.getByRole('button', { name: 'Hide filters', exact: true, expanded: true });
+  for (const [width, visibleLabel] of [[440, 'Hide'], [320, '']]) {
+    await page.setViewportSize({ ...phone, width });
+    await hide.and(focus).waitFor();
+    assert.equal(await hide.innerText(), visibleLabel, String(width));
+    assert.ok(await hide.locator('svg[aria-hidden="true"]').isVisible(), String(width));
+    const target = await hide.boundingBox();
+    assert.ok(target.width >= 32 && target.height >= 32, String(width));
+  }
+  await page.setViewportSize(phone);
+  await hide.and(focus).waitFor();
   assert.equal(await bar.evaluate(el => el.getAnimations({ subtree: true }).length), 0);
   const ratings = page.getByRole('dialog', { name: 'Ratings & Tags filter' });
   const rating = summary => button(bar, 'Ratings & Tags: ' + summary);
@@ -2100,34 +2913,60 @@ test('phone Edits bulk disclosures collapse and expand nested groups without cha
   assert.equal(await localDisclosure.getAttribute('aria-expanded'), 'false');
 });
 
-test('Explorer keeps the view switch in place as scale and rate controls come and go', async t => {
+test('Explorer keeps views aligned as scale, rate and action controls change', async t => {
   const page = await start(t, '#/explorer?sample=1&e.type=stacked_hbar&e.x=camera&e.by=lens&e.xtop=3' +
     '&e.view=1&e.n=4&e.label1=Cameras&e.label2=Picks&e.label3=ISO&e.label4=Years' +
     '&e.alt.type=bar&e.alt.x=lens&e.alt.m=pick_rate&e.alt2.type=area&e.alt2.x=iso_bucket&e.alt2.by=none');
   const preview = page.locator('.explorer-preview');
   const group = name => preview.getByRole('group', { name, exact: true });
-  const views = group('Chart view');
+  const views = chartViews(preview);
   const scale = group('Stack scale');
   const rate = group('Culling rate');
+  const settleHeader = () => page.evaluate(() => new Promise(resolve =>
+    requestAnimationFrame(() => requestAnimationFrame(resolve))));
   await button(scale, '100%').click();
   await page.evaluate(() => document.fonts.ready);
 
   for (const width of [1440, 1200, 768, 390, 320]) {
     await page.setViewportSize({ width, height: 800 });
-    await page.locator('.main-nav').evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await settleHeader();
     await preview.evaluate(el => window.scrollBy(0, el.getBoundingClientRect().top - 120));
-    const start = await views.boundingBox();
-    for (const [label, control] of [['Picks', rate], ['ISO', null], ['Cameras', scale]]) {
-      await button(views, label).click();
-      await views.getByRole('button', { name: label, pressed: true }).waitFor();
-      const box = await views.boundingBox();
-      assert.ok(Math.abs(box.x - start.x) <= 1 && Math.abs(box.y - start.y) <= 1 &&
-        Math.abs(box.width - start.width) <= 1,
-        `${label} at ${width}px moved the views from ${JSON.stringify(start)} to ${JSON.stringify(box)}`);
+    const widths = new Map();
+    const positions = new Map();
+    for (const [label, control] of [['Cameras', scale], ['Picks', rate], ['ISO', null], ['Cameras', scale]]) {
+      if (!await selectedChartView(preview, label).isVisible()) await chooseChartView(preview, label);
+      await selectedChartView(preview, label).waitFor();
+      const context = `${label} at ${width}px`;
+      // A new title can change the action strip. Measure both controls in the same layout.
+      await settleHeader();
+      const layout = await views.evaluate(el => {
+        const header = el.closest('.card-header');
+        const toolbar = el.closest('.card-toolbar');
+        const bounds = el.getBoundingClientRect();
+        const below = header.hasAttribute('data-tools-below');
+        const actionWidth = header.querySelector('.card-actions').getBoundingClientRect().width;
+        const alignment = (below ? header : toolbar).getBoundingClientRect();
+        return {
+          box: bounds.toJSON(),
+          mode: toolbar.querySelector('.explorer-mode')?.getBoundingClientRect().toJSON(),
+          picker: el.matches('.chart-view-picker'),
+          below,
+          actionWidth,
+          gap: alignment.right - bounds.right,
+          fits: header.scrollWidth <= header.clientWidth + 1,
+        };
+      });
+      const { box, mode } = layout;
+      assert.ok(layout.fits && Math.abs(layout.gap) <= 1, `Views align to the right of their row at ${context}`);
+      if (!widths.has(layout.picker)) widths.set(layout.picker, box.width);
+      assert.ok(Math.abs(box.width - widths.get(layout.picker)) <= 1, `View control width stays stable at ${context}`);
+      const arrangement = [layout.picker, layout.below, layout.actionWidth].join('/');
+      if (!positions.has(arrangement)) positions.set(arrangement, box.x);
+      assert.ok(Math.abs(box.x - positions.get(arrangement)) <= 1,
+        `The view control stays anchored at ${context} when the row and actions are unchanged`);
       if (control) {
-        const mode = await control.boundingBox();
-        if (width >= 768) assert.ok(mode.x + mode.width <= box.x);
-        else assert.ok(mode.y >= box.y + box.height);
+        assert.ok(mode && (mode.right <= box.left + 1 || mode.bottom <= box.top + 1),
+          `Chart options precede the views at ${context}`);
         assert.ok(await control.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
       } else {
         assert.equal(await scale.count() + await rate.count(), 0);
@@ -2145,16 +2984,15 @@ test('a custom dashboard reuses counts across scales and series order until a qu
   await saveFirstChart(page, title);
   await openDashboard(page, 'My charts');
   const card = page.locator('section.card').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
-  const views = card.getByRole('group', { name: 'Chart view' });
   const shares = card.getByText(/^% within year · \d+ years, stacked with /);
   await shares.waitFor();
   const queryCount = await trackExplorerQueries(page);
-  await button(views, 'View 2').click();
+  await chooseChartView(card, 'View 2');
   await card.getByText(/^Photo Count · \d+ years, stacked with /).waitFor();
-  await button(views, 'View 1').click();
+  await chooseChartView(card, 'View 1');
   await shares.waitFor();
   assert.equal(await queryCount(), 0);
-  await button(views, 'View 3').click();
+  await chooseChartView(card, 'View 3');
   await card.getByText(/^% within year · 1 year, stacked with /).waitFor();
   assert.equal(await queryCount(), 1);
 });
@@ -2165,7 +3003,8 @@ test('custom chart views keep independent edits, labels and the active view on a
   const pressed = (scope, name) => scope.getByRole('button', { name, pressed: true, exact: true }).waitFor();
   const editor = page.getByRole('tablist', { name: 'Edit view', exact: true });
   const tab = (name, selected) => editor.getByRole('tab', { name, selected, exact: true });
-  const chartView = group(page, 'Chart view');
+  const previewCard = page.locator('.explorer-preview');
+  const chartView = chartViews(previewCard);
   const scale = group(page, 'Stack scale');
   const rate = group(page, 'Culling rate');
   const viewName = page.getByRole('textbox', { name: 'View name', exact: true });
@@ -2192,7 +3031,7 @@ test('custom chart views keep independent edits, labels and the active view on a
   await button(page, 'Add view').press('Enter');
   await viewName.and(page.locator(':focus')).waitFor();
   await tab('View 2', true).waitFor();
-  await pressed(chartView, 'View 2');
+  await selectedChartView(previewCard, 'View 2').waitFor();
   await pressed(scale, '100%');
 
   await checkDefaultName('View 2');
@@ -2214,12 +3053,12 @@ test('custom chart views keep independent edits, labels and the active view on a
   await viewName.fill(first);
   await viewName.press('Tab');
   await button(page, 'Chart Type').and(page.locator(':focus')).waitFor();
-  await pressed(chartView, first);
+  await selectedChartView(previewCard, first).waitFor();
   const settings = page.getByRole('region', { name: 'Chart Settings' });
   const save = page.getByRole('region', { name: 'Save to Dashboard' });
   await settings.getByRole('tabpanel', { name: first, exact: true }).waitFor();
   await tab(second).click();
-  await pressed(chartView, second);
+  await selectedChartView(previewCard, second).waitFor();
   await settings.getByRole('tabpanel', { name: second, exact: true }).waitFor();
   await save.getByText('Both views share this title and size.').waitFor();
   const choose = async (control, option) => {
@@ -2251,10 +3090,10 @@ test('custom chart views keep independent edits, labels and the active view on a
   await page.getByRole('option', { name: 'Full Height', exact: true }).click();
   assert.equal(await preview.evaluate(el => el.clientHeight), height, 'the board size must not move Save');
   await tab(first).click();
-  await pressed(chartView, first);
+  await selectedChartView(previewCard, first).waitFor();
   await pressed(scale, '100%');
   await checkSaveSettings();
-  await button(chartView, second).click();
+  await chooseChartView(previewCard, second);
   await tab(second, true).waitFor();
   await pressed(rate, '3★+');
   await checkSaveSettings();
@@ -2264,20 +3103,19 @@ test('custom chart views keep independent edits, labels and the active view on a
   const card = page.locator('section.card').filter({
     has: page.getByRole('heading', { name: title, exact: true }),
   });
-  const savedViews = group(card, 'Chart view');
-  await pressed(savedViews, second);
+  await selectedChartView(card, second).waitFor();
   await card.getByText('Rated 3★ or Higher (%) · 10 lenses · Top 10', { exact: true }).waitFor();
-  await button(savedViews, first).click();
-  await pressed(savedViews, first);
+  await chooseChartView(card, first);
+  await selectedChartView(card, first).waitFor();
   await card.getByText(/^% within year · 2 years, stacked with /).waitFor();
   await page.reload();
-  await pressed(savedViews, first);
+  await selectedChartView(card, first).waitFor();
   await card.getByText(/^% within year · 2 years, stacked with /).waitFor();
 
-  await button(card, `Open ${title} in Chart Explorer`).click();
+  await clickChartAction(card, `Open ${title} in Chart Explorer`);
   await tab(first, true).waitFor();
   await pressed(scale, '100%');
-  await button(chartView, second).click();
+  await chooseChartView(previewCard, second);
   await pressed(rate, '3★+');
   await page.reload();
   await tab(second, true).waitFor();
@@ -2310,31 +3148,31 @@ test('custom chart views keep keyboard focus, history and two limits across a ta
   const page = await start(t, '#/explorer?sample=1&e.type=stacked_hbar&e.x=camera&e.by=lens&e.top=4&e.xtop=3' +
     '&e.view=1&e.label1=Kit&e.label2=Places&e.alt.type=table&e.alt.x=city&e.alt.by=none');
   await page.setViewportSize({ width: 320, height: 740 });
-  const views = page.getByRole('group', { name: 'Chart view', exact: true });
+  const views = chartViews(page);
   // The old button can still have focus while a queued save is pending.
-  const focus = name => views.getByRole('button', { name, exact: true, pressed: true })
+  const focus = name => selectedChartView(page, name)
     .and(page.locator(':focus')).waitFor();
   const checkLimits = async () => {
     assert.equal(await page.locator('#exp-x-topn').inputValue(), '3');
     assert.equal(await page.locator('#exp-topn').inputValue(), '4');
   };
   await checkLimits();
-  await button(page, 'Show underlying data table').click();
+  await clickChartAction(page.locator('.explorer-preview'), 'Show underlying data table');
   await page.locator('.explorer-layout table tbody tr').first().waitFor();
   assert.equal(await views.count(), 1);
-  await button(page, 'Hide underlying data table').click();
+  await clickChartAction(page.locator('.explorer-preview'), 'Hide underlying data table');
   const viewName = page.getByRole('textbox', { name: 'View name', exact: true });
   await viewName.fill('places');
   await viewName.press('Enter');
   await page.getByText(/previous label was kept/).waitFor();
   assert.equal(await viewName.inputValue(), 'Kit');
-  await button(views, 'Places').press('Enter');
+  await chooseChartView(page, 'Places', { keyboard: true });
   await focus('Places');
   await page.locator('.explorer-layout table tbody tr').first().waitFor();
   await page.goBack();
   await checkLimits();
   await page.goForward();
-  await views.getByRole('button', { name: 'Places', pressed: true }).waitFor();
+  await selectedChartView(page, 'Places').waitFor();
   await button(page, 'More actions').click();
   await page.getByRole('menuitem', { name: 'Copy view link' }).click();
   const preview = page.getByRole('textbox', { name: /View link/ });
@@ -2345,36 +3183,63 @@ test('custom chart views keep keyboard focus, history and two limits across a ta
   await page.keyboard.press('Escape');
   await saveFirstChart(page, 'Kit / Places');
   await openDashboard(page, 'My charts');
-  await page.getByRole('heading', { name: 'Kit / Places' }).waitFor();
-  await button(page, 'View Kit / Places full screen').click();
-  await button(page, 'Exit full screen for Kit / Places').and(page.locator(':focus')).waitFor();
+  const card = page.locator('.custom-board-slot').filter({
+    has: page.getByRole('heading', { name: 'Kit / Places', exact: true }),
+  });
+  const selected = name => selectedChartView(card, name);
+  const cardFocus = name => selected(name).and(page.locator(':focus')).waitFor();
+  await button(card, 'View Kit / Places full screen').click();
+  await button(card, 'Exit full screen for Kit / Places').and(page.locator(':focus')).waitFor();
   // A different tab may hold the lock beyond the next animation frame.
   // Keep the table mounted until the original keypress has been painted.
   await holdWorkspaceLock(page, async () => {
-    await button(views, 'Kit').press('Enter');
+    await chooseChartView(card, 'Kit', { keyboard: true });
     await page.evaluate(() => new Promise(requestAnimationFrame));
-    await views.getByRole('button', { name: 'Kit', pressed: false }).and(page.locator(':focus')).waitFor();
-    await views.getByRole('button', { name: 'Places', pressed: true }).waitFor();
+    if (await card.locator('.card-toolbar .chart-view-picker:visible').count()) {
+      await cardFocus('Places');
+    } else {
+      await chartViews(card).getByRole('button', { name: 'Kit', pressed: false }).and(page.locator(':focus')).waitFor();
+    }
+    await selected('Places').waitFor();
   });
-  await focus('Kit');
-  await page.locator('.is-fullscreen .chart-host canvas').first().waitFor();
+  await cardFocus('Kit');
+  await card.locator('.is-fullscreen .chart-host canvas').first().waitFor();
   await page.keyboard.press('Escape');
-  await page.locator('.is-fullscreen').waitFor({ state: 'hidden' });
-  await button(page, 'View Kit / Places full screen').and(page.locator(':focus')).waitFor();
-  assert.equal(await views.evaluate(el => {
-    const header = el.closest('.card-header');
-    return header.scrollWidth <= header.clientWidth && el.scrollWidth <= el.clientWidth;
-  }), true);
-  await button(views, 'Places').press('Enter');
-  await focus('Places');
+  await card.locator('.is-fullscreen').waitFor({ state: 'hidden' });
+  await button(card, 'View Kit / Places full screen').and(page.locator(':focus')).waitFor();
+  // ResizeObserver can replace the fullscreen view control while the card
+  // settles. Measure the live toolbar once it survives a full frame.
+  const { header, control } = await card.evaluate(async slot => {
+    let previous = null;
+    const deadline = performance.now() + 3000;
+    while (performance.now() < deadline) {
+      await new Promise(requestAnimationFrame);
+      const header = slot.querySelector('.card-header');
+      const control = header?.querySelector('.chart-view-switch, .chart-view-picker');
+      if (!control?.isConnected || !control.getClientRects().length || getComputedStyle(control).visibility !== 'visible') {
+        previous = null;
+        continue;
+      }
+      const headerWidth = header.clientWidth;
+      const controlWidth = control.clientWidth;
+      if (previous?.control === control && previous.headerWidth === headerWidth && previous.controlWidth === controlWidth) {
+        return { header: [header.scrollWidth, headerWidth], control: [control.scrollWidth, controlWidth] };
+      }
+      previous = { control, headerWidth, controlWidth };
+    }
+    throw new Error('Chart view control did not settle after exiting fullscreen');
+  });
+  assert.ok(header[0] <= header[1] && control[0] <= control[1], JSON.stringify({ header, control }));
+  await chooseChartView(card, 'Places', { keyboard: true });
+  await cardFocus('Places');
 
   // A delayed switch must not steal focus back after the user moves on.
   const elsewhere = link(page, 'Chart Explorer');
   await holdWorkspaceLock(page, async () => {
-    await button(views, 'Kit').press('Enter');
+    await chooseChartView(card, 'Kit', { keyboard: true });
     await elsewhere.focus();
   });
-  await views.getByRole('button', { name: 'Kit', pressed: true }).waitFor();
+  await selected('Kit').waitFor();
   await elsewhere.and(page.locator(':focus')).waitFor();
 });
 
@@ -2483,28 +3348,38 @@ test('Explorer sidebar groups category and series controls and fits at phone, ta
   const page = await start(t, '#/explorer?sample=1&e.type=stacked_hbar&e.x=camera&e.by=lens&e.top=4&e.xtop=3');
   const sidebar = page.getByRole('complementary', { name: 'Chart configuration' });
   const region = name => sidebar.getByRole('region', { name, exact: true });
+  const subject = region('Explore by');
   const presets = region('Quick Presets');
   const settings = region('Chart Settings');
   const save = page.getByRole('region', { name: 'Save to Dashboard' });
   const primary = settings.locator('.explorer-primary');
   const breakdown = settings.locator('.explorer-breakdown');
-  const metric = settings.locator('.explorer-metric');
+  const chartFields = settings.locator('.explorer-chart-fields');
 
   const toggle = button(presets, 'Quick Presets');
   const list = presets.locator('.preset-list');
   await list.waitFor();
+  assert.ok(await presets.evaluate(panel =>
+    panel === panel.parentElement.firstElementChild &&
+    panel.nextElementSibling?.matches('.explorer-subject')));
   assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
   await toggle.press('Enter');
   await list.waitFor({ state: 'hidden' });
   assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+  await page.keyboard.press('Tab');
+  await button(subject, 'Captures').and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('Shift+Tab');
+  await toggle.and(page.locator(':focus')).waitFor();
   await toggle.press('Enter');
   await list.waitFor();
   assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+  await page.keyboard.press('Tab');
+  await presets.getByRole('searchbox', { name: 'Search presets' }).and(page.locator(':focus')).waitFor();
 
   await primary.locator('#exp-x-dim').waitFor();
   await primary.locator('#exp-sort').waitFor();
   await breakdown.locator('#exp-breakdown').waitFor();
-  await metric.locator('#exp-metric').waitFor();
+  await chartFields.locator('.explorer-chart-type + .explorer-metric #exp-metric').waitFor();
   await save.locator('#exp-save-title').waitFor();
   assert.equal(await primary.locator('#exp-x-topn').inputValue(), '3');
   assert.equal(await breakdown.locator('#exp-topn').inputValue(), '4');
@@ -2520,6 +3395,17 @@ test('Explorer sidebar groups category and series controls and fits at phone, ta
   for (const width of [1440, 1021, 768, 390, 320]) {
     await page.setViewportSize({ width, height: 900 });
     await checkFit(width);
+    assert.ok(await presets.evaluate(panel => {
+      const bounds = panel.getBoundingClientRect();
+      const subject = panel.nextElementSibling.getBoundingClientRect();
+      return bounds.bottom <= subject.top && Math.abs(bounds.left - subject.left) <= 1 &&
+        Math.abs(bounds.width - subject.width) <= 1;
+    }), `Quick Presets sits above Explore by in the same column at ${width}px`);
+    if (width === 320) assert.ok(await presets.locator('button, input[type="search"]').evaluateAll(controls =>
+      controls.every(control => {
+        const { width, height } = control.getBoundingClientRect();
+        return width >= 32 && height >= 32;
+      })));
     // Both rectangles must come from the same frame while presets reflow.
     const [x, series] = await settings.evaluate(el => ['.explorer-primary', '.explorer-breakdown']
       .map(selector => el.querySelector(selector).getBoundingClientRect().toJSON()));
@@ -2552,7 +3438,6 @@ test('Explorer sidebar groups category and series controls and fits at phone, ta
   await add.click();
   await focusedTab.waitFor();
   // A rename commits on blur. If the label wraps, the tabs move between pointerdown and click.
-  const subject = page.getByRole('region', { name: 'Explore by', exact: true });
   const subjectHeight = (await subject.boundingBox()).height;
   const longName = 'W'.repeat(24);
   await viewName.fill(longName);
@@ -2575,6 +3460,440 @@ test('Explorer sidebar groups category and series controls and fits at phone, ta
   await checkFit(320);
   await button(settings, 'Remove view').click();
   await button(settings, 'Add view').waitFor();
+});
+
+test('Explorer places each subject metric beside Chart Type', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=bar&e.by=none', { hasTouch: true });
+  await page.setViewportSize({ width: 320, height: 820 });
+  const subjects = page.getByRole('group', { name: 'Explore by', exact: true });
+  const settings = page.getByRole('region', { name: 'Chart Settings', exact: true });
+  const adjacentMetric = settings.locator('.explorer-chart-type + .explorer-metric');
+  const metric = button(adjacentMetric, 'Metric');
+  assert.equal(await metric.innerText(), 'Photo Count');
+  await metric.tap();
+  await page.getByRole('option', { name: 'Pick Rate (%)', exact: true }).tap();
+  const options = settings.getByRole('group', { name: 'Chart options' });
+  await options.getByText('Threshold', { exact: true }).waitFor();
+
+  await button(subjects, 'Develop').tap();
+  assert.equal(await metric.innerText(), 'Develop Actions');
+  await metric.tap();
+  await page.getByRole('option', { name: 'Total Edit Time', exact: true }).tap();
+  assert.equal(await metric.innerText(), 'Total Edit Time');
+
+  await button(subjects, 'Exports').tap();
+  assert.equal(await adjacentMetric.locator('dt').innerText(), 'Metric');
+  assert.equal(await adjacentMetric.locator('dd').innerText(), 'Exports');
+  await button(subjects, 'Captures').tap();
+  assert.equal(await metric.innerText(), 'Pick Rate (%)');
+  await button(settings, 'Chart Type').tap();
+  await page.getByRole('option', { name: 'Scatter Plot', exact: true }).tap();
+  const scatter = settings.locator('.explorer-chart-type + .explorer-scatter');
+  await button(scatter, 'X metric').waitFor();
+  await button(scatter, 'Y metric').waitFor();
+  await button(settings, 'Group by').waitFor();
+
+  await button(settings, 'Chart Type').tap();
+  await page.getByRole('option', { name: 'Calendar', exact: true }).tap();
+  await settings.getByLabel('Open at', { exact: true }).waitFor();
+  assert.equal(await adjacentMetric.count(), 0);
+  assert.equal(await scatter.count(), 0);
+});
+
+test('Explorer edits, orders and restores custom table columns', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=table&e.x=lens&e.by=none', { hasTouch: true });
+  await page.setViewportSize({ width: 1260, height: 900 });
+  const settings = page.getByRole('region', { name: 'Chart Settings', exact: true });
+  const columns = settings.getByRole('group', { name: 'Table columns', exact: true });
+  const preview = page.locator('.explorer-preview > section.card').first();
+  const headers = () => preview.locator('thead th').allTextContents();
+  const params = () => new URLSearchParams(hash(page).split('?')[1]);
+  const option = name => page.getByRole('option', { name });
+  const focus = page.locator(':focus');
+  const add = button(columns, 'Add column');
+  const sortColumn = button(settings, 'Sort column');
+
+  await button(settings, 'Metric').click();
+  await option(/^First Use Earliest valid/).click();
+  await preview.getByRole('columnheader', { name: /First Use/ }).waitFor();
+  await button(columns, 'Customize columns').click();
+  await add.and(focus).waitFor();
+  assert.equal(await button(columns, 'Reorder First Use').isDisabled(), true);
+  const remove = button(columns, 'Remove First Use');
+  assert.equal(await remove.isDisabled(), true);
+  assert.equal(await remove.locator('svg.lucide-trash-2').count(), 1);
+  await preview.getByRole('columnheader', { name: /Dated photos/i }).waitFor({ state: 'hidden' });
+  await add.click();
+  await option(/^Most Recent Use Latest valid/).click();
+  await preview.getByRole('columnheader', { name: /Most Recent Use/ }).waitFor();
+  const expected = await headers();
+  assert.equal(expected.length, 3);
+  assert.match(expected[1], /First Use/);
+  assert.match(expected[2], /Most Recent Use/);
+  assert.match(await preview.getByRole('heading').innerText(), /^First Use and Most Recent Use by Lens/);
+
+  await sortColumn.click();
+  await option(/^Most Recent Use$/).click();
+  assert.equal(params().get('e.m'), 'most_recent_use');
+  assert.equal(params().get('e.sort'), 'metric_desc');
+  assert.deepEqual(await headers(), expected);
+
+  await page.setViewportSize({ width: 320, height: 844 });
+  assert.ok(await columns.evaluate(group => {
+    const { left, right } = group.getBoundingClientRect();
+    return left >= 0 && right <= document.documentElement.clientWidth && group.scrollWidth <= group.clientWidth + 1
+      && Array.from(group.querySelectorAll('button')).every(button => button.getBoundingClientRect().height >= 32);
+  }));
+  const grip = button(columns, 'Reorder Most Recent Use');
+  const positions = page.getByRole('listbox', { name: 'Reorder Most Recent Use', exact: true });
+  await grip.press('Space');
+  await positions.and(focus).waitFor();
+  await page.keyboard.press('ArrowUp');
+  assert.equal(await positions.getAttribute('aria-activedescendant'),
+    await positions.getByRole('option', { name: 'Position 1', exact: true }).getAttribute('id'));
+  await page.keyboard.press('Enter');
+  await grip.and(focus).waitFor();
+  assert.equal(params().get('e.cols'), 'most_recent_use,first_use');
+  await columns.getByRole('status').getByText('Moved Most Recent Use to position 1 of 2.').waitFor();
+  assert.equal(params().get('e.m'), 'most_recent_use');
+  assert.equal(params().get('e.sort'), 'metric_desc');
+  await grip.tap();
+  await positions.getByRole('option', { name: 'Position 2', exact: true }).tap();
+  await grip.and(focus).waitFor();
+  assert.equal(params().get('e.cols'), 'first_use,most_recent_use');
+
+  await add.tap();
+  await option(/^Distinct Shooting Days$/).tap();
+  await add.tap();
+  await option(/^Photo Count$/).tap();
+  await add.tap();
+  await option(/^Average ISO$/).tap();
+  assert.equal(await add.isDisabled(), true);
+  assert.equal(await add.innerText(), 'Column limit reached');
+  await columns.getByRole('status').getByText('5 of 5 columns').waitFor();
+  await button(settings, 'Breakdown').tap();
+  const blocked = option(/^Camera Model Remove a metric column/);
+  await blocked.waitFor();
+  assert.equal(await blocked.isDisabled(), true);
+  await page.keyboard.press('Escape');
+  await button(columns, 'Remove Average ISO').tap();
+  await button(columns, 'Metric column 4').and(focus).waitFor();
+  assert.equal(await add.isEnabled(), true);
+  await button(settings, 'Breakdown').tap();
+  await option(/^Camera Model$/).tap();
+  await columns.getByText('Grouped by Camera Model').waitFor();
+  await columns.getByRole('status').getByText('5 of 5 columns').waitFor();
+  assert.equal(await add.isDisabled(), true);
+  await button(settings, 'Breakdown').tap();
+  await option(/^None \(Single Series\)$/).tap();
+  await columns.getByRole('status').getByText('4 of 5 columns').waitFor();
+  await button(columns, 'Remove Photo Count').tap();
+  await button(columns, 'Remove Distinct Shooting Days').tap();
+  await columns.getByRole('status').getByText('2 of 5 columns').waitFor();
+
+  await page.setViewportSize({ width: 1260, height: 900 });
+  const title = 'Editable Gear History';
+  await page.getByRole('textbox', { name: 'Card title', exact: true }).fill(title);
+  await saveFirstChart(page, title);
+  await openDashboard(page, 'My charts');
+  await page.reload();
+  const saved = page.locator('.custom-board-slot').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
+  await saved.getByRole('columnheader', { name: /Most Recent Use/ }).waitFor();
+  await clickChartAction(saved, `Open ${title} in Chart Explorer`);
+  await sortColumn.waitFor();
+  assert.equal(params().get('e.cols'), 'first_use,most_recent_use');
+  assert.equal(await sortColumn.innerText(), 'Most Recent Use');
+  await button(columns, 'Use default columns').click();
+  await button(settings, 'Metric').and(focus).waitFor();
+  assert.equal(params().get('e.cols'), null);
+  assert.equal(params().get('e.m'), 'most_recent_use');
+});
+
+test('Explorer previews column dragging and commits only on drop with mouse or touch', async t => {
+  const route = '#/explorer?sample=1&e.type=table&e.x=lens&e.by=none&e.m=most_recent_use&e.sort=metric_desc' +
+    '&e.cols=first_use,most_recent_use,count';
+  const page = await start(t, route, { hasTouch: true });
+  await page.setViewportSize({ width: 1260, height: 900 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const columns = page.getByRole('group', { name: 'Table columns', exact: true });
+  const grip = button(columns, 'Reorder First Use');
+  const rows = columns.getByRole('listitem');
+  const copy = page.locator('.list-reorder-copy');
+  const table = page.getByRole('table', { name: 'Underlying data', exact: true });
+  const params = () => new URLSearchParams(hash(page).split('?')[1]);
+  const center = box => ({ x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) });
+
+  await table.getByRole('columnheader', { name: /First Use/ }).waitFor();
+  await columns.evaluate(element => element.scrollIntoView({ block: 'center' }));
+  await grip.focus();
+  const startPoint = center(await grip.boundingBox());
+  const lastRow = await rows.nth(2).boundingBox();
+  const target = { x: startPoint.x, y: Math.floor(lastRow.y + lastRow.height - 3) };
+  const initialScroll = await page.evaluate(() => window.scrollY);
+  const initialHistory = await page.evaluate(() => history.length);
+  const queries = await trackExplorerQueries(page, 'queryExplorerPage');
+  for (const cancel of [true, false]) {
+    await page.mouse.move(startPoint.x, startPoint.y);
+    await page.mouse.down();
+    await page.mouse.move(target.x, target.y);
+    await copy.waitFor();
+    assert.equal(await copy.getAttribute('aria-hidden'), 'true');
+    assert.equal(await copy.locator('[id]').count(), 0);
+    assert.ok(await columns.locator('li').nth(1).evaluate(el => new DOMMatrix(getComputedStyle(el).transform).m42 < 0));
+    assert.equal(params().get('e.cols'), 'first_use,most_recent_use,count');
+    if (cancel) {
+      await page.keyboard.press('Escape');
+      await copy.waitFor({ state: 'detached' });
+    } else {
+      // A stationary pointer at the last slot must not scroll a fully visible list.
+      await page.waitForTimeout(500);
+      assert.equal(await page.evaluate(() => window.scrollY), initialScroll);
+    }
+    await page.mouse.up();
+    await copy.waitFor({ state: 'detached' });
+    await grip.and(page.locator(':focus')).waitFor();
+    assert.equal(await grip.getAttribute('aria-expanded'), 'false');
+    assert.equal(params().get('e.cols'), cancel ? 'first_use,most_recent_use,count' : 'most_recent_use,count,first_use');
+    assert.equal(await page.evaluate(() => history.length), initialHistory + Number(!cancel));
+  }
+  assert.match(await table.getByRole('columnheader').last().innerText(), /First Use/);
+  assert.equal(params().get('e.m'), 'most_recent_use');
+  assert.equal(params().get('e.sort'), 'metric_desc');
+  assert.equal(await queries(), 0, 'Reordering the same metrics does not rerun the aggregate query');
+
+  await page.setViewportSize({ width: 320, height: 844 });
+  await columns.evaluate(async element => {
+    element.scrollIntoView({ block: 'center', behavior: 'instant' });
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+  const touchStart = center(await grip.boundingBox());
+  const firstRow = await rows.first().boundingBox();
+  const client = await page.context().newCDPSession(page);
+  const touch = (type, point) => client.send('Input.dispatchTouchEvent', { type, touchPoints: point ? [point] : [] });
+  await touch('touchStart', touchStart);
+  await touch('touchMove', { x: touchStart.x, y: Math.ceil(firstRow.y + 3) });
+  await copy.waitFor();
+  assert.equal(await copy.locator('[data-reorder-grip] button').getAttribute('aria-label'), 'Reorder First Use');
+  assert.equal(params().get('e.cols'), 'most_recent_use,count,first_use');
+  await touch('touchEnd');
+  await copy.waitFor({ state: 'detached' });
+  assert.equal(params().get('e.cols'), 'first_use,most_recent_use,count');
+  assert.equal(params().get('e.m'), 'most_recent_use');
+  assert.equal(params().get('e.sort'), 'metric_desc');
+  assert.match(await table.getByRole('columnheader').nth(1).innerText(), /First Use/);
+
+  await page.setViewportSize({ width: 1280, height: 400 });
+  const pin = button(page, 'Pin filter summary');
+  if (await pin.getAttribute('aria-pressed') !== 'true') await pin.click();
+  const hideFilters = button(page, 'Hide filters');
+  if (await hideFilters.isVisible()) await hideFilters.click();
+  const docked = page.locator('.filter-surface[data-docked="true"]');
+  await docked.waitFor();
+  const list = columns.getByRole('list');
+  const edge = await docked.evaluate(el => el.getBoundingClientRect().bottom);
+  await list.evaluate((el, top) => window.scrollBy(0, el.getBoundingClientRect().top - top + 65), edge);
+  assert.ok(edge - (await list.boundingBox()).y >= 64);
+  const lastGrip = center(await button(columns, 'Reorder Photo Count').boundingBox());
+  await page.mouse.move(lastGrip.x, lastGrip.y);
+  await page.mouse.down();
+  await page.mouse.move(lastGrip.x, Math.ceil(edge + 4));
+  await copy.waitFor();
+  await page.waitForFunction(top =>
+    document.querySelector('.explorer-table-column-list').getBoundingClientRect().top >= top - 1, edge);
+  const revealedTop = await list.evaluate(async el => {
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return el.getBoundingClientRect().top;
+  });
+  assert.ok(Math.abs(revealedTop - edge) <= 1);
+  await page.mouse.up();
+  await copy.waitFor({ state: 'detached' });
+  assert.equal(params().get('e.cols'), 'count,first_use,most_recent_use');
+});
+
+test('Explorer builds and saves yearly exposure columns and rounding from scratch', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=bar&e.x=year&e.by=none&e.sort=dim_asc', { hasTouch: true });
+  await page.setViewportSize({ width: 320, height: 844 });
+  const settings = page.getByRole('region', { name: 'Chart Settings', exact: true });
+  const columns = settings.getByRole('group', { name: 'Table columns', exact: true });
+  const params = () => new URLSearchParams(hash(page).split('?')[1]);
+  const add = button(columns, 'Add column');
+  const rounding = columns.getByRole('checkbox', { name: 'Round exposure averages' });
+  const options = name => page.getByRole('option', { name });
+
+  await button(settings, 'Chart Type').tap();
+  await options(/^Data Table$/).tap();
+  await button(columns, 'Customize columns').tap();
+  assert.equal(await rounding.count(), 0);
+  for (const label of [/^Average Aperture \(f\/\)$/, /^Average ISO$/, /^Average Focal Length \(35mm\)$/, /^35mm sources .*Sort and filter by their total\.$/]) {
+    await add.tap();
+    await options(label).tap();
+  }
+  const expected = 'count,avg_aperture,avg_iso,avg_focal_length_35mm,focal_length_35mm_sources';
+  assert.equal(params().get('e.cols'), expected);
+  assert.equal(await rounding.isChecked(), false);
+  assert.equal(await rounding.getAttribute('aria-describedby'), 'exp-round-exposure-help');
+  await columns.getByText('Whole ISO and one decimal place for aperture', { exact: true }).waitFor();
+  await rounding.press('Space');
+  assert.equal(params().get('e.round'), '1');
+  assert.ok(await columns.evaluate(group => group.scrollWidth <= group.clientWidth + 1));
+  await page.reload();
+  await rounding.waitFor();
+  assert.equal(await rounding.isChecked(), true);
+  assert.equal(params().get('e.cols'), expected);
+
+  await page.setViewportSize({ width: 1260, height: 900 });
+  const title = 'Rounded Yearly Exposure';
+  await page.getByRole('textbox', { name: 'Card title', exact: true }).fill(title);
+  await saveFirstChart(page, title);
+  await openDashboard(page, 'My charts');
+  await page.reload();
+  const saved = page.locator('.custom-board-slot').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
+  await saved.getByRole('columnheader', { name: /EXIF \/ Database \/ Override/i }).waitFor();
+  await clickChartAction(saved, `Open ${title} in Chart Explorer`);
+  await rounding.waitFor();
+  assert.equal(await rounding.isChecked(), true);
+  assert.equal(params().get('e.cols'), expected);
+  await button(columns, 'Use default columns').click();
+  await button(settings, 'Metric').and(page.locator(':focus')).waitFor();
+  assert.equal(params().get('e.cols'), null);
+  assert.equal(params().get('e.round'), null);
+  assert.equal(await rounding.count(), 0);
+});
+
+test('Explorer converts the default ISO range into editable columns without adding a breakdown', async t => {
+  const page = await start(t, '#/explorer?sample=1&e.type=table&e.x=lens&e.by=none&e.m=iso_percentile_range');
+  const settings = page.getByRole('region', { name: 'Chart Settings', exact: true });
+  const columns = settings.getByRole('group', { name: 'Table columns', exact: true });
+  await button(settings, 'Breakdown').click();
+  const blocked = page.getByRole('option', { name: /^Camera Model Choose a single ISO metric/ });
+  await blocked.waitFor();
+  assert.equal(await blocked.isDisabled(), true);
+  await page.keyboard.press('Escape');
+  await button(columns, 'Customize ISO columns').click();
+  await columns.getByRole('status').getByText('3 of 5 columns').waitFor();
+  const params = new URLSearchParams(hash(page).split('?')[1]);
+  assert.equal(params.get('e.by'), 'none');
+  assert.equal(params.get('e.m'), 'median_iso');
+  assert.equal(params.get('e.cols'), 'median_iso,iso_p10,iso_p90');
+});
+
+test('Explorer keeps a standalone table visible while editing on desktop', async t => {
+  const route = '#/explorer?sample=1&e.type=table&e.x=lens&e.by=none&e.m=most_recent_use&e.cols=first_use,most_recent_use&e.sort=metric_desc';
+  const page = await start(t, route);
+  await page.setViewportSize({ width: 1420, height: 768 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const pin = button(page, 'Pin filter summary');
+  if (await pin.getAttribute('aria-pressed') !== 'true') await pin.click();
+  const settings = page.getByRole('region', { name: 'Chart Settings', exact: true });
+  const columns = settings.getByRole('group', { name: 'Table columns', exact: true });
+  const preview = page.locator('.explorer-preview');
+  const position = () => preview.evaluate(el => getComputedStyle(el).position);
+  const useDefault = button(columns, 'Use default columns');
+  const save = page.getByRole('region', { name: 'Save to Dashboard', exact: true });
+
+  const checkPinnedTable = async () => {
+    await columns.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    await page.waitForFunction(() => {
+      const pane = document.querySelector('.explorer-preview');
+      const filter = document.querySelector('.filter-surface[data-docked="true"]');
+      const heading = pane?.querySelector('.card-title');
+      const header = pane?.querySelector('thead');
+      if (!pane || !filter || !heading || !header) return false;
+      const position = getComputedStyle(pane);
+      const bounds = pane.getBoundingClientRect();
+      const bottom = pane.parentElement.getBoundingClientRect().bottom;
+      const top = Math.min(parseFloat(position.insetBlockStart), bottom - bounds.height);
+      return position.position === 'sticky' && Math.abs(bounds.top - top) <= 1
+        && heading.getBoundingClientRect().top >= filter.getBoundingClientRect().bottom
+        && header.getBoundingClientRect().bottom < window.innerHeight;
+    });
+  };
+
+  await useDefault.waitFor();
+  await checkPinnedTable();
+  await page.setViewportSize({ width: 1024, height: 720 });
+  await checkPinnedTable();
+  await useDefault.click();
+  await button(columns, 'Customize columns').waitFor();
+  await checkPinnedTable();
+  await button(columns, 'Customize columns').click();
+  await checkPinnedTable();
+
+  const saveButton = button(save, 'Save');
+  await saveButton.click();
+  const manager = page.getByRole('dialog', { name: 'Dashboard Manager' });
+  await manager.waitFor();
+  await button(manager, 'Close dialog').click();
+  await manager.waitFor({ state: 'hidden' });
+
+  await preview.getByRole('button', { name: /^View .* full screen$/ }).click();
+  await preview.getByRole('dialog').waitFor();
+  assert.equal(await position(), 'static');
+  await preview.getByRole('button', { name: /^Exit full screen for / }).click();
+  assert.equal(await position(), 'sticky');
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.equal(await position(), 'static');
+  await page.setViewportSize({ width: 1420, height: 700 });
+  assert.equal(await position(), 'static');
+
+  await page.setViewportSize({ width: 1420, height: 768 });
+  await button(settings, 'Chart Type').click();
+  await page.getByRole('option', { name: 'Bar (Vertical)', exact: true }).click();
+  assert.equal(await position(), 'sticky');
+  await clickChartAction(preview, 'Show underlying data table');
+  await preview.getByRole('region', { name: 'Underlying data', exact: true }).waitFor();
+  assert.equal(await position(), 'static');
+});
+
+test('Explorer keeps long table headers readable and expanded card filters reachable', async t => {
+  const route = '#/explorer?sample=1&e.type=table&e.x=lens&e.by=none&e.m=median_first_export_days' +
+    '&e.cols=median_first_export_days,median_edit_seconds_120,photos_per_shooting_day';
+  const page = await start(t, route, { hasTouch: true });
+  const preview = page.locator('.explorer-preview');
+  const table = preview.getByRole('table', { name: 'Underlying data', exact: true });
+  const save = page.getByRole('region', { name: 'Save to Dashboard', exact: true });
+  const cardFilters = save.locator('.card-filter-settings > summary');
+  const position = () => preview.evaluate(el => getComputedStyle(el).position);
+  await page.setViewportSize({ width: 1024, height: 720 });
+  await table.locator('tbody tr').nth(2).waitFor();
+  const actions = table.locator('.chart-table-header-actions');
+  const stacked = () => actions.evaluateAll(elements =>
+    elements.every(element => getComputedStyle(element).position === 'absolute'));
+  assert.equal(await stacked(), true);
+
+  await cardFilters.click();
+  assert.equal(await position(), 'static');
+  assert.ok(await table.evaluate(element => {
+    const wrap = element.closest('.chart-table');
+    const header = element.tHead.getBoundingClientRect().height;
+    const row = element.tBodies[0].rows[0].getBoundingClientRect().height;
+    return wrap.clientHeight >= header + 2 * row;
+  }), 'expanded filters leave more than one visible row');
+  const saveButton = button(save, 'Save');
+  await saveButton.scrollIntoViewIfNeeded();
+  assert.ok(await saveButton.evaluate(el => {
+    const { top, bottom } = el.getBoundingClientRect();
+    return top >= 0 && bottom <= innerHeight;
+  }));
+  await cardFilters.click();
+  assert.equal(await position(), 'sticky');
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.equal(await position(), 'static');
+  assert.equal(await stacked(), true);
+  for (const word of ['Estimated', 'Shooting']) {
+    const label = table.locator('.chart-table-label').filter({ hasText: word });
+    assert.ok(await label.evaluate((element, word) => {
+      const text = element.firstChild;
+      const index = text.textContent.indexOf(word);
+      if (index < 0) return false;
+      const range = document.createRange();
+      range.setStart(text, index);
+      range.setEnd(text, index + word.length);
+      return range.getClientRects().length === 1;
+    }, word), word + ' fits on one line at 390px');
+  }
 });
 
 test('Back discards a pending view name without losing Forward on blur', async t => {
@@ -2676,11 +3995,9 @@ test('four custom views keep their limits, fit a half-width card, and save after
   await button(page, 'Edit layout').click();
   await page.getByRole('group', { name: `Layout for ${title}` }).getByText('W: ½', { exact: true }).waitFor();
   await button(page, 'Done editing').click();
-  const savedViews = scope => scope.getByRole('group', { name: 'Chart view', exact: true });
-  const pressed = (scope, name) => scope.getByRole('button', { name, pressed: true, exact: true }).waitFor();
-  const fourViews = savedViews(card);
-  await pressed(fourViews, names[3]);
-  assert.deepEqual(await fourViews.getByRole('button').allTextContents(), names);
+  const fourViews = chartViews(card);
+  await selectedChartView(card, names[3]).waitFor();
+  assert.deepEqual(await chartViewLabels(card), names);
   for (const width of [1101, 320]) {
     await page.setViewportSize({ width, height: 900 });
     assert.ok(await fourViews.evaluate(el => {
@@ -2688,12 +4005,12 @@ test('four custom views keep their limits, fit a half-width card, and save after
       return el.scrollWidth <= el.clientWidth + 1 && header.scrollWidth <= header.clientWidth + 1;
     }), `the four-view toolbar overflows at ${width}px`);
   }
-  await button(fourViews, names[1]).click();
-  await pressed(fourViews, names[1]);
+  await chooseChartView(card, names[1]);
+  await selectedChartView(card, names[1]).waitFor();
   await page.reload();
-  await pressed(fourViews, names[1]);
+  await selectedChartView(card, names[1]).waitFor();
 
-  await button(card, `Open ${title} in Chart Explorer`).click();
+  await clickChartAction(card, `Open ${title} in Chart Explorer`);
   await tab(names[1], true).waitFor();
   await checkLimits(1);
   await button(page, 'Remove view').click();
@@ -2709,12 +4026,11 @@ test('four custom views keep their limits, fit a half-width card, and save after
   await button(page, 'Save as new').click();
   await page.getByText(`Saved "${revised}" to My charts`, { exact: true }).waitFor();
   const revisedCard = await openSavedCard(revised);
-  const threeViews = savedViews(revisedCard);
-  await pressed(threeViews, names[0]);
+  await selectedChartView(revisedCard, names[0]).waitFor();
   await page.reload();
-  await pressed(threeViews, names[0]);
-  assert.deepEqual(await threeViews.getByRole('button').allTextContents(), remaining);
-  await button(revisedCard, `Open ${revised} in Chart Explorer`).click();
+  await selectedChartView(revisedCard, names[0]).waitFor();
+  assert.deepEqual(await chartViewLabels(revisedCard), remaining);
+  await clickChartAction(revisedCard, `Open ${revised} in Chart Explorer`);
   for (const index of survivors) {
     await tab(names[index]).click();
     await tab(names[index], true).waitFor();
@@ -2742,7 +4058,7 @@ test('Develop crop opens Plot first, shares rows with Table and restores the sel
   ]) {
     const header = card.getByRole('columnheader', { name: full, exact: true });
     const sort = button(header, `Sort by ${sortName}`);
-    assert.equal(await sort.innerText(), short);
+    assert.equal(await header.locator('.chart-table-label').innerText(), short);
     assert.equal(await sort.getAttribute('title'), `Sort ${full} ascending`);
   }
   const expected = await card.getByRole('table').evaluate(el => {
@@ -2816,7 +4132,7 @@ test('Develop crop opens Plot first, shares rows with Table and restores the sel
   assert.deepEqual(insets.labels.map(label => label.name).sort(), ['↑ Nikkor Z 14-30mm f/4 S', '↓ FE 35mm F1.4 ZA']);
   assert.ok(insets.labels.every(label => label.fits), 'extreme labels fit in the mobile canvas');
   const [download] = await Promise.all([
-    page.waitForEvent('download'), button(card, `Save ${title} screenshot as PNG`).click(),
+    page.waitForEvent('download'), clickChartAction(card, `Save ${title} screenshot as PNG`),
   ]);
   const png = await readFile(await download.path());
   assert.equal(png.subarray(1, 4).toString(), 'PNG');
@@ -2834,11 +4150,10 @@ test('Develop bounds a plot of cropped photos and keeps edge bubbles clickable',
   const title = 'Crop Aggressiveness by Lens';
   const card = page.locator('section.card').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
   const host = card.locator('.chart-host');
-  const ready = button(card, `Save ${title} screenshot as PNG`).and(page.locator(':enabled'));
   const charts = await page.evaluateHandle(async () => (await import('/src/lib/echartsCore.ts')).echarts);
 
   async function readEdge(single = false) {
-    await ready.waitFor();
+    await waitForChartPng(card);
     await host.scrollIntoViewIfNeeded();
     const result = await page.waitForFunction(({ el, charts, single }) => {
       const chart = charts.getInstanceByDom(el);
@@ -2880,8 +4195,8 @@ test('Develop bounds a plot of cropped photos and keeps edge bubbles clickable',
 test('Develop opens the selected crop scatter with both views and saves it to a custom dashboard', async t => {
   const page = await start(t, '#/develop?sample=1&v.crop=plot');
   const cropTitle = 'Crop Aggressiveness by Lens';
-  const handoff = button(page, `Open ${cropTitle} in Chart Explorer`);
-  await handoff.click();
+  const source = page.locator('section.card').filter({ has: page.getByRole('heading', { name: cropTitle, exact: true }) });
+  await clickChartAction(source, `Open ${cropTitle} in Chart Explorer`);
   await active(page, 'Chart Explorer');
   const editor = page.getByRole('tablist', { name: 'Edit view', exact: true });
   const tab = (name, selected) => editor.getByRole('tab', { name, selected, exact: true });
@@ -2921,7 +4236,7 @@ test('Explorer limits edits by UTC dates independently of capture dates and save
   const page = await start(t, '#/explorer?sample=1&y=2020&e.type=bar&e.by=none&e.m=develop_actions&e.tool=exposure');
   const params = () => new URLSearchParams(hash(page).split('?')[1]);
   const exposure = async () => (await readExplorerYearSeries(page, 1)).series[0].data;
-  assert.deepEqual(await exposure(), [141, 1]);
+  assert.deepEqual(await exposure(), [204, 8, 18, 21, 12]);
   await page.setViewportSize({ width: 320, height: 640 });
   await button(page, 'Edit dates, All dates').click();
   const dialog = page.getByRole('dialog', { name: 'Edit dates (UTC)' });
@@ -2929,48 +4244,48 @@ test('Explorer limits edits by UTC dates independently of capture dates and save
   assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
   await button(dialog, 'Type a date or range').click();
   const entry = dialog.getByRole('textbox', { name: 'Date or range' });
-  await entry.fill('2021-01-01..2020-12-31');
+  await entry.fill('2025-01-01..2020-12-31');
   assert.ok(await button(dialog, 'Apply').isDisabled());
-  await entry.fill('2021-01-01..2021-12-31');
+  await entry.fill('2025-01-01..2025-12-31');
   await button(dialog, 'Apply').click();
   assert.equal(params().get('y'), '2020');
-  assert.equal(params().get('e.from'), '2021-01-01');
-  assert.equal(params().get('e.to'), '2021-12-31');
-  assert.deepEqual(await exposure(), [1]);
+  assert.equal(params().get('e.from'), '2025-01-01');
+  assert.equal(params().get('e.to'), '2025-12-31');
+  assert.deepEqual(await exposure(), [21]);
   const [file] = await Promise.all([
-    page.waitForEvent('download'), button(page, 'Download underlying data as CSV').click(),
+    page.waitForEvent('download'), clickChartAction(page.locator('.explorer-preview'), 'Download underlying data as CSV'),
   ]);
-  assert.match(await readFile(await file.path(), 'utf8'), /exposure,2021-01-01,2021-12-31$/);
+  assert.match(await readFile(await file.path(), 'utf8'), /exposure,2025-01-01,2025-12-31$/);
   await page.reload();
-  await button(page, 'Edit dates, 2021').waitFor();
-  assert.deepEqual(await exposure(), [1]);
+  await button(page, 'Edit dates, 2025').waitFor();
+  assert.deepEqual(await exposure(), [21]);
   await saveFirstChart(page, 'Exposure Actions by Edit Year (UTC)');
   await openDashboard(page, 'My charts');
   const saved = page.locator('.custom-board-slot').filter({ hasText: 'Exposure Actions by Edit Year' });
-  await saved.getByText(/Edit dates: 2021 · Capture dates: 2020/).waitFor();
+  await saved.getByText(/Edit dates: 2025 · Capture dates: 2020/).waitFor();
   await page.goBack();
-  await button(page, 'Edit dates, 2021').click();
+  await button(page, 'Edit dates, 2025').click();
   await button(dialog, 'Clear').click();
   assert.equal(params().get('y'), '2020');
   assert.equal(params().has('e.from'), false);
-  assert.deepEqual(await exposure(), [141, 1]);
+  assert.deepEqual(await exposure(), [204, 8, 18, 21, 12]);
 });
 
 test('Explorer Calendar limits both the visible days and the export to the activity range', async t => {
-  const page = await start(t, '#/explorer?sample=1&e.type=calendar&e.activity=develop&e.period=2019-06&e.from=2019-06-22&e.to=2019-06-22');
+  const page = await start(t, '#/explorer?sample=1&e.type=calendar&e.activity=develop&e.period=2019-06&e.from=2019-06-26&e.to=2019-06-26');
   const card = page.getByRole('region', { name: 'Activity Calendar', exact: true });
-  await card.getByRole('button', { name: /June 22, 2019, 10 Develop actions/ }).waitFor();
+  await card.getByRole('button', { name: /June 26, 2019, 11 Develop actions/ }).waitFor();
   assert.equal(await card.locator('.activity-calendar-days button:enabled').count(), 1);
   const [file] = await Promise.all([
-    page.waitForEvent('download'), button(card, 'Download calendar totals as CSV').click(),
+    page.waitForEvent('download'), clickChartAction(card, 'Download calendar totals as CSV'),
   ]);
   const csv = (await readFile(await file.path(), 'utf8')).trim().split(/\r?\n/);
   assert.deepEqual(csv, [
     'Period,Measure,Count,Granularity,Clock,activity_from_utc,activity_to_utc',
-    '2019-06-22,Develop Actions,10,day,UTC,2019-06-22,2019-06-22',
+    '2019-06-26,Develop Actions,11,day,UTC,2019-06-26,2019-06-26',
   ]);
   await button(card, 'Exports').click();
-  await button(page, 'Export dates, 22 Jun 2019').waitFor();
+  await button(page, 'Export dates, 26 Jun 2019').waitFor();
   await button(card, 'Captures').click();
   assert.doesNotMatch(hash(page), /e\.(from|to)=/);
   await button(card, 'Edits').click();
@@ -2996,15 +4311,18 @@ test('Explorer remembers Develop tools per view when switching subjects', async 
 });
 
 test('Explorer Calendar names the export clock and explains an empty video selection', async t => {
-  const route = '#/explorer?sample=1&e.type=calendar&e.activity=exports&e.period=2026-12-22';
+  const route = '#/explorer?sample=1&e.type=calendar&e.activity=exports&e.period=2025-11-22';
   const page = await start(t, route);
   const card = page.getByRole('region', { name: 'Activity Calendar', exact: true });
-  const csv = button(card, 'Download calendar totals as CSV');
-  const [file] = await Promise.all([page.waitForEvent('download'), csv.click()]);
+  const [file] = await Promise.all([page.waitForEvent('download'), clickChartAction(card, 'Download calendar totals as CSV')]);
   const lines = (await readFile(await file.path(), 'utf8')).trim().split(/\r?\n/);
   assert.equal(lines[0], 'Period,Measure,Count,Granularity,Clock');
   const occupied = lines.slice(1).filter(line => !line.includes(',0,hour,UTC'));
-  assert.deepEqual(occupied, ['07', '11', '20'].map(hour => `2026-12-22T${hour}:00:00Z,Exports,1,hour,UTC`));
+  assert.deepEqual(occupied, [
+    '2025-11-22T18:00:00Z,Exports,1,hour,UTC',
+    '2025-11-22T20:00:00Z,Exports,1,hour,UTC',
+    '2025-11-22T23:00:00Z,Exports,22,hour,UTC',
+  ]);
   await page.evaluate(hash => { location.hash = hash; }, `${route}&media=v`);
   await card.getByText(/The Export Calendar counts recorded still-photo exports/).waitFor();
   assert.equal(await card.getByRole('button', { name: /Filter to/ }).count(), 0);
@@ -3046,7 +4364,9 @@ for (const width of [320, 390]) {
       throw new Error(JSON.stringify(geometry), { cause: error });
     });
     await page.keyboard.press('Tab');
-    assert.equal(await page.evaluate(() => Boolean(document.activeElement.closest('.explorer-preview .card-toolbar'))), true);
+    assert.equal(await page.evaluate(() => Boolean(document.activeElement.closest(
+      '.explorer-preview .card-header :is(.card-toolbar, .card-actions)'
+    ))), true);
     await page.goBack();
     await activeMarker.and(page.getByRole('button', { name: /ISO after 18:00/ })).waitFor();
     await button(page, 'Resume auto-advance').waitFor();

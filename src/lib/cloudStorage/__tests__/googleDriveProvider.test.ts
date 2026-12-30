@@ -472,6 +472,9 @@ describe('GoogleDriveProvider', () => {
       { ...config.dashboards[0].charts[0], id: 'another-card' },
     ] });
     config.dashboardNavigation.order.unshift('board-studio');
+    config.lensProfiles = ['a', 'b'].map(key => ({
+      snapshotId: key.repeat(64), catalogId: 'd'.repeat(64), name: 'Studio', decisions: [],
+    }));
     let fail401 = false;
     let future = false;
 
@@ -487,7 +490,8 @@ describe('GoogleDriveProvider', () => {
         expect(method).toBe('PATCH');
         expect(String(init?.body)).not.toContain('"name":"Studio.lrstat-workspace"');
         expect(String(init?.body)).not.toContain('"workspaceName":"Studio"');
-        expect(String(init?.body)).toContain('"workspaceVersion":"5","dashboardCount":"2","savedChartsCount":"3"');
+        expect(String(init?.body)).toContain('"workspaceVersion":"5","dashboardCount":"2","savedChartsCount":"3","lensProfilesCount":"1"');
+        expect(String(init?.body).match(/"snapshotId"/g)).toHaveLength(1);
         return new Response(
           JSON.stringify({
             id: 'ws-9',

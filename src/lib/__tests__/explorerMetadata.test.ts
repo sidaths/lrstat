@@ -75,8 +75,8 @@ it('keeps distinct lens resolution outcomes in a breakdown', async () => {
   };
   const rows = await catalog.engine.queryExplorer(config, filters);
   expect(rows.map(row => [row.series_val, row.row_count])).toEqual([
-    ['Confirmed', 3], ['Inferred', 1], ['Missing Lens Description', 1],
-    ['Saved Rule', 1], ['Snapshot Decision', 1], ['Unresolved', 1],
+    ['Confirmed', 3], ['Inferred', 1], ['Lens Decision', 1],
+    ['Missing Lens Description', 1], ['Saved Rule', 1], ['Unresolved', 1],
   ]);
 });
 

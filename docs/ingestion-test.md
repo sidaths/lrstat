@@ -40,6 +40,8 @@ timing anchors. A photo with an empty history has zero recorded steps, while a
 video or a catalog missing a required history column has null fields. The
 download contains the summaries and no private label or state payload.
 
+The test also checks that the original's 90 seconds belong to its UTC edit year of 2001, while its capture year is 2024. Other scanned stills have empty edit-year lists because they have no qualifying gaps. Videos and catalogs without readable history have null lists. The history accumulator tests cover an interval crossing New Year and a photo with measured time in two years.
+
 The saved mask check reads only the optional 14-character binary status
 from the already joined settings row. Store its leftmost character in
 bit zero of a nullable 16-bit integer. Preserve unmapped bits and treat
@@ -95,6 +97,12 @@ and after opening the renamed snapshot in a fresh browser context.
   under Fixture Camera in 2024 when unknown cameras are visible.
 - Snapshot bytes should remain identical. A changed download would also
   change the fingerprint used for personal lens decisions.
+
+## Catalog identity
+
+When Lightroom provides a single valid provider UUID in `Adobe_variablesTable`, the reader hashes its lowercase text with a fixed LRStat prefix. Only that digest leaves the worker. It is optional metadata in the version 2 snapshot. The digest makes related snapshots linkable. It does not prove who produced a file. Missing or ambiguous identifiers, invalid values and unavailable Web Crypto leave it unset. A copied catalog can retain its provider ID.
+
+The browser fixture saves a body-specific decision and scans a renamed catalog with a second body and additional photos. Check that the matching body picks up the choice, another catalog with the original filename stays separate, and neither a cache reload nor a snapshot transfer adds a profile. Editing the decision on the renamed catalog also affects the first scan.
 
 ## Progress and parallel reads
 

@@ -311,7 +311,7 @@ export default function WorldMapView(props: WorldMapViewProps) {
         const { name, cnt } = feature.properties;
         const point = feature.properties as GpsPointFeatureProperties;
         const entry = countries?.entries.find(d => d.name === name);
-        const title = countries ? name : gpsClusterLabel(point);
+        const title = countries ? countries.labelByCountry.get(name) ?? name : gpsClusterLabel(point);
         const value = countries
           ? entry ? countries.formatValue(entry.rawValue) : 'No data'
           : Number(cnt).toLocaleString();

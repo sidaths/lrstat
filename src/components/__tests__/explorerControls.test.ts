@@ -16,7 +16,7 @@ const base: ExplorerChartConfig = {
 const shared = { filters: createDefaultFilters(), theme: 'light' as const, onCrossFilter: () => {} };
 function render(changes: Partial<ExplorerChartConfig>) {
   return renderToStaticMarkup(createElement(ExplorerView, {
-    ...shared, config: configureExplorer({ ...base, ...changes }),
+    ...shared, revision: 0, config: configureExplorer({ ...base, ...changes }),
     edited: false, onLoadPreset: () => {},
     onChangeConfig: () => {}, onSaveChart: async () => undefined, onOpenDashboard: () => {}, onCreateDashboard: () => {},
     onUpdateCard: async () => true, dashboards: [],

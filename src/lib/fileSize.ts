@@ -69,13 +69,27 @@ export function sizeUnitInMegabytes(suffix: string, amount = 1): number | undefi
   return unit === -1 ? undefined : shiftDecimal(amount, MB_PLACES[unit]);
 }
 
-// Explicit size inputs can be copied from a localized cell. Keep the
+// Values with units can be copied from a localized cell. Keep the
 // historical bare-number input convention in the table parser.
-export function normalizeSizeNumber(input: string): string {
+export function normalizeUnitNumber(input: string, duration?: 'integer' | 'decimal'): string {
+  const original = input;
   if (localDigits !== asciiDigits) {
     Array.from(localDigits).forEach((digit, index) => { input = input.replaceAll(digit, asciiDigits[index]); });
   }
+  if (duration === 'integer') {
+    // A comma-grouped integer remains a valid entry in every locale.
+    if (/^[0-9]{1,3}(?:,[0-9]{3})+$/.test(input)) return input.replaceAll(',', '');
+    if (!localGroup || !input.includes(localGroup)) return input;
+    const ungrouped = input.replaceAll(localGroup, '');
+    return chartNumber.format(Number(ungrouped)) === original ? ungrouped : input;
+  }
   const hasLocalDecimal = localDecimal && localDecimal !== '.' && input.includes(localDecimal);
+  if (duration && localGroup && (hasLocalDecimal || (localGroup !== '.' && localGroup !== ','))) {
+    const whole = input.split(localDecimal ?? '.')[0];
+    const originalWhole = original.split(localDecimal ?? '.')[0];
+    if (whole.includes(localGroup) && chartNumber.format(Number(whole.replaceAll(localGroup, ''))) !== originalWhole) return '';
+    if (input.slice(whole.length).includes(localGroup)) return '';
+  }
   if (localGroup && (hasLocalDecimal || (localGroup !== '.' && localGroup !== ','))) {
     input = input.replaceAll(localGroup, '');
   }

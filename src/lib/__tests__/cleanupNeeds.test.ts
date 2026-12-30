@@ -25,8 +25,8 @@ async function fixture() {
     ['Fujifilm X100F', '', '23mm', 'United Kingdom'],
     ['Unknown', '', raw, 'Unknown'],
     ['', '', '0 mm', ''],
-    ['Unknown', '', ' N/A ', 'Unknown'],
-    ['Unknown', '', 'None', 'Unknown'],
+    ['Unknown', '', ' N/A ', 'Frnce'],
+    ['Unknown', '', 'None', 'Spaiin'],
     ['Unknown', '', 'Unknown Lens', 'Unknown'],
   ];
   groups.forEach(([camera_raw, camera_sn, lens_raw, country_raw], i) => {
@@ -43,7 +43,12 @@ it('uses actionable review IDs across the snapshot, independent of filters and r
     expect(needs.camera.size).toBe(0);
     expect(needs.cameraBrand).toEqual(new Set([unfamiliar]));
     expect(needs.cropFactor).toEqual(new Set([unfamiliar]));
-    expect(needs.country).toEqual(new Set(['Türkiye', 'Vatican City']));
+    expect(needs.country).toEqual(new Set(['Frnce', 'Spaiin']));
+    const countries = await queryReviewValues(engine, 'country', rules, []);
+    expect(countries.filter(row => needs.country.has(row.id)).map(row => row.raw).sort()).toEqual(['Frnce', 'Spaiin']);
+    for (const name of ['Türkiye', 'Vatican City']) {
+      expect(countries.find(row => row.raw === name)?.name).toEqual(name);
+    }
     const pending = pendingLenses(await engine.queryLensReview());
     expect(needs.lens).toEqual(new Set(pending.map(lensGroupId)));
     // The fixed camera's 23mm report lacks its rated aperture. It needs
@@ -72,8 +77,8 @@ it('publishes new needs with the committed rules and discards failed and retired
   try {
     const before = engine.cleanupNeeds;
     const rules = createDefaultCleanupRules();
-    rules.country.aliases.push({ id: 'tr', from: 'Türkiye', to: 'Turkey', enabled: true });
-    rules.country.regexes.push({ id: 'va', pattern: '(?i)^vatican city$', replacement: 'Vatican', enabled: true });
+    rules.country.aliases.push({ id: 'fr', from: 'Frnce', to: 'France', enabled: true });
+    rules.country.regexes.push({ id: 'es', pattern: '(?i)^spaiin$', replacement: 'Spain', enabled: true });
     rules.cameraBrand.aliases.push({ id: 'brand', from: unfamiliar, to: 'Unknown', enabled: true });
     rules.cropFactor.aliases.push({ id: 'crop', from: unfamiliar, to: '1.5', enabled: true });
     rules.camera.aliases.push({ id: 'merge', from: nikon, to: canon, enabled: true });

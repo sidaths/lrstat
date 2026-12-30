@@ -14,11 +14,11 @@ Explore years of camera gear, lens habits, travel locations, culling rates, and 
 - **Offline GPS → Country Reverse-Geocoding:** Automatically infers missing country labels from EXIF GPS coordinates using bundled Natural Earth 10m country polygons (`world-atlas`, lazy-loaded in the ingestion worker) with a 12 nautical mile (22.224 km, UNCLOS territorial sea) coastal snap fallback—completely offline and free—while separately tracking locations included in Lightroom vs. filled by LRStat.
 - **35mm-Equivalent Normalization & Camera Metadata:** Normalizes focal lengths and depth-of-field aperture equivalents across medium format, full-frame, APS-C, Micro Four Thirds, 1", compact, and drone sensors using a compact offline v2 camera database (`camera-sensors.json`) that also supplies canonical camera names, brands, lens mounts, and camera types; defaults dashboards to 35mm-equivalent focal lengths while preserving actual optical values in Chart Explorer and custom dashboards.
 - **5 Curated Analytics Dashboards:**
-  - **Overview:** Summary KPIs, shots per year by camera model, year × month heatmap, shooting cadence by hour (with vertical median `HH:MM` indicator), ratings, pick/reject flags, color labels, yearly EXIF parameter averages (including 35mm-equivalent focal length), and Catalog & Snapshot Info.
+  - **Overview:** Summary KPIs, shots per year by camera model, year × month heatmap, shooting cadence by hour (with vertical median `HH:MM` indicator), ratings, pick/reject flags, color labels, and yearly EXIF parameter averages (including 35mm-equivalent focal length). The **Data completeness** card offers selection coverage, edit time estimates at three maximum gaps, and Catalog & Snapshot Info.
   - **Gear & Optics:** Camera model and lens usage, sensor format and lens mount breakdowns, shutter/aperture/35mm-equivalent focal-length/ISO distributions, exposure compensation by capture year, program or metering mode, and a focal-length × aperture heatmap.
   - **Travel & Map:** Interactive **Country Choropleth** and dynamically re-clustered **GPS Density Points** map (zoom/pan viewport clustering), clickable With/Without GPS KPIs, yearly GPS coverage, Lightroom vs. LRStat location breakdowns, top countries/cities, and top shoots/trips.
   - **Culling & Tags:** Independent pick and 3★ or higher rates by camera model and lens, file formats, virtual copies, keywords, and collections.
-  - **Develop & AI:** Deep dive into Lightroom editing workflows—adjusted vs. reset vs. untouched, crops & retained frame %, masks & AI masks, B&W, HDR edit mode, HDR/Panorama photo merges, Retouching & Generative Remove, AI Denoise / Super Resolution / Raw Details, Point Color, Lens Blur, external edits, and process versions. [Recorded tool usage and estimated edit time](docs/analytics-semantics.md#develop-dashboard-history-views) compare capture years and show how inactivity cutoffs affect time estimates.
+  - **Develop & AI:** Deep dive into Lightroom editing workflows—adjusted vs. reset vs. untouched, crops & retained frame %, masks & AI masks, B&W, HDR edit mode, HDR/Panorama photo merges, Retouching & Generative Remove, AI Denoise / Super Resolution / Raw Details, Point Color, Lens Blur, external edits, and process versions. [Recorded tool usage](docs/analytics-semantics.md#develop-dashboard-history-views) compares capture years. Estimated edit time compares UTC edit years or capture years and includes a capture-year table with median and total durations.
 - **Chart Explorer and custom dashboards** let you combine dimensions with counts, rates and photographic measurements. Compare cameras, lenses, keywords, collections, GPS sources and photographic settings. Save charts to named dashboards or export PNG images and CSV data.
   - On ordered line and area charts, Photo Count, % of Total and Cumulative Count show the median capture date, time or setting along X. You can turn the line off.
   - For ISO, focal length, aperture and crop factor, enable a horizontal median to compare the chart with the individual photo readings. The label stays visible for a single series. With several series, hover, tap a series or focus the chart and use ↑ and ↓ to inspect the references. [How LRStat calculates medians](docs/analytics-semantics.md#median-populations).
@@ -110,7 +110,21 @@ workspace** and load it the same way.
 
 ### Filter the catalog
 
+Choose **Search** on the filter bar. Hover over the button to see which shortcuts are available in your browser. LRStat supports **Ctrl Shift Space**, **Ctrl Shift F**, **/** and, on Apple devices, **⌘ K**. It skips known browser and system conflicts and leaves the shortcuts alone while you type in a field. To disable the single-key shortcut in this browser, uncheck **Use / shortcut** beside Browse filters.
+
+Search across all ten filters or choose a group to browse. For example, search for `Tokyo`, choose the city, then search for `Picked` and select it. The count previews both choices. Choose **Apply** or press **⌘ Enter** on Mac or **Ctrl Enter** on other platforms to update the dashboard in one step.
+
+After typing a search, press **Enter** in the search box to check the listed results. Searches with up to 100 matches show every result. For broader searches, check how many results each group shows and use **Show more** to include another page. If several results compete for a single choice, such as a collection, choose one yourself. Use **↑** and **↓** to move through results and **Space** or **Enter** to toggle the focused item.
+
+An item must match all selected filter groups. If the preview shows **0 matching**, try removing a filter. **⌘ Enter** and **Ctrl Enter** wait for the count and leave the dialog open at zero. You can still choose **Apply** to keep an empty result deliberately.
+
+**Esc** clears the search text first. With an empty search box, **Esc** takes you back from a group to all ten filters. Your choices stay selected until you apply them or discard them with **Cancel** or a final **Esc**. The regular browser Find shortcut stays available.
+
 Choose one or more shoots under **Media → Shoots / Folders**. To filter videos by extension, choose **Videos only** or **Photos + Videos** and select formats such as MP4 or MOV. **Ratings & Tags** lets you select several keywords along with a collection, ratings, flags and color labels. An item can match any selected keyword and any selected shoot. Search finds names beyond the first page. Selections from Travel and Culling appear in the same filters. [How LRStat counts these choices](docs/analytics-semantics.md#filter-options)
+
+Search **Camera Models**, **Lenses** and **Locations** by the recorded name, a name from Cleanup or the current label. For example, try `ILCE-7RM3`, `Sony Alpha 7R III` or `Sony a7R III` in the sample. All three find **Sony α7R III**. Selecting it includes every photo grouped under that name.
+
+In **Search** or an individual filter, you can type words in any order. Try `Sony GM` or `GM Sony` to find the three Sony GM lenses in the sample, then add `70-200` to narrow the list to one. Each word must match the same option, including its brand and earlier names.
 
 In a picker with several groups, scroll up past the first group to reveal **Collapse all** and **Expand all**. Each action shows how many groups it controls.
 
@@ -174,26 +188,46 @@ after switching dashboards within the same session. Reloading or
 replacing the workspace clears the list. Select **Done editing** when
 you finish.
 
+### Use the chart toolbar
+
+When space is tight, open **Chart actions** beside the full screen button to find commands such as **Open in Chart Explorer**, **Add to dashboard** and **Save chart as PNG**. If the chart options move below the description, the action buttons reappear whenever they fit beside the title. The available commands depend on the chart. Press Escape to close a menu, then Escape again to leave full screen.
+
+Choose a view by name. Where there is less room, the current view opens a list of all the views. The chart options and views stay together below the description when they need more room. **Min** on a chart is the **Threshold** setting in Explorer. For example, **Min: 50+** includes groups with at least 50 observations. Choose **None** to remove the minimum.
+
 ### Build charts in Chart Explorer
 
-In **Chart Explorer**, choose **Captures**, **Develop** or **Exports** under
-**Explore by**. Then choose a preset or configure **View 1** under **Chart
-Settings**. Use **+** beside the tabs to copy the selected view, up to four
-views per card.
-With two or more tabs, use **View name** to replace a numbered placeholder.
-Each tab keeps its own settings. **Remove view** deletes the selected tab
-when there are at least two.
+In **Chart Explorer**, find **Quick Presets** at the top of the sidebar above **Explore by**. To build a chart from scratch, choose **Captures**, **Develop** or **Exports** under **Explore by** and configure **View 1** under **Chart Settings**. Use **+** beside the tabs to copy the selected view, up to four views per card. With two or more tabs, use **View name** to replace a numbered placeholder. Each tab keeps its own settings. **Remove view** deletes the selected tab when there are at least two.
 
-**Quick Presets** replaces the whole chart, including all its views.
-If you have unsaved edits, choose **Keep editing** and save the chart to
-a dashboard first, or choose **Load preset** to discard them. Your global
-filters stay in place. From a saved card, choose **Apply to card** or
-**Start new chart**. **Update card** commits changes to the original.
-Switching subjects remembers the settings for each subject in that view.
-Choose **View chart** from Quick Presets to jump to the result.
-Presets match the subject you selected. Try
-**Focal Length and Picks** to compare how often you used each focal length
-with how often you flagged those photos as picks.
+**Chart Settings** puts **Metric** next to **Chart Type**. Captures and Develop provide a metric picker. Export charts display their fixed measure, and scatter plots offer **X metric** and **Y metric** together. Choose the activity shown on a calendar from its chart controls.
+
+In **Captures**, choose **Data Table** and **Customize columns**. Use **Add column** to choose more metrics, drag a column by its grip to move it, or activate the grip to choose a position. Use the trash button to remove a metric. The primary dimension is followed by up to five columns, including the breakdown when you use one. Set **Sort column** and **Sort Order** for the saved view. Click a table header or use its sort and filter buttons to inspect the rows. Saving the card keeps each view’s columns and configured sort order. CSV includes all result rows with the configured columns in display order.
+
+Open **Parameter Averages by Year** from Overview in Chart Explorer to change its columns or save a copy. To build it yourself, group by **Year** and add the count, average aperture, average ISO, average focal length (35mm) and 35mm sources. Enable **Round exposure averages** to match Overview’s whole ISO and one decimal place for aperture. The source column shows counts in EXIF / Database / Override order and sorts and filters by their total.
+
+Search **Quick Presets** by name, subject, chart style, metric or dimension. Search includes every view. For example, search “pick count treemap”, open **Top Keywords** and choose **Picks**. Selecting a preset loads all its views and can switch the active subject. A preset with a view for the current subject opens on that view. Choose **View chart** to jump to the result.
+
+| Question | Quick Preset | What to look for |
+| --- | --- | --- |
+| Do the lenses I use most often have the highest pick rates? | Lens Use vs Pick Rate | Each dot represents a lens. Compare shooting days with pick rate. Adjust **Min** to include lenses with fewer than 50 photos. |
+| When do I shoot, edit and export? | Shoot, Edit and Export | Compare weekday and hour across views. Captures use the camera clock. Develop actions and exports use UTC. |
+| Which subjects account for my picks? | Top Keywords | Compare **Total** with **Picks**. A photo can contribute to several keywords. |
+| Which shooting modes do I use on different cameras? | Modes by Camera Type | Compare exposure programs and metering modes. Unknown readings stay visible. |
+| Has my framing changed as I switched cameras? | Focal Length over Time | Compare yearly averages in actual and 35mm-equivalent units. The dashed reference shows the photo median for each camera type. |
+| Where is my storage going? | Recorded Storage | Compare known source-file sizes by extension, camera or capture year. Each source file counts once per group. |
+| Am I getting more picks because I shoot more often? | Shooting Day Averages | Compare picks and volume per active day with the number of days you shot. A day with no picks still counts. |
+| How much of each shoot have I flagged? | Flag Coverage | Compare the share picked or rejected with the share of flags that are picks. **Compare Shoots** plots one against the other. |
+| When did I first and last use this kit? | Lens History or Camera History | **Use Dates** shows first and most recent use together, ordered by most recent use. **Active Days** shows shooting days and photos per shooting day. **Pick Rate** shows the share you picked. |
+| How much footage did each camera record? | Video Duration | Compare total recorded minutes per year or camera. From Photos only, choose **Use videos for this card** to fix the card’s Media filter. The global filters stay in place. |
+| How much does my ISO vary? | ISO Percentiles | The line tracks the median. The shaded band spans the 10th to 90th percentiles. Switch from hours to years or open the camera table. |
+| How long did it take to export my photos? | Time to First Recorded Export | Compare median calendar days by capture year or shoot. The estimate compares the camera date with the earliest retained UTC export date. Missing history can affect the result. |
+
+To build a history table yourself, start in **Captures** and choose **Data Table**. Pick Lens or Camera Model as the primary dimension, then add First Use and Most Recent Use. For the ISO band, choose **Line** and **None (Single Series)** for the breakdown. You can also select ISO P10 and ISO P90 as separate metrics. [See how Explorer calculates these measures](docs/analytics-semantics.md#shooting-days-flags-and-gear-history).
+
+If you have unsaved edits, choose **Keep editing** and save the chart to a dashboard first, or choose **Load preset** to discard them. Your global filters stay in place. From a saved card, choose **Apply to card** or **Start new chart**. **Update card** commits changes to the original. Switching subjects under **Explore by** remembers the settings for each subject in that view.
+
+Choose **Top Shooting Days** in **Quick Presets** to compare your busiest days with the days you flagged the most picks or rejects. **Total**, **Picks** and **Rejects** each rank ten dates using the camera clock and the current filters. Adjust **Categories → Top N** for each view. Select a bar to filter the catalog to that day.
+
+To build your own, choose **Captures**, a vertical or horizontal bar chart, **Capture Date** as the primary dimension and **None (Single Series)** as the breakdown. For **Photo Count**, sort by **Most frequent first**. For **Pick Count** or **Reject Count**, choose **Metric Descending** to rank by that flag. **Oldest first** and **Newest first** select dates in chronological order.
 
 **Captures** uses the camera clock for capture axes. It offers item counts,
 photographic measurements, saved settings and lifetime edit time estimates.
@@ -217,10 +251,7 @@ to see which adjustments you made in 2021 to photos taken in 2020.
   date order to see each series' median date in UTC. Every recorded
   action or export counts, including repeat exports. Hover or tap a
   series, or focus the chart and press ↑ or ↓ to read its date.
-- To see how many photos have Clarity active at scan time, find **Saved
-  Develop Tools** under **Captures** and open **All Tools**. Search presets
-  for “clarity” under **Develop** to find the dated tool charts, then choose
-  the adjustment under **Tools** if the catalog has recorded actions for it.
+- Search presets for “clarity” to find both **Saved Develop Tools** and the dated tool charts. Open **All Tools** in the saved tools preset to see how many photos have Clarity active at scan time. To count dated actions, choose **Compare Develop Tools**, then select Clarity under **Tools** if the catalog has recorded actions for it.
 - To see when older photos were edited, choose **Develop**, **2D Heatmap**,
   **Edit Year (UTC)** on X and **Capture Year** on Y. Camera, lens and
   location also describe the [photo behind each action](docs/analytics-semantics.md#explorer-event-types).
@@ -258,10 +289,7 @@ Use **Captures** with **Last Export Date (UTC)** or **Last Export Month (UTC)** 
 to count a photo once on its most recent export. Reimport the Lightroom
 catalog to add hourly tool counts to an existing snapshot.
 
-Other presets include **Recorded Export Rate by Flag**, **Develop Intensity
-by Flag**, **Exposure Compensation in Third Stops**, **Orientation Mix by
-Capture Year** and **Median File Size by Extension**. The Develop preset
-also compares estimated edit times using three maximum gaps between actions.
+Other presets include **Recorded Export Rate by Flag**, **Develop Intensity by Flag**, **Exposure Compensation in Third Stops**, **Orientation Mix by Capture Year** and **Median File Size by Extension**. In **Overview**, choose **Edit Time** on the **Data completeness** card to compare estimates at three maximum gaps between actions.
 
 The compass on a dashboard opens the whole panel in Explorer with the current view selected. On Overview, use **Days** to count distinct capture dates by month or **Calendar** to inspect individual dates. On Gear, compare how a lens was used across cameras, actual focal ranges and years.
 
@@ -372,9 +400,7 @@ custom mapping, including after a reload.
 
 Four other categories have the same list, rule steps and full-screen editor.
 
-- **Countries** previews all spellings that share the exact match after
-  replacements. Confirm a merge before saving. The map needs a recognized
-  country name for shading. GPS coordinates stay unchanged.
+- **Countries** shows each recorded spelling and its displayed name. **Maps to** identifies the region shaded for an alternate name such as Cape Verde. Select the name source to see the match, or open **Country rules → Map regions** to search all recognized names. Automatic matches keep the displayed spelling and stay out of **Needs review**. You can still rename a country across the workspace. Confirm any merge before saving. GPS coordinates stay unchanged.
 - **Camera Brands** maps every camera sharing the displayed name.
 - **Crop Factors** starts with the recorded camera. Choose the displayed
   name to target a shared label. Check the preview if another override
@@ -384,7 +410,7 @@ Four other categories have the same list, rule steps and full-screen editor.
   spelling after identification, for example `^Sigma$` to `SIGMA`. Lensfun
   suggestions still use the original maker. Unknown makers, assigned
   brands and deliberate unresolved decisions stay unchanged. Edit
-  snapshot decisions in **Lenses**.
+  lens decisions in **Lenses**.
 
 After a save, use **View changed** to clear search and isolate affected
 rows. **Last edit** shows the old and new values. **Undo** and **Redo**
@@ -394,7 +420,7 @@ replaces it, including a lens decision. Reloading, changing catalogs,
 importing a workspace or resetting rules clears this history.
 
 **Reset all cleanup rules** lists the categories it would restore to their
-defaults across every catalog in this workspace. The reset keeps snapshot
+defaults across every catalog in this workspace. The reset keeps saved
 lens decisions and custom lens specifications. It cannot be undone.
 See [cleanup safety](docs/cleanup-safety.md).
 
@@ -404,7 +430,7 @@ Open **Cleanup Rules → Lenses**. **Needs review** starts with the largest
 groups needing identification or specifications. If there are none, the
 panel opens **All groups**.
 
-- Choose **Review** to identify a lens in this snapshot. Compare evidence
+- Choose **Review** to identify a lens in this catalog. Compare evidence
   from the same body, inspect possible matches or search **All lenses**.
   Other mounts stay available for adapted lenses. Type your own model or
   assign just a brand if the reference is incomplete.
@@ -420,7 +446,7 @@ panel opens **All groups**.
   recorded focal lengths and apertures intact.
 - **Edit scope** limits the decision by body and inclusive dates. Check
   the item count before saving. **Already correct** keeps the reported
-  model immediately across the full report on that camera in this snapshot.
+  model immediately across the full report on that camera.
   **Apply match** previews a unique same-body model with its affected items.
   Choose **Save decision** to apply it.
 - **Skip for now** defers a group for this session. **Review skipped** opens
@@ -428,14 +454,18 @@ panel opens **All groups**.
   unknown brand.
   Use **Decisions** to edit, disable or delete a saved choice.
 - To change a spelling across catalogs, use **All groups → Rename**.
-  Select the name source to see how a snapshot decision can override
+  Select the name source to see how a lens decision can override
   a rule. **Lens rules** opens the global processing steps.
 
-A new export of a catalog may have a different fingerprint. Use **Reuse
-decisions** to review and copy selected choices into that snapshot. Export
-the workspace JSON to back up your decisions separately from the snapshot.
-See [lens identification](docs/analytics-semantics.md#lens-identification)
-for the evidence behind each match.
+### Reopening a catalog
+
+Import the updated `.lrcat` as usual. LRStat recognizes a catalog by a local hash of its Lightroom identifier. New photos pick up existing lens choices when their recorded camera, lens, body and dates match the saved scope. Renaming the file is fine. Copies that retain the same Lightroom identifier share decisions. Other cleanup rules and lens specifications already apply across the workspace.
+
+For an older workspace, open it and import your original `.lrcat` once. LRStat can link an earlier profile by an exact snapshot match or, on first identification, the same catalog filename and matching reports from at least two distinct camera serials. You can still use **Reuse decisions** for profiles with less evidence.
+
+Workspace saves and exports automatically combine recognized versions into one profile per catalog. LRStat keeps compatible choices and drops ambiguous assignments. Cleanup shows the last edit time for rules, decisions and specifications changed here. Older entries can be undated.
+
+Keep your workspace JSON alongside your snapshots. A downloaded `.lrstat` carries the catalog identifier when available, while your decisions stay in the workspace. With no catalog identifier, an exact snapshot can still reconnect to its own profile. Use **Reuse decisions** to review choices from a different or unrecognized catalog. See [lens identification](docs/analytics-semantics.md#lens-identification) for the evidence behind each match.
 
 ---
 

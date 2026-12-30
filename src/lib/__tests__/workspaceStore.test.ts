@@ -29,6 +29,21 @@ it('preserves a saved v5 Custom Board, including an empty board', () => {
   expect(parseWorkspaceImport(JSON.stringify(stored), createDefaultWorkspace())).toEqual(stored);
 });
 
+it('restores and imports an edit-year chart while keeping incompatible axes repairable', () => {
+  const stored = workspaceWithLegacyDashboard();
+  const [year, heatmap] = stored.dashboards[0].charts;
+  year.config = {
+    ...year.config, chartType: 'bar', xDim: 'edit_year', metric: 'total_edit_seconds', breakdownDim: 'none',
+  };
+  heatmap.config = { ...year.config, chartType: 'heatmap', xDim: 'year', yDim: 'edit_year' };
+  for (const workspace of [restoreWorkspace(stored), parseWorkspaceImport(JSON.stringify(stored), createDefaultWorkspace())]) {
+    const [restoredYear, restoredHeatmap] = workspace.dashboards[0].charts;
+    expect(restoredYear.config).toEqual(year.config);
+    expect(chartIssue(restoredYear.config)).toBeNull();
+    expect(chartIssue(restoredHeatmap.config)).toMatch('primary dimension');
+  }
+});
+
 it('round-trips saved selections with private labels, date sets and an antimeridian area', () => {
   const query = 'y=2019,2022-2024&cam.exclude=Camera%2C+Inc.&shoot=Home%2Bpark&bbox=-5,12,178,-176&none=lens';
   const filters = readSelectionFilters(query)!;
@@ -118,6 +133,18 @@ it('restores and imports each saved chart with its own reference line setting', 
   vi.stubGlobal('localStorage', { getItem: () => json });
   expect(loadWorkspace().dashboards[0].charts).toEqual(current.dashboards[0].charts);
   expect(parseWorkspaceImport(json, createDefaultWorkspace()).dashboards[0].charts).toEqual(current.dashboards[0].charts);
+});
+
+it('keeps invalid imported ISO range views available for chart validation', () => {
+  const current = createDefaultWorkspace();
+  const [card] = workspaceWithLegacyDashboard().dashboards[0].charts;
+  const range = { ...card.config, chartType: 'line', metric: 'iso_percentile_range', breakdownDim: 'none' } as const;
+  for (const config of [{ ...range, chartType: 'area' }, { ...range, breakdownDim: 'camera' }] as const) {
+    const json = JSON.stringify({ savedCharts: [{ ...card, config }] });
+    const [saved] = parseWorkspaceImport(json, current).dashboards[0].charts;
+    expect(saved.config.metric).toBe(range.metric);
+    expect(chartIssue(saved.config)).toMatch(/percentile range/);
+  }
 });
 
 it('keeps explicit Year limits in saved charts as the breakdown changes', () => {
@@ -325,6 +352,19 @@ it('restores and imports saved charts with separate primary category limits', ()
   vi.stubGlobal('localStorage', { getItem: () => json });
   expect(loadWorkspace().dashboards[0].charts).toEqual(current.dashboards[0].charts);
   expect(parseWorkspaceImport(json, createDefaultWorkspace()).dashboards[0].charts).toEqual(current.dashboards[0].charts);
+});
+
+it('keeps a saved capture date rank and limit when restoring or importing', () => {
+  const current = workspaceWithLegacyDashboard();
+  const [chart] = current.dashboards[0].charts;
+  chart.config = {
+    ...chart.config, chartType: 'hbar', xDim: 'capture_date', breakdownDim: 'none', metric: 'count',
+    sortOrder: 'metric_desc', topMode: 'count', topN: 7,
+  };
+  const json = JSON.stringify(current);
+  vi.stubGlobal('localStorage', { getItem: () => json });
+  expect(loadWorkspace().dashboards[0].charts[0].config).toEqual(chart.config);
+  expect(parseWorkspaceImport(json, createDefaultWorkspace()).dashboards[0].charts[0].config).toEqual(chart.config);
 });
 
 it.each([

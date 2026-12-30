@@ -18,6 +18,20 @@ export function sameDecision(a: LensDecision, b: LensDecision) {
     && !!a.unresolved === !!b.unresolved;
 }
 
+// Preserve the original edit time through profile renames and copies.
+// An explicit new choice, including a change of scope, gets this save's time.
+export function stampLensDecisions(
+  before: readonly LensDecision[], next: LensDecision[], updatedAt = new Date().toISOString(),
+) {
+  const prior = new Map(before.map(d => [d.id, d]));
+  return next.map(d => {
+    const existing = prior.get(d.id);
+    if (existing && sameDecision(existing, d)) return existing;
+    if (!existing && d.updatedAt) return d;
+    return { ...d, updatedAt };
+  });
+}
+
 export async function previewLensReuse(
   engine: Pick<DuckDbEngine, 'previewLensDecisions'>, source: LensProfile, target: LensProfile,
 ): Promise<LensReuseRow[]> {

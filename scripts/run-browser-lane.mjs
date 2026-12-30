@@ -31,6 +31,7 @@ export const lanes = [
     'test-ingestion.mjs',
     'test-selection-comparison.mjs',
     'test-storage.mjs',
+    'test-chart-toolbar.mjs',
   ],
 ];
 

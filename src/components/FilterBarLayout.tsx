@@ -1,7 +1,8 @@
 import { Component, createRef, useLayoutEffect, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { MEDIA_NOUNS } from '../lib/metricPresentation';
+import type { filterSearchShortcuts } from '../lib/filterSearchShortcuts';
 import type { MediaFilter } from '../types/photo';
-import { Bookmark, ChevronDown, Columns2, Pin } from 'lucide-react';
+import { Bookmark, ChevronDown, Columns2, Pin, Search } from 'lucide-react';
 import { GlobalFilterIcon } from './GlobalFilterIcon';
 import { FilterControlsContext, ResetArrowIcon } from './SearchableFilterDropdown';
 
@@ -10,9 +11,10 @@ export interface FilterSelection {
   label: string;
 }
 
-export type FilterSelectionDialogKind = 'saved' | 'compare';
+export type FilterSelectionDialogKind = 'search' | 'saved' | 'compare';
 
 interface FilterBarLayoutProps {
+  shortcuts: ReturnType<typeof filterSearchShortcuts>;
   selections: FilterSelection[];
   media: MediaFilter;
   counts: { matching: number; eligible: number } | 'pending' | 'failed';
@@ -33,6 +35,7 @@ function FilterSummaryValues({ selections }: { selections: FilterSelection[] }) 
   const [kept, setKept] = useState(selections.length);
   const hidden = Math.max(0, selections.length - kept);
   const description = selections.map(selection => selection.label).join(FILTER_GROUP_SEPARATOR);
+  const pickerKey = selections.map(selection => selection.icon).join('/');
   useLayoutEffect(() => {
     const row = container.current;
     if (!row || !marker.current) return;
@@ -48,10 +51,13 @@ function FilterSummaryValues({ selections }: { selections: FilterSelection[] }) 
     };
     const observer = new ResizeObserver(measure);
     observer.observe(row);
+    observer.observe(indicator);
     for (const item of items) observer.observe(item);
     measure();
     return () => observer.disconnect();
-  }, [selections]);
+    // The keyed nodes persist when labels change. Their resize entries cover
+    // new text and fonts without reattaching the observer on every render.
+  }, [pickerKey]);
   return (
     <span ref={container} className="filter-summary-values" title={description}>
       {selections.map(({ icon, label }, index) => (
@@ -83,8 +89,10 @@ function FilterResult({ counts, media }: Pick<FilterBarLayoutProps, 'counts' | '
     : percent.format(share);
   return (
     <>
-      <strong>{matching.toLocaleString()}</strong> of {eligible.toLocaleString()} {unit}
-      {percentage && <span> ({percentage})</span>}
+      <strong>{matching.toLocaleString()}</strong>
+      <span className="filter-summary-eligible"> of {eligible.toLocaleString()}</span>
+      <span className="filter-summary-unit"> {unit}</span>
+      {percentage && <span className="filter-summary-percent"> ({percentage})</span>}
     </>
   );
 }
@@ -92,6 +100,7 @@ function FilterResult({ counts, media }: Pick<FilterBarLayoutProps, 'counts' | '
 interface LayoutSnapshot {
   fields: Map<HTMLElement, { x: number; y: number }>;
   focused: Element | null;
+  inlineEditorHeight?: number;
   returningMarker?: number;
 }
 
@@ -102,7 +111,7 @@ interface FilterBarLayoutState {
   pinned: boolean;
   docked: { inlineHeight: number } | null;
   dockExpansion: 'hover' | 'explicit' | null;
-  animateDock: boolean;
+  animateLayout: boolean;
 }
 
 const PHONE_FILTER_QUERY = '(max-width: 760px)';
@@ -145,21 +154,25 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
     pinned: true,
     docked: null,
     dockExpansion: null,
-    animateDock: false,
+    animateLayout: false,
   };
 
   private readonly bar = createRef<HTMLElement>();
   private readonly controls = createRef<HTMLDivElement>();
+  private readonly editorSlot = createRef<HTMLDivElement>();
   private readonly disclosure = createRef<HTMLButtonElement>();
   private readonly pinMarker = createRef<HTMLSpanElement>();
   private pinObserver?: IntersectionObserver;
+  private inlineEditorAnimation?: Animation;
   private hoverTimer?: number;
+  private hoverSuppressed = false;
 
   componentDidMount() {
     this.observePinMarker();
     document.addEventListener('pointerdown', this.dismissOnOutsideInteraction);
     document.addEventListener('focusin', this.dismissOnOutsideInteraction);
     document.addEventListener('keydown', this.dismissOnEscape);
+    document.addEventListener('keydown', this.openSearchOnShortcut);
     this.phoneMedia?.addEventListener('change', this.handlePhoneMediaChange);
     if (this.phoneMedia && this.phoneMedia.matches !== this.state.isPhone) {
       this.handlePhoneMediaChange(this.phoneMedia);
@@ -170,9 +183,11 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
     document.removeEventListener('pointerdown', this.dismissOnOutsideInteraction);
     document.removeEventListener('focusin', this.dismissOnOutsideInteraction);
     document.removeEventListener('keydown', this.dismissOnEscape);
+    document.removeEventListener('keydown', this.openSearchOnShortcut);
     window.clearTimeout(this.hoverTimer);
     this.pinObserver?.disconnect();
     this.phoneMedia?.removeEventListener('change', this.handlePhoneMediaChange);
+    this.inlineEditorAnimation?.cancel();
   }
 
   // The picker is portalled outside the bar. Follow the trigger's ownership
@@ -188,7 +203,7 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
       this.pinObserver?.disconnect();
       window.clearTimeout(this.hoverTimer);
       const keyboardUnpin = detail === 0 && !!this.state.docked;
-      this.setState({ pinned: false, docked: null, dockExpansion: null, animateDock: false }, () => {
+      this.setState({ pinned: false, docked: null, dockExpansion: null, animateLayout: false }, () => {
         const bar = this.bar.current;
         if (keyboardUnpin && bar && document.activeElement === pin && pin.getBoundingClientRect().top < 0) {
           focusVisibleContent(bar);
@@ -209,6 +224,7 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
       const docked = entry.boundingClientRect.bottom < 0;
       if (this.state.pinned && docked !== !!this.state.docked) {
         window.clearTimeout(this.hoverTimer);
+        this.hoverSuppressed = false;
         // Reserve the original space until the panel returns inline. If
         // the grid changes height, closing it must not move the chart.
         const inlineHeight = docked ? this.bar.current?.getBoundingClientRect().height ?? 0 : 0;
@@ -216,7 +232,7 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
         this.setState(state => ({
           docked: docked ? { inlineHeight } : null,
           dockExpansion: null,
-          animateDock: false,
+          animateLayout: false,
           phoneExpanded: state.phoneExpanded || (state.isPhone && editing),
           desktopExpanded: state.desktopExpanded || (!state.isPhone && editing),
         }));
@@ -232,29 +248,32 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
       isPhone: matches,
       phoneExpanded: state.phoneExpanded || (matches && editing),
       desktopExpanded: state.desktopExpanded || (!matches && editing),
+      animateLayout: false,
     }));
   };
 
-  private readonly toggleExpanded = () => {
+  private readonly toggleExpanded = ({ currentTarget }: MouseEvent<HTMLButtonElement>) => {
     if (this.state.docked) {
-      this.setDockExpansion(this.state.dockExpansion ? null : 'explicit');
+      const closing = this.state.dockExpansion !== null;
+      this.hoverSuppressed = closing && !!currentTarget.closest('.filter-surface')?.matches(':hover');
+      this.setDockExpansion(closing ? null : 'explicit', true);
       return;
     }
     if (this.state.isPhone) {
-      this.setState(state => ({ phoneExpanded: !state.phoneExpanded }));
+      this.setState(state => ({ phoneExpanded: !state.phoneExpanded, animateLayout: true }));
     } else {
-      this.setState(state => ({ desktopExpanded: !state.desktopExpanded }));
+      this.setState(state => ({ desktopExpanded: !state.desktopExpanded, animateLayout: true }));
     }
   };
 
-  private setDockExpansion(dockExpansion: FilterBarLayoutState['dockExpansion'], animateDock = false) {
+  private setDockExpansion(dockExpansion: FilterBarLayoutState['dockExpansion'], animateLayout = false) {
     window.clearTimeout(this.hoverTimer);
-    this.setState({ dockExpansion, animateDock });
+    this.setState({ dockExpansion, animateLayout });
   }
 
   private canRevealOnHover() {
     const { docked, dockExpansion, isPhone, phoneExpanded, desktopExpanded } = this.state;
-    return docked && !dockExpansion && (isPhone ? phoneExpanded : desktopExpanded) &&
+    return docked && !dockExpansion && !this.hoverSuppressed && (isPhone ? phoneExpanded : desktopExpanded) &&
       !this.disclosure.current?.matches(':hover');
   }
 
@@ -274,6 +293,7 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
 
   private readonly endHover = () => {
     window.clearTimeout(this.hoverTimer);
+    this.hoverSuppressed = false;
     // A picker lives outside the bar. Crossing the gap to it must not
     // dismiss a draft, even when the pointer briefly passes over a chart.
     if (this.state.dockExpansion === 'hover' && !this.openPicker()) {
@@ -300,6 +320,21 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
       !this.state.dockExpansion || this.openPicker() || document.querySelector('dialog:modal')) return;
     event.preventDefault();
     this.setDockExpansion(null);
+  };
+
+  private readonly openSearchOnShortcut = (event: KeyboardEvent) => {
+    if (event.defaultPrevented || event.repeat || event.isComposing || !this.props.shortcuts.matches(event)) return;
+    const target = event.target;
+    if ((target instanceof HTMLElement && target.isContentEditable) ||
+      (target instanceof Element && target.closest(
+        'input, select, textarea, [role="textbox"], [role="searchbox"], [role="combobox"]'
+      ))) return;
+    if (this.props.activeSelectionDialog || this.bar.current?.closest('[inert]') ||
+      document.fullscreenElement || document.querySelector(
+      'dialog[open], [aria-modal="true"], .sfd-popover:not([hidden]), .sfd-sheet-backdrop, .header-menu, .chart-popup'
+    )) return;
+    event.preventDefault();
+    this.openSelectionDialog('search');
   };
 
   private readonly handleEditorFocus = () => {
@@ -342,15 +377,42 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
     const returningMarker = previousState.docked && !this.state.docked && this.state.pinned && window.scrollY > 0
       ? this.pinMarker.current?.getBoundingClientRect().bottom
       : undefined;
-    return { fields: animate ? this.fieldPositions() : new Map(), focused, returningMarker };
+    const resizingPhoneEditor = animate && this.state.animateLayout &&
+      previousState.phoneExpanded !== this.state.phoneExpanded;
+    return {
+      fields: animate ? this.fieldPositions() : new Map(),
+      focused,
+      inlineEditorHeight: resizingPhoneEditor ? this.editorSlot.current?.getBoundingClientRect().height : undefined,
+      returningMarker,
+    };
   }
 
   componentDidUpdate(
     previousProps: FilterBarLayoutProps,
-    _state: FilterBarLayoutState,
+    previousState: FilterBarLayoutState,
     snapshot: LayoutSnapshot
   ) {
-    const { fields: before, focused, returningMarker } = snapshot;
+    const { fields: before, focused, inlineEditorHeight, returningMarker } = snapshot;
+    if (inlineEditorHeight !== undefined || this.state.docked || previousState.isPhone !== this.state.isPhone) {
+      this.inlineEditorAnimation?.cancel();
+      this.inlineEditorAnimation = undefined;
+    }
+    const slot = this.editorSlot.current;
+    if (slot && inlineEditorHeight !== undefined) {
+      // A compact phone grid keeps its applied groups. Animate between its
+      // measured heights while the fields move to their new positions.
+      const height = slot.getBoundingClientRect().height;
+      if (height !== inlineEditorHeight) {
+        const style = getComputedStyle(slot);
+        this.inlineEditorAnimation = slot.animate([
+          { blockSize: `${inlineEditorHeight}px`, overflow: 'clip' },
+          { blockSize: `${height}px`, overflow: 'clip' },
+        ], {
+          duration: Number(style.getPropertyValue('--filter-slide-duration')),
+          easing: style.getPropertyValue('--filter-slide-easing').trim(),
+        });
+      }
+    }
     // Only on the scroll back into the page. A changed row count can
     // otherwise move the marker above the viewport and pin the bar again.
     if (returningMarker !== undefined && this.pinMarker.current) {
@@ -363,8 +425,15 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
     // Some touch browsers leave focus on the body when a dialog closes.
     const closedDialog = previousProps.activeSelectionDialog;
     if (closedDialog && !this.props.activeSelectionDialog && document.activeElement === document.body) {
-      this.bar.current?.querySelector<HTMLElement>(`[data-selection-dialog='${closedDialog}']`)
-        ?.focus({ preventScroll: true });
+      const bar = this.bar.current;
+      const trigger = bar?.querySelector<HTMLElement>(`[data-selection-dialog='${closedDialog}']`);
+      const bounds = trigger?.getBoundingClientRect();
+      // A shortcut can start from the page body with the bar unpinned and offscreen.
+      if (closedDialog === 'search' && bar && bounds && (bounds.top < 0 || bounds.bottom > innerHeight)) {
+        focusVisibleContent(bar);
+      } else {
+        trigger?.focus({ preventScroll: true });
+      }
     }
     if (focused && isHidden(focused)) {
       requestAnimationFrame(() => {
@@ -409,7 +478,7 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
 
   render() {
     const { selections, counts, media, controlsId, onReset, children, extras } = this.props;
-    const { isPhone, phoneExpanded, desktopExpanded, pinned, docked, dockExpansion, animateDock } = this.state;
+    const { isPhone, phoneExpanded, desktopExpanded, pinned, docked, dockExpansion, animateLayout } = this.state;
     const expanded = isPhone ? phoneExpanded : desktopExpanded;
     const mode = expanded ? 'expanded' : isPhone ? 'compact' : 'collapsed';
     const showGrid = docked ? dockExpansion !== null : expanded;
@@ -432,7 +501,7 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
           className="filter-surface"
           data-docked={!!docked}
           data-open={dockExpansion !== null}
-          data-animate={animateDock}
+          data-animate={animateLayout}
           onPointerOver={this.revealOnHover}
           onPointerLeave={this.endHover}
         >
@@ -457,6 +526,13 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
               <FilterResult counts={counts} media={media} />
             </span>
             <div className="filter-bar-actions">
+              <button type="button" className="filter-selection-btn"
+                data-selection-dialog="search" aria-label="Search filters" aria-haspopup="dialog"
+                aria-keyshortcuts={this.props.shortcuts.aria}
+                title={this.props.shortcuts.title} onClick={() => this.openSelectionDialog('search')}>
+                <Search size={16} aria-hidden="true" />
+                <span>Search</span>
+              </button>
               <button type="button" className="filter-selection-btn"
                 data-selection-dialog="saved" aria-label="Saved filters" aria-haspopup="dialog"
                 title="Saved filters" onClick={() => this.openSelectionDialog('saved')}>
@@ -506,7 +582,7 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
               </button>
             </div>
           </div>
-          <div className="filter-editor-slot">
+          <div ref={this.editorSlot} className="filter-editor-slot">
             <div
               ref={this.controls}
               className="filter-editor"
@@ -519,7 +595,8 @@ export class FilterBarLayout extends Component<FilterBarLayoutProps, FilterBarLa
                 }
               }}
             >
-              <div id={controlsId} className="filter-controls" data-mode={docked ? 'expanded' : mode}>
+              <div id={controlsId} className="filter-controls" data-mode={docked ? 'expanded' : mode}
+                inert={!docked && mode === 'collapsed'}>
                 <FilterControlsContext.Provider value={{
                   fallbackFocus: this.disclosure, controlLocation, countsReady: typeof counts === 'object',
                 }}>

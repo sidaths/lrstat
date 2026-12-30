@@ -161,7 +161,8 @@ export function resolveLenses(
     const base = identify(context, rules);
     const choice = context.decisionId ? byId.get(context.decisionId) : undefined;
     if (context.decisionId && !choice) throw new Error('Lens decisions changed. Refresh the review.');
-    return { ...(choice ? assign(base, choice, rules) : base), choice };
+    const beforeDecision = choice && { model: base.model, brand: base.brand };
+    return { ...(choice ? assign(base, choice, rules) : base), choice, beforeDecision };
   });
 }
 

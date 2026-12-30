@@ -7,7 +7,7 @@ import {
 } from 'lucide-react';
 import {
   copiedDashboardName, createDashboard, createDashboardId, createDashboardNavigation, DASHBOARD_NAME_LENGTH,
-  DEFAULT_DASHBOARD_ICON, isBuiltInDashboardName, isDashboardName, type DashboardAction,
+  DEFAULT_DASHBOARD_ICON, dashboardNameError, type DashboardAction,
 } from '../lib/dashboards';
 import { createTemplateCards, DASHBOARD_TEMPLATES } from '../lib/dashboardTemplates';
 import type { DashboardPage } from '../lib/dashboardRoutes';
@@ -17,7 +17,7 @@ import { DashboardActionDialog } from './DashboardDestination';
 import { DASHBOARD_ICONS, DashboardIcon } from './DashboardIcon';
 import { DashboardSelect } from './DashboardSelect';
 import { FilterSelectionModal } from './FilterSelectionModal';
-import { useDashboardReorder } from './useDashboardReorder';
+import { useListReorder } from './useListReorder';
 import './DashboardManager.css';
 
 interface Props {
@@ -172,7 +172,7 @@ export function DashboardManager({ pages, dashboards, navigation, onUpdate, onOp
   const [name, setName] = useState('');
   const [icon, setIcon] = useState<string>(DEFAULT_DASHBOARD_ICON);
   const [deleting, setDeleting] = useState<Dashboard | null>(null);
-  const [status, setStatus] = useState<{ message: string; error?: boolean; announceOnly?: boolean }>();
+  const [status, setStatus] = useState<{ message: string; error?: boolean; announceOnly?: boolean; previousHome?: string }>();
   const pending = useRef(false);
   const [busy, setBusy] = useState(false);
   const template = editor?.type === 'create' && DASHBOARD_TEMPLATES.find(item => item.id === editor.templateId);
@@ -197,7 +197,11 @@ export function DashboardManager({ pages, dashboards, navigation, onUpdate, onOp
     setStatus(action.type === 'delete' ? { message: `Deleting “${action.expected?.name ?? 'dashboard'}”…` } : undefined);
     try {
       const saved = await onUpdate(action, error => setStatus({ message: error, error: true }));
-      if (saved) setStatus({ message, announceOnly });
+      if (saved) {
+        const previousHome = action.type === 'visibility' && action.hidden && action.boardId === navigation.home
+          ? navigation.home : undefined;
+        setStatus({ message, announceOnly, previousHome });
+      }
       return saved;
     } finally {
       pending.current = false;
@@ -228,7 +232,7 @@ export function DashboardManager({ pages, dashboards, navigation, onUpdate, onOp
 
   async function saveEditor() {
     const title = name.trim();
-    if (!editor || !isDashboardName(title) || builtInName || pending.current) return;
+    if (!editor || nameError || pending.current) return;
     if (editor.type === 'edit') {
       const { board } = editor;
       if (await save({ type: 'edit', boardId: board.id, name: title, icon, expected: board }, `Updated ${title}.`)) {
@@ -252,14 +256,17 @@ export function DashboardManager({ pages, dashboards, navigation, onUpdate, onOp
     if (page) void save(move, `Moved ${page.title}.`);
   }
 
-  const startReorder = useDashboardReorder({
+  const startReorder = useListReorder({
     list,
     dialog,
+    rowSurface: '.dashboard-manager-page',
     isBusy: () => pending.current,
-    onMove: async (move, position, total) => {
-      const page = pages.find(item => item.id === move.boardId);
-      if (!page) return false;
-      const saved = await save(move, `Moved ${page.title} to position ${position} of ${total}.`, true).catch(() => false);
+    onMove: async (from, to) => {
+      const page = pages[from];
+      const move: Move = {
+        type: 'move', boardId: page.id, relativeTo: pages[to].id, position: to > from ? 'after' : 'before',
+      };
+      const saved = await save(move, `Moved ${page.title} to position ${to + 1} of ${pages.length}.`, true).catch(() => false);
       if (!saved) setStatus(current => current ?? { message: 'Couldn’t reorder dashboards. Try again.', error: true });
       return saved;
     },
@@ -268,12 +275,13 @@ export function DashboardManager({ pages, dashboards, navigation, onUpdate, onOp
   const gripTitle = busy ? 'Wait for the current change to save'
     : gripDisabled ? 'Add another dashboard to reorder' : 'Drag to reorder';
 
-  const builtInName = name.trim() !== (editor?.type === 'edit' ? editor.board.name : undefined) && isBuiltInDashboardName(name);
+  const nameError = dashboardNameError(name, dashboards, editor?.type === 'edit' ? editor.board.id : undefined);
+  const displayNameError = name.length > 0 ? nameError : undefined;
   const actionLabel = firstChart ? 'Create dashboard and save chart' : editor?.type === 'create' ? 'Create dashboard' : 'Save changes';
   const visibleActionLabel = firstChart ? 'Create & save' : actionLabel;
   const shortActionLabel = !firstChart && editor?.type === 'create' ? 'Create' : 'Save';
   const fields = (
-    <form className="dashboard-manager-form" onSubmit={event => { event.preventDefault(); void saveEditor(); }}>
+    <form className="dashboard-manager-form" data-reorder-detail onSubmit={event => { event.preventDefault(); void saveEditor(); }}>
       {editor?.type === 'create' && !firstChart && (
         <div className="form-group dashboard-template-field">
           <label htmlFor={formId + '-template'}>Start from</label>
@@ -292,9 +300,9 @@ export function DashboardManager({ pages, dashboards, navigation, onUpdate, onOp
             <label htmlFor={formId + '-name'}>Dashboard name</label>
             <input ref={nameInput} id={formId + '-name'} type="text" required maxLength={DASHBOARD_NAME_LENGTH}
               value={name} disabled={busy} onChange={event => setName(event.target.value)}
-              aria-invalid={builtInName || undefined} aria-describedby={builtInName ? formId + '-name-error' : undefined} />
-            {builtInName && (
-              <small role="alert" id={formId + '-name-error'}>A built-in dashboard uses this name.</small>
+              aria-invalid={Boolean(displayNameError) || undefined} aria-describedby={displayNameError ? formId + '-name-error' : undefined} />
+            {displayNameError && (
+              <small role="alert" id={formId + '-name-error'}>{displayNameError}</small>
             )}
           </div>
         </div>
@@ -302,7 +310,7 @@ export function DashboardManager({ pages, dashboards, navigation, onUpdate, onOp
           <button type="button" className="btn btn-sm" onClick={firstChart ? onClose : closeEditor} disabled={busy}>
             Cancel
           </button>
-          <button type="submit" className="btn btn-primary btn-sm" disabled={!isDashboardName(name.trim()) || builtInName || busy}
+          <button type="submit" className="btn btn-primary btn-sm" disabled={Boolean(nameError) || busy}
             aria-label={actionLabel}>
             <span className="dashboard-editor-action-label">{visibleActionLabel}</span>
             <span className="dashboard-editor-action-short">{shortActionLabel}</span>
@@ -311,9 +319,11 @@ export function DashboardManager({ pages, dashboards, navigation, onUpdate, onOp
       </div>
     </form>
   );
+  const newHome = status?.previousHome && status.previousHome !== navigation.home
+    ? pages.find(page => page.id === navigation.home)?.title : undefined;
   const feedback = (
     <p className={!status || status.announceOnly ? 'visually-hidden' : 'dashboard-manager-status'}
-      role={status?.error ? 'alert' : 'status'}>{status?.message}</p>
+      role={status?.error ? 'alert' : 'status'}>{status?.message}{newHome && ` ${newHome} is Home.`}</p>
   );
 
   if (firstChart) {
@@ -341,7 +351,7 @@ export function DashboardManager({ pages, dashboards, navigation, onUpdate, onOp
         </button>
       </div>
       {editor?.type === 'create' && fields}
-      <ol className="dashboard-manager-list" ref={list} onPointerDown={startReorder}>
+      <ol className="dashboard-manager-list list-reorder" ref={list} onPointerDown={startReorder}>
         {pages.map((page, index) => {
           const { id, title, board } = page;
           const hidden = navigation.hidden.includes(id);
@@ -350,7 +360,7 @@ export function DashboardManager({ pages, dashboards, navigation, onUpdate, onOp
           return (
             <li key={id} className="dashboard-manager-row" data-dashboard-page={id}>
               <button type="button" className="btn btn-ghost dashboard-manager-grip"
-                aria-label={`Drag ${title} to reorder`} title={gripTitle} tabIndex={-1} disabled={gripDisabled}>
+                aria-label={`Drag ${title} to reorder`} title={gripTitle} tabIndex={-1} disabled={gripDisabled} data-reorder-grip>
                 <GripVertical size={16} aria-hidden="true" />
               </button>
               <button type="button" className="dashboard-manager-page" disabled={busy} onClick={() => onOpenDashboard(id)} title={`Open ${title}`}>
@@ -403,7 +413,7 @@ export function DashboardManager({ pages, dashboards, navigation, onUpdate, onOp
               </div>
               {editor?.type === 'edit' && editor.board.id === id && fields}
               {deleting?.id === id && (
-                <div className="dashboard-manager-confirm">
+                <div className="dashboard-manager-confirm" data-reorder-detail>
                   <p>Delete “{deleting.name}” and its {deleting.charts.length === 1 ? 'chart' : 'charts'}?</p>
                   <div className="dashboard-manager-form-actions">
                     <button type="button" className="btn btn-sm" disabled={busy} onClick={() => setDeleting(null)}>Cancel</button>

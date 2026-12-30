@@ -15,7 +15,8 @@ import { SAVED_MASK_TYPES } from '../src/lib/savedMaskTypes';
 import { formatBytes } from '../src/lib/snapshotMeta';
 import { SHOWCASE_CLUSTERS, SHOWCASE_DEVELOP, SHOWCASE_QUERIES } from '../src/lib/showcaseQueries';
 import { createPhotoArrowAccumulator } from '../src/workers/photoArrow';
-import { createDevelopHistoryAccumulator, emptyDevelopHistory } from '../src/workers/developHistory';
+import { emptyDevelopHistory } from '../src/workers/developHistory';
+import { generateSampleWorkflows, SAMPLE_SCAN_TIME } from './sample-workflows.mjs';
 import { emptyXmp } from '../src/workers/photoSchema';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -333,44 +334,21 @@ function generateSavedInventory(row, rand) {
   return saved;
 }
 
-function generateDevelopHistory(rows) {
-  const history = createDevelopHistoryAccumulator();
-  const events = [];
-  const epoch = Date.UTC(2001, 0, 1);
-  for (const row of rows) {
-    if (row.is_video) continue;
-    // This synthetic catalog uses UTC throughout. Keep its activity close
-    // to each capture, with some repeat exports before the last one.
-    const captured = (Date.parse(row.capture_time + 'Z') - epoch) / 1000;
-    const exported = row.last_export_time ? (Date.parse(row.last_export_time) - epoch) / 1000 : null;
-    const add = (time, name) => events.push({ image: row.id, time, name });
-    if (exported !== null) {
-      if (row.id % 3 === 0 && exported - captured >= 172800) add(exported - 86400, 'Export');
-      add(exported, 'Export');
-    }
-    if (row.id % 19 === 0) continue;
-    const start = captured + (exported === null ? (row.id % 48) * 3600 : (exported - captured) / 3);
-    add(start, 'Import');
-    if (!row.is_edited) continue;
-    add(start + 120, 'Exposure');
-    add(start + 121 + row.id % 140, 'Contrast');
-    if (row.is_cropped) add(start + 283, 'Crop Rectangle');
-    if (row.has_masks) add(start + 422, 'Update Exposure Adjustment');
-    if (row.has_heal) add(start + 430, 'Add Heal');
-    if (row.id % 5 === 0) add(start + 439, 'Auto Settings');
-  }
-  events.sort((a, b) => a.time - b.time);
-  for (const { image, time, name } of events) history.append(image, time, name);
-  // A later synthetic sync run applies two recorded actions in groups. It
-  // leaves the existing sample population and seeded random draws intact.
-  const syncTime = events.at(-1).time + 60;
-  for (let start = 0; start < rows.length; start += 50) {
-    const group = rows.slice(start, start + 50).filter(row => !row.is_video && row.id % 5 === 0);
-    for (const row of group) history.append(row.id, syncTime + start, 'Paste Settings');
-    for (const row of group) history.append(row.id, syncTime + start + 1, 'Sharpening Amount');
-  }
-  history.finish();
-  return history;
+const ENHANCEABLE_RAW_FORMATS = new Set(['ARW', 'CR2', 'NEF', 'RAF', 'DNG']);
+
+function populateSavedFeatures(row, rand) {
+  if (!row.is_edited) return;
+  // Some adjustments survive as saved settings after the history was removed
+  // or came from a preset. Keep these separate from dated tool actions.
+  row.has_clone = rand() < (row.year < 2023 ? 0.055 : 0.030);
+  row.has_content_aware_remove = row.year >= 2023 && rand() < 0.075;
+  row.has_retouch ||= row.has_clone || row.has_content_aware_remove;
+
+  if (row.is_ai_denoise || row.is_hdr_merge || row.is_pano || !ENHANCEABLE_RAW_FORMATS.has(row.file_format)) return;
+  const enhance = rand();
+  row.is_raw_details = row.year >= 2021 && row.iso <= 1600 && enhance < 0.06;
+  row.is_super_res = row.year >= 2022 && !row.is_raw_details
+    && (row.is_cropped || row.pick === 1) && enhance < 0.13;
 }
 
 async function main() {
@@ -391,7 +369,7 @@ async function main() {
   }
 
   const rand = mulberry32(20261213);
-  // Keep the established sequence of shots stable when adding metadata.
+  // Keep file metadata draws independent of capture and workflow generation.
   const fileRandom = mulberry32(20261222);
   const lastOriginal = new Map();
   const rows = [];
@@ -489,7 +467,6 @@ async function main() {
       const bytesPerPixel = cam.fileFormat === 'HEIC' ? 0.3 : 1.1;
       const sizeEstimate = isVideo ? 250_000_000 : w * h * bytesPerPixel;
       const fileSize = fileRandom() < 0.08 ? null : BigInt(Math.round(sizeEstimate * (0.8 + 0.4 * fileRandom())));
-      const exported = !isVideo && (pick === 1 || (isEdited && fileRandom() < 0.15));
       const row = {
         id,
         capture_time: captureTime,
@@ -529,10 +506,8 @@ async function main() {
         file_extension: isVideo ? 'MP4' : cam.fileFormat,
         source_file_id: original ? original.source_file_id : BigInt(id),
         file_size_bytes: original ? original.file_size_bytes : fileSize,
-        last_export_time: exported
-          ? new Date(Date.parse(captureTime + 'Z') + Math.floor(fileRandom() * 14 * 86400000)).toISOString()
-          : null,
-        is_virtual_copy: isVirtualCopy,
+        last_export_time: null,
+        is_virtual_copy: original !== undefined,
         is_video: isVideo,
         video_duration: isVideo ? Number((5 + rand() * 45).toFixed(1)) : null,
         width: w,
@@ -572,15 +547,16 @@ async function main() {
         keywords,
         collections,
       };
-      if (!isVideo && !isVirtualCopy) lastOriginal.set(cam.camera_raw, row);
+      if (!isVideo && !original) lastOriginal.set(cam.camera_raw, row);
       rows.push(row);
     }
   }
 
   const encoder = createPhotoArrowAccumulator();
-  const history = generateDevelopHistory(rows);
+  const history = generateSampleWorkflows(rows, mulberry32(20261230), mulberry32(20261228));
   const captureRandom = mulberry32(20261223);
   const inventoryRandom = mulberry32(20261224);
+  const savedFeaturesRandom = mulberry32(20261231);
   const captureBySource = new Map();
   for (const row of rows) {
     const fields = row.is_video ? emptyDevelopHistory : history.forPhoto(row.id);
@@ -590,6 +566,7 @@ async function main() {
       capture = generateCaptureSettings(row, captureRandom);
       captureBySource.set(row.source_file_id, capture);
     }
+    populateSavedFeatures(row, savedFeaturesRandom);
     encoder.append({ ...row, ...fields, ...capture, ...generateSavedInventory(row, inventoryRandom) });
   }
   const ipcBytes = encoder.finish();
@@ -602,7 +579,7 @@ async function main() {
     schemaVersion: 2,
     sourceFileName: 'LRStat-Sample-Catalog.lrcat',
     sourceFileSizeBytes: 248_500_000,
-    ingestedAt: '2026-12-13T12:00:00.000Z',
+    ingestedAt: SAMPLE_SCAN_TIME,
     scanDurationMs: 1420,
     bytesReadFromDisk: 18_400_000,
     withGpsCount,

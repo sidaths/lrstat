@@ -1,4 +1,5 @@
 import type { AliasRule, CleanupRules, FieldCleanupRules, RegexRule } from '../types/photo';
+import { isCleanupTimestamp, sameRuleValues } from './cleanupTimestamps';
 import { IPHONE_MODEL_ALIASES } from './iphoneModelAliases';
 
 /** Starting rules for normalizing camera, lens, brand and location metadata. */
@@ -88,35 +89,23 @@ export function createDefaultCleanupRules(): CleanupRules {
   };
 }
 
+function restoreRule<T extends AliasRule | RegexRule>(rule: T): T {
+  const copy = { ...rule };
+  // A damaged date in browser storage should not discard a usable rule.
+  if (!isCleanupTimestamp(copy.updatedAt)) delete copy.updatedAt;
+  return copy;
+}
+
 function mergeFieldRules(
   existing: Partial<FieldCleanupRules> | undefined,
   defaults: FieldCleanupRules
 ): FieldCleanupRules {
-  if (!existing) {
-    return {
-      regexes: defaults.regexes.map((r) => ({ ...r })),
-      aliases: defaults.aliases.map((a) => ({ ...a })),
-      ...(defaults.postRegexes
-        ? { postRegexes: defaults.postRegexes.map((r) => ({ ...r })) }
-        : {}),
-    };
-  }
-  const hasPost =
-    Array.isArray(existing.postRegexes) || Array.isArray(defaults.postRegexes);
+  if (!existing) return defaults;
+  const postRegexes = Array.isArray(existing.postRegexes) ? existing.postRegexes.map(restoreRule) : defaults.postRegexes;
   return {
-    regexes: Array.isArray(existing.regexes)
-      ? existing.regexes.map((r) => ({ ...r }))
-      : defaults.regexes.map((r) => ({ ...r })),
-    aliases: Array.isArray(existing.aliases)
-      ? existing.aliases.map((a) => ({ ...a }))
-      : defaults.aliases.map((a) => ({ ...a })),
-    ...(hasPost
-      ? {
-          postRegexes: Array.isArray(existing.postRegexes)
-            ? existing.postRegexes.map((r) => ({ ...r }))
-            : (defaults.postRegexes ?? []).map((r) => ({ ...r })),
-        }
-      : {}),
+    regexes: Array.isArray(existing.regexes) ? existing.regexes.map(restoreRule) : defaults.regexes,
+    aliases: Array.isArray(existing.aliases) ? existing.aliases.map(restoreRule) : defaults.aliases,
+    ...(postRegexes ? { postRegexes } : {}),
   };
 }
 
@@ -295,37 +284,16 @@ const CLEANUP_RULE_FIELDS = [
   'cropFactor',
 ] as const satisfies readonly (keyof CleanupRules)[];
 
-function regexListsEqual(
-  a: readonly RegexRule[] | undefined,
-  b: readonly RegexRule[] | undefined
+function ruleListsEqual(
+  a: readonly (AliasRule | RegexRule)[] | undefined,
+  b: readonly (AliasRule | RegexRule)[] | undefined
 ): boolean {
   const left = a ?? [];
   const right = b ?? [];
-  if (left.length !== right.length) return false;
-  return left.every(
-    (item, idx) =>
-      item.pattern === right[idx].pattern &&
-      item.replacement === right[idx].replacement &&
-      item.enabled === right[idx].enabled
-  );
+  return left.length === right.length && left.every((item, idx) => sameRuleValues(item, right[idx]));
 }
 
-function aliasListsEqual(
-  a: readonly AliasRule[] | undefined,
-  b: readonly AliasRule[] | undefined
-): boolean {
-  const left = a ?? [];
-  const right = b ?? [];
-  if (left.length !== right.length) return false;
-  return left.every(
-    (item, idx) =>
-      item.from === right[idx].from &&
-      item.to === right[idx].to &&
-      item.enabled === right[idx].enabled
-  );
-}
-
-/** Reset affects rule entries and enabled states. Ignore IDs and absent empty lists. */
+/** Reset affects rule entries and enabled states. Ignore IDs, timestamps and absent empty lists. */
 export function modifiedCleanupFields(rules: CleanupRules) {
   const defaults = createDefaultCleanupRules();
   return CLEANUP_RULE_FIELDS.filter((field) => {
@@ -333,9 +301,9 @@ export function modifiedCleanupFields(rules: CleanupRules) {
     const baseline = defaults[field];
     if (!current) return true;
     return (
-      !regexListsEqual(current.regexes, baseline.regexes) ||
-      !aliasListsEqual(current.aliases, baseline.aliases) ||
-      !regexListsEqual(current.postRegexes, baseline.postRegexes)
+      !ruleListsEqual(current.regexes, baseline.regexes) ||
+      !ruleListsEqual(current.aliases, baseline.aliases) ||
+      !ruleListsEqual(current.postRegexes, baseline.postRegexes)
     );
   });
 }

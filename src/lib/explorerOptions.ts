@@ -30,6 +30,12 @@ export const DEVELOP_TOOL_KEYWORDS = [
   'global', 'local', 'slider', 'adjustments', 'texture', 'clarity', 'dehaze', 'exposure', 'contrast',
 ];
 
+export const DEVELOP_TOOL_TABLE_LABEL = 'Recorded Develop Tool Use';
+export const DEVELOP_TOOL_TABLE_TITLE = `${DEVELOP_TOOL_TABLE_LABEL} by Capture Year`;
+export const DEVELOP_TOOL_TABLE_CONFIG: ExplorerChartConfig = {
+  ...DEFAULT_EXPLORER_CONFIG, chartType: 'develop-tool-table', breakdownDim: 'none',
+};
+
 export const CHART_TYPE_GROUPS: SelectOptionGroup<ChartKind>[] = [
   {
     id: 'bar',
@@ -69,6 +75,11 @@ export const CHART_TYPE_GROUPS: SelectOptionGroup<ChartKind>[] = [
     label: 'Raw Data',
     options: [
       { value: 'table', label: 'Data Table', keywords: ['rows', 'csv', 'grid'] },
+      {
+        value: 'develop-tool-table', label: `${DEVELOP_TOOL_TABLE_LABEL} Table`,
+        keywords: ['table', 'history', 'tools', 'edits', 'coverage', 'share', 'batches'],
+        description: 'Compare the share of photos with recorded use of each leading tool',
+      },
     ],
   },
 ];
@@ -94,6 +105,10 @@ export const DIMENSION_GROUPS: SelectOptionGroup<DimensionKey>[] = [
     options: [
       { value: 'capture_year', label: 'Capture Year', description: 'Year the photo was taken on the camera clock' },
       {
+        value: 'capture_date', label: 'Capture Date', keywords: ['date', 'daily', 'shooting day', 'calendar'],
+        description: 'Day the photo was taken on the camera clock',
+      },
+      {
         value: 'last_export_month', label: 'Last Export Month (UTC)', keywords: ['monthly', 'output'],
         description: 'Year and month of the latest export recorded for each item',
       },
@@ -102,6 +117,13 @@ export const DIMENSION_GROUPS: SelectOptionGroup<DimensionKey>[] = [
         description: 'Day of the latest export recorded for each item',
       },
     ],
+  },
+  {
+    id: 'edit-dates', label: 'Edit Dates',
+    options: [{
+      value: 'edit_year', label: 'Edit Year (UTC)', keywords: ['annual', 'timeline'],
+      description: 'Group each estimated gap by the UTC year of its later action',
+    }],
   },
   {
     id: 'camera',
@@ -304,7 +326,13 @@ export const DEVELOP_METRIC_GROUPS: SelectOptionGroup<MetricKey>[] = [
     id: 'develop-actions', label: 'Recorded Activity',
     options: [metricOption('develop_actions', ['history', 'tools', 'edits'])],
   },
-  EDIT_TIME_METRICS,
+  {
+    ...EDIT_TIME_METRICS,
+    options: [...EDIT_TIME_METRICS.options, {
+      ...metricOption('edit_estimate_count', ['coverage', 'measured', 'count', 'history']),
+      description: 'Matching photos with an edit time estimate from gaps of up to two minutes',
+    }],
+  },
   OTHER_EDIT_TIME_GAPS,
 ];
 
@@ -317,7 +345,23 @@ export const METRIC_GROUPS: SelectOptionGroup<MetricKey>[] = [
       metricOption('pct', ['% of total', 'percent', 'share', 'ratio']),
       metricOption('cumulative', ['running total', 'growth']),
       metricOption('distinct_days', ['active days', 'calendar']),
+      {
+        ...metricOption('photos_per_shooting_day', ['active days', 'pace', 'daily', 'videos', 'items']),
+        description: 'Matching dated entries divided by the number of capture dates they cover',
+      },
+      {
+        ...metricOption('first_use', ['first used', 'earliest capture', 'first capture', 'date']),
+        description: 'Earliest valid camera-local capture date in each group',
+      },
+      {
+        ...metricOption('most_recent_use', ['last used', 'latest capture', 'recency', 'date']),
+        description: 'Latest valid camera-local capture date in each group',
+      },
       metricOption('total_megapixels', ['resolution', 'pixels']),
+      {
+        ...metricOption('total_video_minutes', ['clips', 'running time', 'footage', 'minutes']),
+        description: 'Sum of recorded durations for matching videos, in minutes',
+      },
       {
         ...metricOption('total_file_size_mb', ['storage', 'bytes', 'disk', 'total']),
         description: 'Sum of known catalog sizes, counting each source file once per group',
@@ -332,11 +376,29 @@ export const METRIC_GROUPS: SelectOptionGroup<MetricKey>[] = [
     id: 'culling',
     label: 'Culling & Quality',
     options: [
+      metricOption('pick_count', ['flags', 'picked', 'picks', 'total']),
+      metricOption('reject_count', ['flags', 'rejected', 'rejects', 'total']),
+      {
+        ...metricOption('picks_per_shooting_day', ['active days', 'picked', 'daily']),
+        description: 'Matching dated picks divided by all matching capture dates',
+      },
+      {
+        ...metricOption('flag_coverage', ['flagged', 'picked', 'rejected', 'unflagged']),
+        description: 'Share of matching entries flagged Picked or Rejected',
+      },
+      {
+        ...metricOption('pick_share_of_flags', ['flagged', 'picked', 'rejected', 'selection']),
+        description: 'Share of picked entries among entries flagged Picked or Rejected',
+      },
       metricOption('pick_rate', ['flag', 'picked', 'selection']),
       metricOption('rated_3_plus_rate', ['stars', 'rating', 'rate']),
       {
         ...metricOption('recorded_export_rate', ['output', 'delivery', 'share']),
         description: 'Share of matching items with a recorded last export date',
+      },
+      {
+        ...metricOption('median_first_export_days', ['turnaround', 'delivery', 'first export', 'median', 'delay']),
+        description: 'Median calendar days from camera-local capture to the earliest UTC export in retained history',
       },
     ],
   },
@@ -346,7 +408,17 @@ export const METRIC_GROUPS: SelectOptionGroup<MetricKey>[] = [
     options: [
       metricOption('avg_iso', ['sensitivity', 'mean']),
       metricOption('median_iso', ['sensitivity', 'middle']),
+      metricOption('iso_p10', ['sensitivity', 'percentile', '10th', 'lower']),
+      metricOption('iso_p90', ['sensitivity', 'percentile', '90th', 'upper']),
+      {
+        ...metricOption('iso_percentile_range', ['sensitivity', 'percentile', 'range', 'distribution', 'spread']),
+        description: 'Median, 10th and 90th percentiles of measured ISO within each category',
+      },
       metricOption('avg_focal_length_35mm', ['equivalent', 'mm']),
+      {
+        ...metricOption('focal_length_35mm_sources', ['provenance', 'crop factor', 'equivalent', 'EXIF', 'database', 'override']),
+        description: 'Counts in EXIF / Database / Override order. Sort and filter by their total.',
+      },
       metricOption('avg_focal_length', ['native', 'mm']),
       metricOption('avg_crop_factor', ['sensor', 'multiplier']),
       metricOption('avg_aperture', ['f-stop', 'actual']),
@@ -392,8 +464,10 @@ export function hasAlphabeticOrder(dimension: DimensionKey | 'none'): boolean {
 
 function dimensionLabels(dimension: DimensionKey | 'none') {
   if (hasAlphabeticOrder(dimension)) return ['Alphabetic A–Z', 'Alphabetic Z–A'];
-  if (dimension === 'year' || dimension === 'capture_year' || dimension === 'year_month' ||
-      dimension === 'last_export_month' || dimension === 'last_export_date') return ['Oldest first', 'Newest first'];
+  if (dimension === 'year' || dimension === 'capture_year' || dimension === 'edit_year' || dimension === 'year_month' ||
+      dimension === 'capture_date' || dimension === 'last_export_month' || dimension === 'last_export_date') {
+    return ['Oldest first', 'Newest first'];
+  }
   return ['Ascending', 'Descending'];
 }
 
@@ -450,15 +524,16 @@ export const DIMENSION_LABELS = new Map<DimensionKey, string>(
 
 export function dimensionLabel(dim: DimensionKey, metric: MetricKey): string {
   if (dim === 'shoot_name' && isEditTimeMetric(metric)) return 'Shoot';
+  if (dim === 'year' && isEditTimeMetric(metric)) return 'Capture Year';
   const label = DIMENSION_LABELS.get(dim) ?? dim;
   if (!isActivityMetric(metric) || !['year', 'year_month', 'month', 'day_of_week', 'hour'].includes(dim)) return label;
   return `${ACTIVITIES[eventType(metric)].axis} ${label} (UTC)`;
 }
 
 export function dimensionGroups<T extends DimensionKey | 'none'>(
-  groups: SelectOptionGroup<T>[], metric: MetricKey, hasTools: boolean,
+  groups: SelectOptionGroup<T>[], metric: MetricKey, hasTools: boolean, showEditYear = false,
 ): SelectOptionGroup<T>[] {
-  return groups.map(group => {
+  return groups.filter(group => group.id !== 'edit-dates' || showEditYear).map(group => {
     if (group.id === 'photo-dates') {
       return isActivityMetric(metric) ? group : { ...group, options: group.options.filter(o => o.value !== 'capture_year') };
     }

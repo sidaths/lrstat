@@ -1,0 +1,41 @@
+.card-actions.chart-actions {
+  gap: var(--chart-action-gap, 4px);
+}
+
+.card-actions.chart-actions > .btn {
+  flex: none;
+  inline-size: var(--chart-action-size, 30px);
+  block-size: var(--chart-action-size, 30px);
+  padding: 0;
+}
+
+.card-actions.chart-actions > .btn[hidden] {
+  display: none;
+}
+
+.card-actions.chart-actions > .chart-actions-trigger {
+  position: relative;
+  isolation: isolate;
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-secondary);
+}
+
+.chart-actions-trigger::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: calc(var(--chart-action-inset, 0px) - 1px);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: inherit;
+}
+
+.chart-actions-trigger:is(:hover, [aria-expanded='true'])::before {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+}
+
+.chart-action-menu-item[data-active] > svg {
+  color: var(--accent);
+}

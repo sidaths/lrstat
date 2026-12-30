@@ -1,3 +1,5 @@
+import { clickChartAction, waitForChartPng } from './browser/chart-toolbar.mjs';
+import { openDashboard, saveFirstChart } from './browser/dashboard-navigation.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { after, before, test } from 'node:test';
@@ -42,7 +44,7 @@ const params = page => new URLSearchParams(new URL(page.url()).hash.split('?')[1
 const chart = page => page.locator('.explorer-preview .chart-host');
 const preview = page => page.locator('.explorer-preview');
 const underlying = page => preview(page).getByRole('region', { name: 'Underlying data' });
-const showTable = page => preview(page).getByRole('button', { name: 'Show underlying data table' });
+const showTable = page => clickChartAction(preview(page), 'Show underlying data table');
 const rows = page => underlying(page).locator('tbody tr');
 
 async function open(t, query, options = {}) {
@@ -69,8 +71,7 @@ async function open(t, query, options = {}) {
 }
 
 async function selectBar(page, category, { cursor, seriesName } = {}) {
-  await preview(page).getByRole('button', { name: /^Save .+ screenshot as PNG/ })
-    .and(page.locator(':enabled')).waitFor();
+  await waitForChartPng(preview(page));
   const plot = chart(page);
   await plot.scrollIntoViewIfNeeded();
   const host = await plot.elementHandle();
@@ -119,7 +120,7 @@ test('Camera bars narrow literal Other and keep the active chart and its history
   assert.equal(params(page).get('r'), '3');
   assert.equal(params(page).get('invdate'), '1');
   assert.equal(params(page).get('e.label1'), 'Models');
-  await showTable(page).click();
+  await showTable(page);
   await underlying(page).getByText('Other', { exact: true }).waitFor();
   assert.deepEqual(await rows(page).locator('td').allTextContents(), ['Other', 'Total', '2']);
   assert.equal(await underlying(page).getByRole('button', { name: 'Filter by Other' }).count(), 0);
@@ -142,7 +143,7 @@ test('Tapping a Year bar intersects precise day bounds and Back restores dates',
   await selectBar(page, '2024');
   await page.waitForURL(url => url.hash.includes('d=2024-01-01..2024-08-03'));
   assert.equal(params(page).get('r'), '3');
-  await showTable(page).click();
+  await showTable(page);
   await underlying(page).getByText('2024', { exact: true }).waitFor();
   assert.deepEqual(await rows(page).locator('td').allTextContents(), ['2024', 'Total', '1']);
   await page.goBack();
@@ -150,17 +151,69 @@ test('Tapping a Year bar intersects precise day bounds and Back restores dates',
   await underlying(page).getByRole('button', { name: 'Filter by 2023' }).waitFor();
 });
 
+test('Capture Date ranks matching days and opens an exact day from its bar', async t => {
+  const page = await open(t, 'd=2023-10-01..2024-10-01&r=3&e.type=bar&e.by=none');
+  await page.getByRole('button', { name: 'Primary Dimension', exact: true }).click();
+  await page.getByRole('option').filter({ has: page.getByText('Capture Date', { exact: true }) }).click();
+  await page.waitForURL(url => url.hash.includes('e.x=capture_date') && url.hash.includes('e.sort=metric_desc'));
+  const limit = page.getByRole('slider', { name: 'Top categories', exact: true });
+  assert.equal(await limit.inputValue(), '10');
+  await limit.press('Home');
+  await limit.press('ArrowRight');
+  await page.waitForURL(url => url.hash.includes('e.top=2'));
+  const ranked = page.url();
+
+  await showTable(page);
+  await underlying(page).getByRole('button', { name: 'Filter by 2024-10-01' }).waitFor();
+  assert.deepEqual(await rows(page).locator('td').allTextContents(), ['2024-10-01', 'Total', '2', '2023-10-01', 'Total', '1']);
+  await clickChartAction(preview(page), 'Hide underlying data table');
+  await selectBar(page, '2024-10-01', { cursor: 'pointer' });
+  await page.waitForURL(url => new URLSearchParams(url.hash.split('?')[1]).get('d') === '2024-10-01');
+  assert.equal(params(page).get('r'), '3');
+  assert.equal(params(page).get('e.x'), 'capture_date');
+  await page.goBack();
+  await page.waitForURL(ranked);
+  await page.reload();
+  await page.waitForURL(ranked);
+  await showTable(page);
+  await underlying(page).getByRole('button', { name: 'Filter by 2023-10-01' }).waitFor();
+});
+
+test('Capture Date summarizes ranked and chronological bars in Explorer and saved cards', async t => {
+  const page = await open(t, 'e.type=hbar&e.x=capture_date&e.by=none&e.sort=metric_desc&e.top=2');
+  const subtitle = preview(page).locator('.card-subtitle');
+  const ranked = /^Top 2 shooting days · Select a bar/;
+  await subtitle.filter({ hasText: ranked }).waitFor();
+  const sort = page.getByRole('button', { name: 'Sort Order', exact: true });
+  for (const order of ['Oldest first', 'Newest first']) {
+    await sort.click();
+    await page.getByRole('option', { name: order, exact: true }).click();
+    await subtitle.filter({ hasText: /^2 shooting days · Select a bar/ }).waitFor();
+    assert.equal(await subtitle.filter({ hasText: 'Top' }).count(), 0);
+  }
+  await sort.click();
+  await page.getByRole('option', { name: 'Most frequent first', exact: true }).click();
+  await subtitle.filter({ hasText: ranked }).waitFor();
+
+  const title = 'Busiest days';
+  await page.locator('#exp-save-title').fill(title);
+  await saveFirstChart(page, title);
+  await openDashboard(page, 'My charts');
+  const card = page.locator('.custom-board-slot').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
+  await card.getByText('Photo Count · Top 2 shooting days', { exact: true }).waitFor();
+});
+
 test('Lens keyboard filtering keeps a camera facet and ranked breakdown bars stay passive', async t => {
   const page = await open(t, 'cbrand=Canon&e.type=bar&e.x=lens&e.by=none&e.top=2');
-  await showTable(page).click();
+  await showTable(page);
   const lens = underlying(page).getByRole('button', { name: 'Filter by Lens A', exact: true });
   await lens.press('Enter');
   await page.waitForURL(url => url.hash.includes('lens=Lens+A'));
   assert.equal(params(page).get('cbrand'), 'Canon');
   await underlying(page).getByText('Lens A', { exact: true }).waitFor();
   assert.deepEqual(await rows(page).locator('td').allTextContents(), ['Lens A', 'Total', '2']);
-  const hideTable = preview(page).getByRole('button', { name: 'Hide underlying data table' });
-  assert.ok(await hideTable.evaluate(button => document.activeElement === button));
+  const returnControl = preview(page).getByRole('button', { name: /^(Hide underlying data table|Chart actions)$/ });
+  await returnControl.and(page.locator(':focus')).waitFor();
 
   await page.goto(`${origin}/#/explorer?sample=1&e.type=stacked_bar&e.by=lens&e.top=2`);
   await preview(page).getByRole('heading', { name: 'Photo Count by Year (Lens)', exact: true }).waitFor();

@@ -1,9 +1,10 @@
 import type { CleanupRules, Dashboard, SavedSelection, WorkspaceConfig } from '../types/photo';
 import { applyDashboardAction, type DashboardAction } from './dashboards';
+import { normalizeLensProfiles } from './lensProfiles';
 import { WORKSPACE_STORAGE_KEY } from './theme';
 import {
   assertDashboardsReadable, CLEANUP_RULES_VERSION, parseWorkspaceJson, restoreDashboard, restoreSavedChart,
-  restoreWorkspace, workspaceSourceVersion, WORKSPACE_VERSION,
+  restoreWorkspace, workspaceForSave, workspaceSourceVersion, WORKSPACE_VERSION,
 } from './workspaceStore';
 
 const changed = 'The saved workspace changed in another tab. Keep a copy of your edits and reload before retrying.';
@@ -26,6 +27,11 @@ export async function withWorkspaceLock<T>(action: () => T | Promise<T>): Promis
 
 function checkBase(expected: unknown, current: unknown, message = changed) {
   if (JSON.stringify(expected) !== JSON.stringify(current)) throw new Error(message);
+}
+
+export function sameCleanupInputs(before: WorkspaceConfig, after: WorkspaceConfig) {
+  const inputs = (workspace: WorkspaceConfig) => [workspace.cleanupRules, workspace.lensProfiles, workspace.lensSpecs];
+  return JSON.stringify(inputs(before)) === JSON.stringify(inputs(after));
 }
 
 // Reuse chart configs across tab notifications and saves. Chart queries and
@@ -90,9 +96,51 @@ export function workspaceWrite() {
   const current = restoreWorkspace(parsed);
   let written: string | undefined;
   let previousBackup: string | null | undefined;
+  function checkSave(next: WorkspaceConfig) {
+    // Other app versions may know fields or charts that this one cannot
+    // display. Keep untouched sections intact and refuse a lossy edit.
+    if (sourceVersion < WORKSPACE_VERSION || next.dashboards !== current.dashboards ||
+        next.dashboardNavigation !== current.dashboardNavigation) {
+      assertDashboardsReadable(parsed, current);
+    }
+    if (sourceVersion >= CLEANUP_RULES_VERSION && next.savedSelections !== current.savedSelections &&
+        Array.isArray(parsed.savedSelections) && parsed.savedSelections.length !== current.savedSelections?.length) {
+      throw new Error('This workspace contains unreadable selections. Export it before replacing them.');
+    }
+  }
+  function persist(json: string) {
+    try {
+      localStorage.setItem(WORKSPACE_STORAGE_KEY, json);
+      written = json;
+    } catch {
+      throw new Error(unavailable);
+    }
+    return json;
+  }
   return {
     original,
     current,
+    checkSave,
+    saveMigratedProfiles(base: WorkspaceConfig, next: WorkspaceConfig) {
+      // The candidate already materialized all three inputs. Another tab
+      // may have made the same migration during this scan.
+      if (localStorage.getItem(WORKSPACE_STORAGE_KEY) !== original) throw new Error(changed);
+      if (sameCleanupInputs(restoreWorkspace(next), current)) return;
+      if (!sameCleanupInputs(restoreWorkspace(base), current)) throw new Error(changed);
+
+      // An automatic migration owns only the linked profiles. Preserve
+      // unrelated records even when this app could not read their schema.
+      const raw = parsed.lensProfiles ?? [];
+      const originals = new Map(raw.map(p => [p?.snapshotId, p]));
+      const valid = new Map(normalizeLensProfiles(raw, 'restore').map(p => [p.snapshotId, p]));
+      const profiles = next.lensProfiles?.map(p => {
+        const previous = valid.get(p.snapshotId);
+        if (!previous && originals.has(p.snapshotId)) throw new Error('Cannot replace an unreadable lens profile.');
+        return previous && JSON.stringify(previous) === JSON.stringify(p) ? originals.get(p.snapshotId)! : p;
+      }) ?? [];
+      const unreadable = raw.filter(p => !valid.has(p?.snapshotId));
+      persist(JSON.stringify({ ...parsed, lensProfiles: [...profiles, ...unreadable] }));
+    },
     exportConfig() {
       assertDashboardsReadable(parsed, current);
       const { savedCharts: _legacy, ...extra } = parsed;
@@ -102,15 +150,11 @@ export function workspaceWrite() {
       // Another version of the app, or a browser without Web Locks, may
       // have changed storage during the asynchronous table rebuild.
       if (localStorage.getItem(WORKSPACE_STORAGE_KEY) !== original) throw new Error(keepBackup ? STALE_REPLACEMENT : changed);
-      // Other app versions may know fields or charts that this one cannot
-      // display. Keep untouched sections intact and refuse a lossy board edit.
+      checkSave(next);
       const dashboardsChanged = next.dashboards !== current.dashboards;
       const navigationChanged = next.dashboardNavigation !== current.dashboardNavigation;
-      if (sourceVersion < WORKSPACE_VERSION || dashboardsChanged || navigationChanged) {
-        assertDashboardsReadable(parsed, current);
-      }
       const { savedCharts: _legacy, ...persisted } = parsed;
-      const output = { ...persisted, ...next };
+      const output = { ...persisted, ...workspaceForSave(next) };
       if (sourceVersion === WORKSPACE_VERSION) {
         Object.assign(output, {
           dashboards: dashboardsChanged
@@ -122,10 +166,17 @@ export function workspaceWrite() {
       }
       if (sourceVersion >= CLEANUP_RULES_VERSION) {
         if (next.savedSelections === current.savedSelections) output.savedSelections = parsed.savedSelections;
-        else if (Array.isArray(parsed.savedSelections) && parsed.savedSelections.length !== current.savedSelections?.length) {
-          throw new Error('This workspace contains unreadable selections. Export it before replacing them.');
+        if (next.lensProfiles === current.lensProfiles) {
+          // Preserve unknown fields on unrelated edits, except for validated
+          // duplicate catalog versions that restore already consolidated.
+          output.lensProfiles = parsed.lensProfiles;
+          if (Array.isArray(parsed.lensProfiles) && parsed.lensProfiles.length > (current.lensProfiles?.length ?? 0)) {
+            try {
+              normalizeLensProfiles(parsed.lensProfiles);
+              output.lensProfiles = current.lensProfiles;
+            } catch { /* Keep unreadable local data intact. */ }
+          }
         }
-        if (next.lensProfiles === current.lensProfiles) output.lensProfiles = parsed.lensProfiles;
         if (next.lensSpecs === current.lensSpecs) output.lensSpecs = parsed.lensSpecs;
         if (next.cleanupRules === current.cleanupRules) output.cleanupRules = parsed.cleanupRules ?? next.cleanupRules;
       }
@@ -140,12 +191,7 @@ export function workspaceWrite() {
         }
         if (localStorage.getItem(WORKSPACE_STORAGE_KEY) !== original) throw new Error(STALE_REPLACEMENT);
       }
-      try {
-        localStorage.setItem(WORKSPACE_STORAGE_KEY, json);
-        written = json;
-      } catch {
-        throw new Error(unavailable);
-      }
+      return persist(json);
     },
     rollback() {
       if (written !== undefined) {

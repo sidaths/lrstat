@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { after, before, test } from 'node:test';
 import { chromium } from 'playwright-core';
 import { createServer } from 'vite';
+import { chartCard, chartViewLabels, chooseChartView, getChartAction, selectedChartView, waitForChartPng } from './browser/chart-toolbar.mjs';
 import { holdWorkspaceLock } from './workspace-lock.mjs';
 import { confirmWorkspaceReplacement } from './workspace-restore.mjs';
 
@@ -645,7 +646,7 @@ test('dark touch layout wraps the form actions and keeps the picker and utilitie
   assert.equal(await cleanup.getAttribute('aria-current'), 'page');
 });
 
-const dragCopy = dialog => dialog.locator('.dashboard-manager-drag-copy');
+const dragCopy = dialog => dialog.locator('.list-reorder-copy');
 const orderedRows = list => list.locator('[data-dashboard-page]').evaluateAll(rows => rows.map(el => el.dataset.dashboardPage));
 const center = box => ({ x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) });
 
@@ -934,18 +935,24 @@ test('starter dashboards render, survive reload, export chart lists, and duplica
     ['Archive Footprint', ['Catalog Growth by Capture Month', 'Median File Size by Extension', 'Total Megapixels by Camera']],
   ];
   const waitForTable = title => page.getByRole('table', { name: title, exact: true }).locator('tbody tr').first().waitFor();
-  const waitForPlot = title => button(page, `Save ${title} screenshot as PNG`).and(page.locator(':enabled')).waitFor();
+  const waitForPlot = async title => {
+    const card = chartCard(page, title);
+    if (!await card.locator('.gps-map-stage').count()) return waitForChartPng(card);
+    const action = await getChartAction(card, `Save ${title} screenshot as PNG`);
+    await action.and(page.locator(':enabled')).waitFor();
+    if (await action.getAttribute('role') === 'menuitem') await action.press('Escape');
+  };
   const waitForCard = async title => {
     const heading = page.getByRole('heading', { name: title, exact: true });
     await heading.waitFor();
     if (title === 'Crop Aggressiveness by Lens') {
       const card = page.locator('section.card').filter({ has: heading });
-      const views = card.getByRole('group', { name: 'Chart view', exact: true }).getByRole('button');
-      assert.deepEqual((await views.allTextContents()).sort(), ['Plot', 'Table']);
-      assert.equal(await views.first().getAttribute('aria-pressed'), 'true');
-      const firstIsTable = (await views.first().textContent()) === 'Table';
+      const views = await chartViewLabels(card);
+      assert.deepEqual([...views].sort(), ['Plot', 'Table']);
+      await selectedChartView(card, views[0]).waitFor();
+      const firstIsTable = views[0] === 'Table';
       await (firstIsTable ? waitForTable : waitForPlot)(title);
-      await views.last().click();
+      await chooseChartView(card, views[1]);
       await (firstIsTable ? waitForPlot : waitForTable)(title);
     } else if (title === 'Ratings and Pick Flags') {
       await waitForTable(title);
@@ -1109,8 +1116,15 @@ test('workspace replacement previews, refuses a stale base, and keeps a restorab
   const incoming = {
     ...before, dashboards: [{ id: 'board-wildlife', name: 'Wildlife', icon: 'camera', charts: [] }],
     savedSelections: [{ id: 'year', name: 'Travel year', filterKey: 'y=2023' }],
+    theme: 'dark',
+    lensProfiles: [{
+      snapshotId: 'a'.repeat(64), name: 'Other catalog',
+      decisions: [{ id: 'prime', cameraRaw: 'A', lensRaw: '35mm', model: 'Prime', enabled: true }],
+    }],
   };
   incoming.dashboardNavigation.order = [...before.dashboardNavigation.order.slice(0, -1), 'board-wildlife'];
+  incoming.dashboardNavigation.home = 'board-wildlife';
+  incoming.dashboardNavigation.hidden = ['overview'];
   const file = { name: 'Wildlife.lrstat-workspace', mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(incoming)) };
 
@@ -1118,6 +1132,10 @@ test('workspace replacement previews, refuses a stale base, and keeps a restorab
   await preview.getByText('Family · 1 card', { exact: true }).waitFor();
   await preview.getByText('Wildlife · 0 cards', { exact: true }).waitFor();
   await preview.getByText('1 saved filter · Travel year', { exact: true }).waitFor();
+  await preview.getByText('1 lens profile · 0 lens specification overrides', { exact: true }).waitFor();
+  await preview.getByText('Home · Wildlife', { exact: true }).waitFor();
+  await preview.getByText('Navigation order · Gear, Travel, Culling, Develop, Wildlife · Hidden: Overview', { exact: true }).waitFor();
+  await preview.getByText('Theme · Dark', { exact: true }).waitFor();
   const manual = page.waitForEvent('download');
   await button(preview, 'Back up current workspace').click();
   assert.equal(await readFile(await (await manual).path(), 'utf8'), original);
@@ -1179,6 +1197,36 @@ test('workspace replacement previews, refuses a stale base, and keeps a restorab
   await confirmWorkspaceReplacement(page);
   assert.deepEqual((await storedWorkspace(page)).dashboards.map(board => board.name), ['Family']);
   assert.equal((await storedWorkspace(page)).dashboards[0].charts[0].title, 'Family photos');
+
+  const legacy = { ...before.dashboards[0].charts[0], id: 'test-legacy-chart', title: 'Legacy chart' };
+  await input.setInputFiles({
+    name: 'Legacy.lrstat-workspace', mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify({ version: 4, savedCharts: [legacy] })),
+  });
+  await preview.getByText('Saved charts from workspace version 4 will be loaded as a dashboard.', { exact: true }).waitFor();
+  await confirmWorkspaceReplacement(page);
+  assert.deepEqual((await storedWorkspace(page)).dashboards.map(board => board.name), ['Family', 'Custom Board']);
+  assert.equal((await storedWorkspace(page)).dashboards[1].charts[0].title, 'Legacy chart');
+});
+
+test('workspace preview blocks lossy replacement and can download the exact damaged workspace', async t => {
+  const workspace = pickerWorkspace(0);
+  workspace.dashboards[0].charts = [{ id: 'damaged', config: { chartType: 'invalid-chart' } }];
+  const { page } = await session(t, { workspace });
+  await link(page, 'Chart Explorer').waitFor();
+  const input = page.locator('input[accept*=".lrstat-workspace"]');
+  await input.setInputFiles({
+    name: 'Boards.lrstat-workspace', mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify({ version: 5, dashboards: [] })),
+  });
+  const preview = page.getByRole('dialog', { name: 'Replace workspace?' });
+  await preview.getByRole('alert').filter({ hasText: 'contains unreadable dashboards or cards' }).waitFor();
+  assert.equal(await button(preview, 'Replace workspace').count(), 0);
+  await button(preview, 'Refresh preview').waitFor();
+  const download = page.waitForEvent('download');
+  await button(preview, 'Back up current workspace').click();
+  assert.equal(await readFile(await (await download).path(), 'utf8'), JSON.stringify(workspace));
+  assert.deepEqual(await storedWorkspace(page), workspace);
 });
 
 test('a restored dashboard can reopen a link after falling back to Home', async t => {
@@ -1250,4 +1298,38 @@ test('dashboard names distinguish existing custom collisions and repeated icons'
   await dialog.getByLabel('Dashboard name').fill('Travel & Map');
   await dialog.getByRole('alert').filter({ hasText: 'A built-in dashboard uses this name.' }).waitFor();
   assert.equal(await button(dialog, 'Create dashboard').isDisabled(), true);
+  await dialog.getByLabel('Dashboard name').fill('  wildlife ');
+  await dialog.getByRole('alert').filter({ hasText: 'A dashboard with this name already exists.' }).waitFor();
+  assert.equal(await button(dialog, 'Create dashboard').isDisabled(), true);
+  await dialog.getByLabel('Dashboard name').fill('Chart Explorer');
+  await dialog.getByRole('alert').filter({ hasText: 'An app view uses this name.' }).waitFor();
+  assert.equal(await button(dialog, 'Create dashboard').isDisabled(), true);
+});
+
+test('visible dashboard icons stay distinct when other dashboards overflow', async t => {
+  const workspace = pickerWorkspace(14);
+  const { order } = workspace.dashboardNavigation;
+  workspace.dashboardNavigation.order = ['overview', 'gear', 'board-photo-1',
+    ...order.filter(id => !['overview', 'gear', 'board-photo-1'].includes(id))];
+  const { page } = await session(t, { width: 390, touch: true, workspace });
+  const nav = page.getByRole('navigation', { name: 'Primary views' });
+  await button(nav, 'More dashboards').waitFor();
+  const overview = link(nav, 'Overview').locator('.nav-tab-label-text');
+  const custom = link(nav, 'Photo dashboard 1').locator('.nav-tab-label');
+  assert.ok(await custom.evaluate(label => label.clientWidth > 40));
+  assert.ok(await overview.evaluate(label => label.scrollWidth <= label.clientWidth + 1));
+});
+
+test('hiding Home names the new destination in the Dashboard Manager status', async t => {
+  const { page } = await session(t, { workspace: pickerWorkspace(14) });
+  const dialog = await manager(page);
+  await button(dialog, 'Hide Overview').click();
+  await dialog.getByRole('status').filter({ hasText: 'Hidden Overview. Gear & Optics is Home.' }).waitFor();
+  assert.equal((await storedWorkspace(page)).dashboardNavigation.home, 'gear');
+  const close = button(dialog, 'Close dialog');
+  await dialog.evaluate(el => { el.scrollTop = el.scrollHeight; });
+  assert.ok(await close.evaluate(el => {
+    const { left, right, top, bottom } = el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2));
+  }));
 });

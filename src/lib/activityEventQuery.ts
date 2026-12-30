@@ -28,3 +28,26 @@ export function buildActivityEventSource(
     )
     WHERE ${count} > 0${start}${end}`;
 }
+
+// Use retained Export history only. An empty or unavailable event list
+// cannot establish when an item was first exported.
+export function buildFirstExportDelaySource(photos: string, hasActivityHours: boolean): string {
+  if (!hasActivityHours) {
+    return `(SELECT *, NULL::INTEGER AS first_export_delay_days, FALSE AS first_export_precedes_capture
+      FROM ${photos})`;
+  }
+  const epoch = "DATE '1970-01-01'";
+  const start = `DATEDIFF('hour', ${epoch}, DATE '0001-01-01')`;
+  const end = `DATEDIFF('hour', ${epoch}, DATE '9999-12-31') + 24`;
+  const hours = `list_filter(raw.activity_hours, h ->
+    h.export_events > 0 AND h.epoch_hour >= ${start} AND h.epoch_hour < ${end})`;
+  const firstHour = `list_min(list_transform(${hours}, h -> h.epoch_hour))`;
+  const exportDate = `${epoch} + FLOOR(${firstHour} / 24.0)::INTEGER`;
+  return `(SELECT * EXCLUDE (delay),
+      CASE WHEN delay >= 0 THEN delay END AS first_export_delay_days,
+      delay < 0 AS first_export_precedes_capture
+    FROM (
+      SELECT selected.*, DATEDIFF('day', selected.capture_date, ${exportDate}) AS delay
+      FROM ${photos} selected LEFT JOIN photos_raw raw USING (id)
+    ))`;
+}

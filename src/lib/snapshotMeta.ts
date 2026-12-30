@@ -1,4 +1,5 @@
 import type { EmbeddedSnapshotMetadata } from '../types/photo';
+import { isFingerprint } from './catalogIdentity';
 import { formatBytes } from './fileSize';
 
 export { formatBytes } from './fileSize';
@@ -162,6 +163,7 @@ export function parseEmbeddedSnapshotMetadata(raw: string): EmbeddedSnapshotMeta
       withoutGpsCount: optionalFiniteNumber(obj.withoutGpsCount),
       lightroomLocationCount: optionalFiniteNumber(obj.lightroomLocationCount),
       offlineGpsFilled: optionalFiniteNumber(obj.offlineGpsFilled),
+      catalogId: isFingerprint(obj.catalogId) ? obj.catalogId : undefined,
       catalogDbVersion:
         typeof obj.catalogDbVersion === 'string' && obj.catalogDbVersion
           ? obj.catalogDbVersion
