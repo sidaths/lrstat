@@ -68,7 +68,7 @@ import { developToolUseCsv, explorerCsv } from '../lib/explorerCsv';
 import { developToolUseTitle, toolUseDimensionLabel } from '../lib/developToolTable';
 import { isDevelopToolUseDimension } from '../lib/developToolUseDimensions';
 import { explorerPointFilters } from '../lib/explorerPointFilters';
-import { ACTIVITIES, eventType, isActivityMetric, isCountMetric, isEditTimeMetric, METRIC_DEFINITIONS } from '../lib/metrics';
+import { ACTIVITIES, eventType, isActivityMetric, isCountMetric, isEditTimeMetric, isTableOnlyMetric, METRIC_DEFINITIONS } from '../lib/metrics';
 import { developToolPatch, selectedDevelopTools } from '../lib/developToolSelection';
 import { DevelopToolPicker } from './DevelopToolPicker';
 import { developToolLabel } from '../lib/developToolLabels';
@@ -364,7 +364,8 @@ export function ExplorerView({
 
   const metric = METRIC_DEFINITIONS[config.metric];
   const activity = calendar ? subject : eventType(config.metric);
-  const editTime = !calendar && isEditTimeMetric(config.metric);
+  const editCoverage = config.metric === 'edit_estimate_count';
+  const editTime = !calendar && (isEditTimeMetric(config.metric) || editCoverage);
   const isHeatmap = config.chartType === 'heatmap';
   const worldMap = config.chartType === 'world_map';
   const clusters = config.chartType === 'gps_clusters';
@@ -400,7 +401,7 @@ export function ExplorerView({
   const metrics = (develop ? DEVELOP_METRIC_GROUPS : METRIC_GROUPS).map(group => ({
     ...group,
     options: group.options.filter(option => (!stack || option.value !== 'pct') &&
-      (option.value !== 'focal_length_35mm_sources' || config.chartType === 'table' || option.value === config.metric)).map(option => {
+      (!isTableOnlyMetric(option.value) || config.chartType === 'table' || option.value === config.metric)).map(option => {
       // A Develop Tool breakdown can become a single-series bar when switching to a photo metric.
       const target = develop && option.value !== config.metric ? editExplorer(config, { metric: option.value }) : config;
       const reason = metricIssue(target, option.value);
@@ -765,7 +766,8 @@ export function ExplorerView({
           </div>
           <p id="exp-subject-detail" className="explorer-subject-detail">
             {toolTable ? 'Compare recorded tool use across groups of photos. Dates filter by capture.'
-              : editTime ? 'Estimated time spent editing the selected photos. Dates filter by capture.' : SUBJECTS[subject].detail}
+              : editTime ? `${editCoverage ? 'Count photos with an estimate from retained Develop history.'
+                : 'Estimated time spent editing the selected photos.'} Dates filter by capture.` : SUBJECTS[subject].detail}
             {editTime && filters.editStatus === 'unedited' && ' Reset photos can still have an estimate from prior edits.'}
             {activity !== 'captures' && !capabilities[activity] && ' Reimport the Lightroom catalog to include dated activity.'}
           </p>

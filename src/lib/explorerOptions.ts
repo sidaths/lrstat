@@ -319,7 +319,13 @@ export const DEVELOP_METRIC_GROUPS: SelectOptionGroup<MetricKey>[] = [
     id: 'develop-actions', label: 'Recorded Activity',
     options: [metricOption('develop_actions', ['history', 'tools', 'edits'])],
   },
-  EDIT_TIME_METRICS,
+  {
+    ...EDIT_TIME_METRICS,
+    options: [...EDIT_TIME_METRICS.options, {
+      ...metricOption('edit_estimate_count', ['coverage', 'measured', 'count', 'history']),
+      description: 'Matching photos with an edit time estimate from gaps of up to two minutes',
+    }],
+  },
   OTHER_EDIT_TIME_GAPS,
 ];
 

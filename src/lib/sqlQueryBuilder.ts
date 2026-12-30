@@ -1651,6 +1651,11 @@ export function buildExplorerQuery(
     && (config.metric === 'focal_length_35mm_sources' || additionalMetrics.includes('focal_length_35mm_sources'));
   const focalSourceAggregates = showFocalSources ? `, ${FOCAL_35MM_SOURCE_AGGREGATES}` : '';
   const focalSourceColumns = showFocalSources ? `, ${FOCAL_35MM_SOURCE_COLUMNS.join(', ')}` : '';
+  const showEditCoverage = config.chartType === 'table'
+    && (config.metric === 'edit_estimate_count' || additionalMetrics.includes('edit_estimate_count'));
+  // The ranking metric's row count can include videos or count files.
+  const editCoverageAggregate = showEditCoverage ? ', COUNT(*) FILTER (WHERE NOT is_video) AS edit_estimate_population' : '';
+  const editCoverageColumn = showEditCoverage ? ', edit_estimate_population' : '';
   const roundExposure = config.chartType === 'table' && config.roundExposureAverages;
   const groupedMetricSql = (metric: MetricKey) => metricSql(metric, roundExposure ? PARAMETER_AVERAGE_PRECISION[metric] : undefined);
   const supplementalDelay = additionalMetrics.includes('median_first_export_days');
@@ -1665,6 +1670,7 @@ export function buildExplorerQuery(
   const { kind, inputs, rowCountSql = 'COUNT(*)', rateSampleSql = 'COUNT(*)' } = METRIC_DEFINITIONS[config.metric];
   const metricExpr = groupedMetricSql(config.metric);
   const allInputs = [...new Set([...inputs, ...additionalMetrics.flatMap(metric => METRIC_DEFINITIONS[metric].inputs)])];
+  if (showEditCoverage && !allInputs.includes('is_video')) allInputs.push('is_video');
   const metricColumns = additionalMetrics.map(metric => `, ${tableMetricSqlColumn(metric, config.metric)}`).join('');
   const delayFilter = ' FILTER (WHERE first_delay_reading)';
   const metricAggregates = (deduplicateDelay: boolean) => additionalMetrics.map(metric => {
@@ -1763,7 +1769,7 @@ WITH ${readings}agg AS (
   SELECT
     ${region ? 'MIN(country)' : readings ? 'x_val' : xSpec.selectExpr} AS x_val,
     ${usePieRemainder ? METRIC_DEFINITIONS[config.metric].aggregateSql : aggregates.metric} AS metric_val,
-    ${aggregates.rowCount} AS row_count${aggregates.eligible}${groupDenominator}${aggregates.negative}${rangeAggregates}${metricAggregates(deduplicateDelay)}${focalSourceAggregates}
+    ${aggregates.rowCount} AS row_count${aggregates.eligible}${groupDenominator}${aggregates.negative}${rangeAggregates}${metricAggregates(deduplicateDelay)}${focalSourceAggregates}${editCoverageAggregate}
   ${readings ? 'FROM readings' : fromSql}
   GROUP BY ${region ?? '1'}${minimum ? `\n  HAVING ${rateSampleSql} >= ${minimum}` : ''}
 )`;
@@ -1825,7 +1831,7 @@ SELECT
   x_val,
   'Total' AS series_val,
   ${metricSelectExpr} AS metric_val,
-  row_count${eligibleCount ? ', eligible_count' : ''}${negativeDelayColumn}${isoRange ? ', iso_p10, iso_p90' : ''}${groupDenominator ? ', denominator_count' : denominatorSql(config.metric, totalCount)}${metricColumns}${focalSourceColumns}${pageCount}
+  row_count${eligibleCount ? ', eligible_count' : ''}${negativeDelayColumn}${isoRange ? ', iso_p10, iso_p90' : ''}${groupDenominator ? ', denominator_count' : denominatorSql(config.metric, totalCount)}${metricColumns}${focalSourceColumns}${editCoverageColumn}${pageCount}
 FROM ${usePercentile ? 'filtered' : 'agg'}
 ORDER BY ${orderBy}
 ${usePercentile ? '' : limitSql}`.trim();
@@ -2007,7 +2013,7 @@ SELECT
   b.series_val${measurement ? sortColumns : ''},
   ${remainderLabel('b')},
   ${cellMetric} AS metric_val,
-  CAST(${aggregates.rowCount} AS DOUBLE) AS row_count${population}${aggregates.negative}${rangeAggregates}${metricAggregates(deduplicateDelay)}${focalSourceAggregates}${pageCount}
+  CAST(${aggregates.rowCount} AS DOUBLE) AS row_count${population}${aggregates.negative}${rangeAggregates}${metricAggregates(deduplicateDelay)}${focalSourceAggregates}${editCoverageAggregate}${pageCount}
 FROM ${cellSource} b
 ${sortByValue ? 'JOIN x_totals t ON t.x_val IS NOT DISTINCT FROM b.x_val' : ''}
 GROUP BY b.x_val, b.series_val${sortColumns}`;

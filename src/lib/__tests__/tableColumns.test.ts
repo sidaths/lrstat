@@ -154,4 +154,19 @@ describe('Explorer table columns', () => {
       expect(state.explorer.roundExposureAverages).toBeUndefined();
     }
   });
+
+  it('keeps edit coverage available in table links and imports and out of charts', () => {
+    const config: ExplorerChartConfig = { ...base, metric: 'edit_estimate_count',
+      tableColumns: ['median_edit_seconds_120', 'edit_estimate_count'],
+    };
+    expect(chartIssue(config)).toBeNull();
+    expect(chartIssue({ ...config, chartType: 'line' })).toMatch(/Data Table/);
+    expect(editExplorerChartType(config, 'line')).toMatchObject({ chartType: 'line', metric: 'total_edit_seconds' });
+    const { state, warning } = parseUrlState(formatHash({ ...createNavigation(), tab: 'explorer', explorer: config }));
+    expect(warning).toBe(false);
+    expect(state.explorer).toMatchObject({ metric: config.metric, tableColumns: config.tableColumns });
+    const json = JSON.stringify({ savedCharts: [{ ...card, config }] });
+    const [saved] = parseWorkspaceImport(json, createDefaultWorkspace()).dashboards[0].charts;
+    expect(restoreSavedChart(saved).config).toMatchObject({ metric: config.metric, tableColumns: config.tableColumns });
+  });
 });

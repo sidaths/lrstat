@@ -6,7 +6,7 @@ import { ACTIVITIES, eventType, isEditTimeMetric } from './metrics';
 export function explorerSubject(config: ExplorerChartConfig): ActivityType {
   if (config.chartType === 'calendar') return config.calendarMetric ?? 'captures';
   if (config.chartType === 'develop-tool-table') return 'develop';
-  return isEditTimeMetric(config.metric) ? 'develop' : eventType(config.metric);
+  return isEditTimeMetric(config.metric) || config.metric === 'edit_estimate_count' ? 'develop' : eventType(config.metric);
 }
 
 export function selectExplorerSubject(config: ExplorerChartConfig, subject: ActivityType): ExplorerChartConfig {

@@ -28,11 +28,15 @@ export function explorerCsv(config: ExplorerChartConfig, rows: readonly Explorer
     const columns = config.tableColumns;
     const split = hasTableBreakdown(config);
     const header = [xDim, ...(split ? [config.breakdownDim] : []),
-      ...columns.map(key => key === 'focal_length_35mm_sources' ? FOCAL_SOURCE_HEADER : key)];
+      ...columns.flatMap(key => key === 'focal_length_35mm_sources' ? [FOCAL_SOURCE_HEADER]
+        : key === 'edit_estimate_count' ? [key, 'matching_photos'] : [key])];
     return [header.join(','), ...rows.map(row => [
       quote(row.x_val), ...(split ? [quote(row.series_val)] : []),
-      ...columns.map(key => key === 'focal_length_35mm_sources'
-        ? formatFocal35Sources(row, 'csv') : formatMetricCell(row.tableValues?.[key] ?? null, 'csv', key)),
+      ...columns.flatMap(key => {
+        if (key === 'focal_length_35mm_sources') return [formatFocal35Sources(row, 'csv')];
+        const value = formatMetricCell(row.tableValues?.[key] ?? null, 'csv', key);
+        return key === 'edit_estimate_count' ? [value, row.edit_estimate_population] : [value];
+      }),
     ].join(','))].join('\n');
   }
   if (config.chartType === 'scatter') {
@@ -63,7 +67,8 @@ export function explorerCsv(config: ExplorerChartConfig, rows: readonly Explorer
   const perDay = METRIC_DEFINITIONS[metric].kind === 'per_day';
   const isoRange = metric === 'iso_percentile_range';
   const focalSources = metric === 'focal_length_35mm_sources';
-  const reportMetric = editTime || exportDelay || isoRange || metric === 'total_video_minutes';
+  const editCoverage = metric === 'edit_estimate_count';
+  const reportMetric = editTime || exportDelay || isoRange || editCoverage || metric === 'total_video_minutes';
   const tools = metric === 'develop_actions' ? selectedDevelopTools(config) : [];
   const activityMedian = activity && medianAxis(config) === 'x';
   const context = activity ? [
@@ -82,6 +87,7 @@ export function explorerCsv(config: ExplorerChartConfig, rows: readonly Explorer
     ...(exportDelay ? ['negative_delay_count'] : []),
     ...(isoRange ? ['iso_p10', 'iso_p90'] : []),
     ...(focalSources ? [FOCAL_SOURCE_HEADER] : []),
+    ...(editCoverage ? ['matching_photos'] : []),
     ...(reportMetric ? ['metric'] : []),
   ];
   return [header.join(','), ...rows.map(row => [
@@ -95,6 +101,7 @@ export function explorerCsv(config: ExplorerChartConfig, rows: readonly Explorer
     ...(exportDelay ? [row.negative_delay_count] : []),
     ...(isoRange ? [formatMetricCell(row.iso_p10 ?? null, 'csv'), formatMetricCell(row.iso_p90 ?? null, 'csv')] : []),
     ...(focalSources ? [formatFocal35Sources(row, 'csv')] : []),
+    ...(editCoverage ? [row.edit_estimate_population] : []),
     ...(reportMetric ? [metric] : []),
   ].join(','))].join('\n');
 }

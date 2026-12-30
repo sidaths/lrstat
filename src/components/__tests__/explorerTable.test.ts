@@ -99,6 +99,29 @@ it('shows elapsed durations in the table and exports raw seconds with the metric
   ]);
 });
 
+it('renders edit coverage as measured of matching and exports both numbers', () => {
+  const coverage: ExplorerViewConfig = {
+    ...config, xDim: 'year', metric: 'median_edit_seconds_120',
+    tableColumns: ['median_edit_seconds_120', 'total_edit_seconds', 'edit_estimate_count'],
+  };
+  const rows = [{
+    x_val: '2024', series_val: 'Total', metric_val: 60, row_count: 5, edit_estimate_population: 4,
+    tableValues: { median_edit_seconds_120: 60, total_edit_seconds: 120, edit_estimate_count: 2 },
+  }, {
+    x_val: '2025', series_val: 'Total', metric_val: null, row_count: 1, edit_estimate_population: 1,
+    tableValues: { median_edit_seconds_120: null, total_edit_seconds: null, edit_estimate_count: 0 },
+  }];
+  const html = renderToStaticMarkup(createElement(ExplorerTable, { ...firstPage, config: coverage, media: 'all', rows }));
+  expect(headers(html)).toHaveLength(4);
+  expect(html).toContain('<td class="num">2 of 4</td>');
+  expect(html).toContain('<td class="num">0 of 1</td>');
+  expect(explorerCsv(coverage, rows, 'all').split('\n')).toEqual([
+    'year,median_edit_seconds_120,total_edit_seconds,edit_estimate_count,matching_photos',
+    '"2024",60,120,2,4',
+    '"2025",,,0,1',
+  ]);
+});
+
 it('shows and exports all three focal sources in the selected table column', () => {
   const custom: ExplorerViewConfig = {
     ...config, xDim: 'year', metric: 'count',

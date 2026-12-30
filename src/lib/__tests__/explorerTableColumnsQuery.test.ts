@@ -62,6 +62,23 @@ it('returns all selected date and numeric metrics without changing primary order
   expect(sorted.rows.map(row => row.x_val)).toEqual([camera, otherCamera, undatedCamera]);
 });
 
+it('counts matching stills independently of the table ranking population', async () => {
+  const config: ExplorerChartConfig = { ...table, xDim: 'year', metric: 'median_file_size_mb',
+    tableColumns: ['median_file_size_mb', 'edit_estimate_count'],
+  };
+  const rows = await engine.queryExplorer(config, filters);
+  expect(rows.find(row => row.x_val === '2024')).toMatchObject({
+    row_count: 5, edit_estimate_population: 5, tableValues: { edit_estimate_count: 2 },
+  });
+  const split = await engine.queryExplorer({ ...config, breakdownDim: 'camera' }, filters);
+  expect(split.find(row => row.x_val === '2024' && row.series_val === camera)).toMatchObject({
+    row_count: 4, edit_estimate_population: 5, tableValues: { edit_estimate_count: 2 },
+  });
+  expect(split.find(row => row.x_val === '2024' && row.series_val === otherCamera)).toMatchObject({
+    row_count: 1, edit_estimate_population: 0, tableValues: { edit_estimate_count: 0 },
+  });
+});
+
 it('filters and sorts by the chosen date column with missing values last', async () => {
   const config: ExplorerChartConfig = { ...table, tableColumns: ['first_use', 'most_recent_use'] };
   const isoSort = { column: 'metric:most_recent_use', direction: 'descending' } as const;

@@ -290,6 +290,7 @@ export type MetricKey =
   | 'median_file_size_mb'
   | 'total_video_minutes'
   | 'total_edit_seconds'
+  | 'edit_estimate_count'
   | 'avg_edit_seconds'
   | 'median_edit_seconds_60'
   | 'median_edit_seconds_120'

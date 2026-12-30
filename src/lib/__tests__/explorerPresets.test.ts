@@ -21,6 +21,7 @@ import {
 } from '../explorerPresets';
 import { chartIssue, editExplorer, metricIssue } from '../explorerRules';
 import { editExplorerChartType, explorerChartTypeGroups, explorerSubject, selectExplorerSubject } from '../explorerSubjects';
+import { isEditTimeMetric } from '../metrics';
 import { selectChartView } from '../chartViews';
 import { CROP_SCATTER_CONFIG } from '../scatterConfig';
 import { createNavigation, explorerPanelKey, formatHash, parseUrlState } from '../urlState';
@@ -316,9 +317,9 @@ describe('explorerPresets', () => {
     const metrics = DEVELOP_METRIC_GROUPS.flatMap(group => group.options.map(option => option.value));
     expect(metrics).toEqual([
       'develop_actions', 'total_edit_seconds', 'avg_edit_seconds', 'median_edit_seconds_120',
-      'median_edit_seconds_60', 'median_edit_seconds_300',
+      'edit_estimate_count', 'median_edit_seconds_60', 'median_edit_seconds_300',
     ]);
-    for (const metric of metrics.slice(1)) {
+    for (const metric of metrics.filter(isEditTimeMetric)) {
       const chart = editExplorer(source, { metric });
       expect(explorerSubject(chart)).toBe('develop');
       expect(chartIssue(chart)).toBeNull();

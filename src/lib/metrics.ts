@@ -176,6 +176,10 @@ export function isEditTimeMetric(metric: MetricKey): metric is keyof typeof edit
   return Object.hasOwn(editTimeMetrics, metric);
 }
 
+export function isTableOnlyMetric(metric: MetricKey): boolean {
+  return metric === 'focal_length_35mm_sources' || metric === 'edit_estimate_count';
+}
+
 export const VALID_ISO_READING = 'iso > 0 AND isfinite(iso)';
 
 function isoQuantile(label: string, fraction: number): MetricDefinition {
@@ -283,6 +287,10 @@ export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
     aggregateSql: 'MEDIAN(first_export_delay_days)', medianLabel: 'Median time to first export',
   },
   ...editTimeMetrics,
+  edit_estimate_count: {
+    label: 'Photos with an estimate', compactLabel: 'With estimate', plural: 'Photos with an estimate',
+    kind: 'filtered_count', unit: 'entries', inputs: [standardEditTime], aggregateSql: `COUNT(${standardEditTime})`,
+  },
   edited_rate: {
     label: 'Edited Rate (%)', kind: 'rate', unit: '%', inputs: ['is_edited'],
     aggregateSql: percentageSql('COUNT(*) FILTER (WHERE is_edited)', 'COUNT(*)'),

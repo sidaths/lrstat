@@ -373,6 +373,7 @@ export interface ExplorerRow extends PopulationCounts, Partial<Focal35SourceCoun
   series_is_remainder?: true;
   metric_val: number | null;
   tableValues?: Partial<Record<MetricKey, number | null>>;
+  edit_estimate_population?: number;
   iso_p10?: number | null;
   iso_p90?: number | null;
   metric_y_val?: number | null;
@@ -403,6 +404,7 @@ function explorerRow(row: ExplorerSqlRow, config: ExplorerChartConfig): Explorer
   };
   if (row.iso_p10 !== undefined) result.iso_p10 = row.iso_p10 === null ? null : Number(row.iso_p10);
   if (row.iso_p90 !== undefined) result.iso_p90 = row.iso_p90 === null ? null : Number(row.iso_p90);
+  if (row.edit_estimate_population != null) result.edit_estimate_population = Number(row.edit_estimate_population);
   for (const column of FOCAL_35MM_SOURCE_COLUMNS) {
     if (row[column] != null) result[column] = Number(row[column]);
   }
