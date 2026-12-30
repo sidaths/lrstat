@@ -148,7 +148,8 @@ test('the welcome menu switches theme by keyboard before a catalog opens', async
   const menu = page.getByRole('menu', { name: 'Catalog and workspace actions' });
   await menu.getByRole('menuitem', { name: /^Import catalog or snapshot/ })
     .and(page.locator(':focus')).waitFor();
-  assert.equal(await menu.getByRole('menuitem', { name: /^Download \.lrstat/ }).count(), 0);
+  assert.deepEqual(await menu.getByRole('group', { name: 'On this device' }).getByRole('menuitem').allTextContents(),
+    ['Import catalog or snapshot…']);
   const dark = menu.getByRole('menuitemradio', { name: 'Dark', exact: true });
   await dark.press('Enter');
   await page.locator('html[data-theme="dark"]').waitFor();

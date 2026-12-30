@@ -355,65 +355,67 @@ export function Header({
                 </button>
 
                 {metadata && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    tabIndex={-1}
-                    className="header-menu-item"
-                    onClick={() => {
-                      closeMenu();
-                      onDownloadParquet();
-                    }}
-                  >
-                    <Download size={15} aria-hidden="true" />
-                    <span>
-                      Download <code>.lrstat</code>
-                      {metadata.parquetBytes ? ` (${formatBytes(metadata.parquetBytes)})` : ''}
-                    </span>
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      tabIndex={-1}
+                      className="header-menu-item"
+                      onClick={() => {
+                        closeMenu();
+                        onDownloadParquet();
+                      }}
+                    >
+                      <Download size={15} aria-hidden="true" />
+                      <span>
+                        Download <code>.lrstat</code>
+                        {metadata.parquetBytes ? ` (${formatBytes(metadata.parquetBytes)})` : ''}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      tabIndex={-1}
+                      className="header-menu-item dashboard-manager-action"
+                      onClick={() => {
+                        closeMenu();
+                        onOpenDashboardManager();
+                      }}
+                    >
+                      <DashboardIcon icon="layout-grid" size={15} />
+                      <span>Dashboard Manager</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      tabIndex={-1}
+                      className="header-menu-item"
+                      disabled={busy}
+                      onClick={() => {
+                        workspaceInputRef.current?.click();
+                      }}
+                    >
+                      <Upload size={15} aria-hidden="true" />
+                      <span>Load Workspace</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      tabIndex={-1}
+                      className="header-menu-item"
+                      onClick={() => {
+                        closeMenu();
+                        onExportWorkspace();
+                      }}
+                    >
+                      <SlidersHorizontal size={15} aria-hidden="true" />
+                      <span>Export Workspace</span>
+                    </button>
+                  </>
                 )}
-
-                <button
-                  type="button"
-                  role="menuitem"
-                  tabIndex={-1}
-                  className="header-menu-item dashboard-manager-action"
-                  onClick={() => {
-                    closeMenu();
-                    onOpenDashboardManager();
-                  }}
-                >
-                  <DashboardIcon icon="layout-grid" size={15} />
-                  <span>Dashboard Manager</span>
-                </button>
-
-                <button
-                  type="button"
-                  role="menuitem"
-                  tabIndex={-1}
-                  className="header-menu-item"
-                  disabled={busy}
-                  onClick={() => {
-                    workspaceInputRef.current?.click();
-                  }}
-                >
-                  <Upload size={15} aria-hidden="true" />
-                  <span>Load Workspace</span>
-                </button>
-
-                <button
-                  type="button"
-                  role="menuitem"
-                  tabIndex={-1}
-                  className="header-menu-item"
-                  onClick={() => {
-                    closeMenu();
-                    onExportWorkspace();
-                  }}
-                >
-                  <SlidersHorizontal size={15} aria-hidden="true" />
-                  <span>Export Workspace</span>
-                </button>
                 {onDownloadWorkspaceBackup && (
                   <button type="button" role="menuitem" tabIndex={-1} className="header-menu-item" onClick={() => {
                     closeMenu();

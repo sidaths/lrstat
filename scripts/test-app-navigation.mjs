@@ -251,6 +251,67 @@ test('More actions supports keyboard navigation and returns focus after dismissa
   await trigger.and(page.locator(':focus')).waitFor();
 });
 
+test('More actions offers workspace commands only while a catalog is open', async t => {
+  const page = await start(t, '');
+  const trigger = button(page, 'More actions');
+  const sample = button(page, 'Try Sample Catalog');
+  const menu = page.getByRole('menu', { name: 'Catalog and workspace actions' });
+  const device = menu.getByRole('group', { name: 'On this device' });
+  const actions = ['Dashboard Manager', 'Load Workspace', 'Export Workspace'];
+  const importItem = device.getByRole('menuitem', { name: 'Import catalog or snapshot…', exact: true });
+  const focused = page.locator(':focus');
+
+  const checkWithoutCatalog = async () => {
+    await sample.waitFor();
+    await trigger.press('ArrowDown');
+    await importItem.and(focused).waitFor();
+    assert.deepEqual(await device.getByRole('menuitem').allTextContents(), ['Import catalog or snapshot…']);
+    await page.keyboard.press('ArrowDown');
+    await menu.getByRole('menuitemradio', { name: /^System/ }).and(focused).waitFor();
+    await page.keyboard.press('Escape');
+    await trigger.and(focused).waitFor();
+  };
+
+  const checkOpenCatalog = async () => {
+    await active(page, 'Overview');
+    await trigger.press('ArrowDown');
+    await menu.getByRole('menuitem', { name: 'Catalog Info', exact: true }).and(focused).waitFor();
+    await page.keyboard.press('d');
+    await device.getByRole('menuitem', { name: /^Download \.lrstat/ }).and(focused).waitFor();
+    for (const name of actions) {
+      await page.keyboard.press('ArrowDown');
+      await device.getByRole('menuitem', { name, exact: true }).and(focused).waitFor();
+    }
+  };
+
+  await checkWithoutCatalog();
+  await sample.click();
+  await checkOpenCatalog();
+  await menu.getByRole('menuitem', { name: 'Exit Sample Catalog', exact: true }).click();
+  await checkWithoutCatalog();
+
+  await trigger.press('ArrowDown');
+  await importItem.press('Enter');
+  await page.locator('input[accept*=".lrcat"]').setInputFiles('public/sample.lrstat');
+  await checkOpenCatalog();
+  const confirmation = page.waitForEvent('dialog').then(dialog => dialog.accept());
+  await Promise.all([confirmation, menu.getByRole('menuitem', { name: 'Clear Cached Catalog', exact: true }).click()]);
+  await checkWithoutCatalog();
+
+  const previousWorkspace = JSON.stringify({ version: 5, theme: 'system' });
+  await page.evaluate(bytes => localStorage.setItem('lrstat.workspace.v1.before-replace', bytes), previousWorkspace);
+  await page.reload();
+  await sample.waitFor();
+  await trigger.press('ArrowDown');
+  await importItem.and(focused).waitFor();
+  await page.keyboard.press('ArrowDown');
+  const backup = device.getByRole('menuitem', { name: 'Download previous workspace', exact: true });
+  await backup.and(focused).waitFor();
+  const [download] = await Promise.all([page.waitForEvent('download'), backup.press('Enter')]);
+  assert.equal(await readFile(await download.path(), 'utf8'), previousWorkspace);
+  await trigger.and(focused).waitFor();
+});
+
 test('the modal dismissal fallback checks both pointer endpoints and returns focus', async t => {
   const page = await start(t, '');
   await page.addInitScript(() => { delete HTMLDialogElement.prototype.closedBy; });
