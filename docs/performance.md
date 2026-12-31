@@ -180,16 +180,9 @@ To isolate preference synchronisation, make independent copies of synthetic work
 
 ## Welcome page
 
-The carousel shows twelve [questions about the bundled sample](analytics-semantics.md#welcome-charts).
-Only the current chart and its neighbours stay mounted at rest. The first
-map to approach loads a small local atlas for both previews. If the request
-fails, bringing either map to the centre retries it. The cluster preview
-uses 37 precomputed points. Interactive regrouping on zoom stays in Travel.
-Cycling through the previews needs no DuckDB, sample download or street tiles.
-The Overview and Develop previews use generated annual counts. On narrow
-screens, page through their legends inside the fixed chart height so the
-seven series stay accessible without moving the carousel controls.
-Run `npm run test:offline` to verify that boundary in a production build.
+The carousel shows fifteen [questions about the bundled sample](analytics-semantics.md#welcome-charts). At rest, only the current chart and its neighbours stay mounted. Selecting a distant question mounts the charts along the shorter route for the scroll. The same small local atlas loads when either map is active, adjacent or on that route. A later approach can retry a failed request.
+
+The cluster preview uses 37 precomputed points. Interactive regrouping on zoom stays in Travel. Cycling through the previews needs no DuckDB, sample download or street tiles. The Overview and Develop previews use generated annual counts. On narrow screens, page through their legends inside the fixed chart height so the seven series stay accessible without moving the carousel controls. Run `npm run test:offline` to verify that boundary in a production build.
 
 At world scale, both maps can share the 1:110 million atlas
 (39 kB gzipped). The local 1:50 million and 1:10 million files would cost
@@ -295,12 +288,7 @@ countdown. Pausing it preserves both the visible position and time left.
 Transfer the offset into the scroll position and cancel the transform in
 the same frame to avoid moving twice when the faster scroll takes over.
 
-Only hovering over the active chart or pressing Pause shows the Paused
-badge. Reserve its space so inspecting a tooltip cannot move the chart out
-from under the pointer. Moving away resumes a hover pause. A manual pause
-lasts until Resume. Controls, headings, neighbouring slides and keyboard
-focus leave autoplay alone. Reduced motion disables both automatic movement
-and the animated transition between manually selected slides.
+The Paused badge appears during a temporary hold or an explicit pause. Its reserved space keeps the chart in place when the badge appears. Temporary holds from selecting a question or inspecting a preview expire after three minutes without interaction. Rotation still waits while the native question picker is open or the preview is offscreen. **Pause auto-advance** holds until **Resume auto-advance**. Reduced motion disables automatic movement and animated transitions between manually selected slides.
 
 ## Keyword and collection import
 

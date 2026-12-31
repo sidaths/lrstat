@@ -1,13 +1,19 @@
 import type { ReactNode } from 'react';
 import {
+  CalendarDays,
   Camera,
-  Compass,
-  Cpu,
+  ChartNoAxesCombined,
+  Cloud,
+  CodeXml,
+  Database,
+  FileArchive,
+  FileOutput,
   FolderUp,
   Globe,
-  HardDriveDownload,
-  Scale,
+  LayoutDashboard,
+  Search,
   ShieldCheck,
+  Smartphone,
   Sparkles,
   Wand2,
   Wrench,
@@ -37,87 +43,100 @@ type FeatureTone =
 interface WelcomeFeature {
   id: string;
   tone: FeatureTone;
-  title: ReactNode;
+  title: string;
   description: ReactNode;
   icon: ReactNode;
 }
 
 const WELCOME_FEATURES: WelcomeFeature[] = [
   {
-    id: 'privacy',
-    tone: 'emerald',
-    title: 'Private by Default',
-    description:
-      'Analyze your catalog locally without an account. Saving a snapshot or workspace to Google Drive is optional.',
-    icon: <ShieldCheck size={18} aria-hidden="true" />,
+    id: 'dashboards',
+    tone: 'indigo',
+    title: 'Custom dashboards',
+    description: 'Start with a template or a blank dashboard. Arrange your charts and pin filters to individual cards.',
+    icon: <LayoutDashboard size={18} aria-hidden="true" />,
+  },
+  {
+    id: 'explorer',
+    tone: 'blue',
+    title: 'Chart Explorer',
+    description: 'Build your own charts and tables from presets or from scratch. Download the results as CSV.',
+    icon: <ChartNoAxesCombined size={18} aria-hidden="true" />,
+  },
+  {
+    id: 'search',
+    tone: 'teal',
+    title: 'Search & filter',
+    description: 'Search ten filter groups and combine dates, gear, exposure, places, ratings, keywords and collections.',
+    icon: <Search size={18} aria-hidden="true" />,
   },
   {
     id: 'gear',
     tone: 'amber',
-    title: 'Gear & Optical Sweet Spots',
-    description:
-      'Compare camera models, lenses, 35mm-equivalent focal lengths, apertures, shutter speeds, and ISO trends across your archive.',
+    title: 'Gear & picks',
+    description: 'Compare 35mm-equivalent focal lengths and see which cameras and lenses have the highest pick rates.',
     icon: <Camera size={18} aria-hidden="true" />,
+  },
+  {
+    id: 'develop',
+    tone: 'violet',
+    title: 'Develop & AI',
+    description: 'Check saved masks and Denoise, explore recorded adjustments and estimate editing time.',
+    icon: <Wand2 size={18} aria-hidden="true" />,
+  },
+  {
+    id: 'exports',
+    tone: 'blue',
+    title: 'Export history',
+    description: 'Count repeat exports and see how many days passed from capture to the first recorded export.',
+    icon: <FileOutput size={18} aria-hidden="true" />,
+  },
+  {
+    id: 'calendar',
+    tone: 'indigo',
+    title: 'Activity calendar',
+    description: 'Find your busiest days for shooting, editing and exporting. Explore dates from decades down to hours.',
+    icon: <CalendarDays size={18} aria-hidden="true" />,
   },
   {
     id: 'travel',
     tone: 'cyan',
-    title: 'Travel & GPS Maps',
-    description:
-      'Country lookup works offline. GPS Clusters can request street tiles from OpenFreeMap for the area you view.',
+    title: 'Maps & locations',
+    description: 'Browse photo counts by country, zoom into GPS clusters and filter the catalog to the area in view.',
     icon: <Globe size={18} aria-hidden="true" />,
-  },
-  {
-    id: 'culling',
-    tone: 'violet',
-    title: 'Culling & Develop Insights',
-    description:
-      'Compare pick rates, star ratings, color labels, virtual copies, AI masks, Denoise, and HDR/Pano merge workflows.',
-    icon: <Wand2 size={18} aria-hidden="true" />,
-  },
-  {
-    id: 'explorer',
-    tone: 'indigo',
-    title: 'Chart Explorer & Custom Boards',
-    description:
-      'Slice any dimension by any metric with heatmaps, stacked series, and saved custom dashboard layouts.',
-    icon: <Compass size={18} aria-hidden="true" />,
   },
   {
     id: 'cleanup',
     tone: 'rose',
-    title: 'Data Cleanup & Custom Rules',
-    description: (
-      <>
-        Normalize camera models, lenses, brands, crop factors, and countries live with custom regex
-        and alias rules — without re-importing your <code>.lrcat</code>.
-      </>
-    ),
+    title: 'Metadata cleanup',
+    description: 'Resolve ambiguous lenses and standardize names without changing your Lightroom catalog.',
     icon: <Wrench size={18} aria-hidden="true" />,
   },
   {
-    id: 'snapshots',
-    tone: 'blue',
-    title: (
-      <>
-        Instant <code>.lrstat</code> Snapshots
-      </>
-    ),
-    description: (
-      <>
-        Cache processed catalogs in your browser for instant revisits, or export a single portable{' '}
-        <code>.lrstat</code> Parquet file anytime.
-      </>
-    ),
-    icon: <HardDriveDownload size={18} aria-hidden="true" />,
+    id: 'privacy',
+    tone: 'emerald',
+    title: 'Privacy',
+    description: 'Analyze your catalog in your browser without an account. Your original catalog stays on your device.',
+    icon: <ShieldCheck size={18} aria-hidden="true" />,
   },
   {
     id: 'open-source',
     tone: 'teal',
-    title: 'Open Source (MIT License)',
-    description:
-      'LRStat is free, open-source software under the MIT License — inspect the code, run it locally, or tailor it to your photography workflow.',
-    icon: <Scale size={18} aria-hidden="true" />,
+    title: 'Open source',
+    description: 'Inspect the code, run LRStat yourself or adapt it under the MIT license.',
+    icon: <CodeXml size={18} aria-hidden="true" />,
+  },
+  {
+    id: 'snapshots',
+    tone: 'blue',
+    title: 'Portable snapshots',
+    description: (
+      <>
+        Save a <code>.lrstat</code> snapshot to Google Drive. Open it on your phone without the
+        original <code>.lrcat</code>.
+      </>
+    ),
+    icon: <Smartphone size={18} aria-hidden="true" />,
   },
 ];
 
@@ -134,11 +153,10 @@ export function WelcomeView({
       <section className="welcome-hero" aria-label="Welcome">
         <BrandLogo size={64} className="hero-logo" />
         <p className="welcome-eyebrow">Local Lightroom Classic Analytics</p>
-        <h2>Explore Every Detail of Your Lightroom Library</h2>
+        <h2>From the first shot to the first export</h2>
         <p className="welcome-lead">
-          LRStat scans your local <code>.lrcat</code> catalog read-only in the browser to turn
-          EXIF, camera &amp; lens gear, GPS locations, culling flags, keywords, and Develop edits
-          into interactive dashboards. Export a portable <code>.lrstat</code> snapshot to revisit your analysis.
+          Explore what you shoot, which photos you pick, how you edit and what you export.
+          LRStat reads your Lightroom Classic catalog locally without changing it.
         </p>
 
         <div className="welcome-actions">
@@ -165,27 +183,29 @@ export function WelcomeView({
           </div>
         )}
 
-        <ul className="welcome-trust-strip" aria-label="Key guarantees">
+        <ul className="welcome-trust-strip" aria-label="Catalog processing and storage">
           <li>
             <ShieldCheck size={15} aria-hidden="true" />
-            <span>Local &amp; Read-Only</span>
+            <span>Local &amp; read-only</span>
           </li>
           <li>
-            <Cpu size={15} aria-hidden="true" />
-            <span>Multi-GB Catalogs via DuckDB-WASM</span>
+            <Database size={15} aria-hidden="true" />
+            <span>Multi-GB catalogs</span>
           </li>
           <li>
-            <HardDriveDownload size={15} aria-hidden="true" />
-            <span>
-              Browser Cache &amp; <code>.lrstat</code> Export
-            </span>
+            <FileArchive size={15} aria-hidden="true" />
+            <span>MB-sized snapshots</span>
+          </li>
+          <li>
+            <Cloud size={15} aria-hidden="true" />
+            <span>Optional Google Drive saves</span>
           </li>
         </ul>
       </section>
 
       <section className="welcome-showcase" aria-label="Interactive chart previews" inert={sampleLoading}>
         <div className="welcome-section-header">
-          <h3>Interactive Chart Previews</h3>
+          <h3>Interactive sample charts</h3>
         </div>
         <div className="welcome-showcase-bleed">
           <ShowcaseCarousel theme={theme} />

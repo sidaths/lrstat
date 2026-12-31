@@ -4333,18 +4333,23 @@ for (const width of [320, 390]) {
     const page = await start(t, '', { hasTouch: true });
     await page.setViewportSize({ width, height: width === 320 ? 568 : 844 });
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    const pause = button(page, 'Pause auto-advance');
-    await pause.click();
-    const markers = page.getByRole('navigation', { name: 'Choose a chart slide' });
-    const activeMarker = markers.locator('button[aria-current="true"]');
-    await activeMarker.focus();
-    assert.equal(await markers.locator('button[tabindex="0"]').count(), 1);
-    await page.keyboard.press('Tab');
-    await button(page, 'Next chart').and(page.locator(':focus')).waitFor();
-    await activeMarker.focus();
+    const track = page.getByRole('group', { name: 'Chart slides' });
+    const picker = page.getByRole('combobox', { name: 'Choose a chart question' });
+    const focused = page.locator(':focus');
+    await track.focus();
     await page.keyboard.press('ArrowRight');
-    await activeMarker.and(page.getByRole('button', { name: /ISO after 18:00/ })).and(page.locator(':focus')).waitFor();
-    await page.getByRole('link', { name: /Explore this example.*ISO after 18:00/ }).click();
+    assert.equal(await picker.inputValue(), 'picks');
+    for (const control of [button(page, 'Previous chart'), picker]) {
+      await page.keyboard.press('Tab');
+      await control.and(focused).waitFor();
+    }
+    await picker.selectOption('isoByHour');
+    const example = page.getByRole('link', { name: /Explore this example.*ISO.*18:00/ });
+    for (const control of [button(page, 'Next chart'), example]) {
+      await page.keyboard.press('Tab');
+      await control.and(focused).waitFor();
+    }
+    await page.keyboard.press('Enter');
 
     const result = page.locator('.explorer-preview .card-title');
     await result.and(page.locator(':focus')).waitFor();
@@ -4368,11 +4373,10 @@ for (const width of [320, 390]) {
       '.explorer-preview .card-header :is(.card-toolbar, .card-actions)'
     ))), true);
     await page.goBack();
-    await activeMarker.and(page.getByRole('button', { name: /ISO after 18:00/ })).waitFor();
-    await button(page, 'Resume auto-advance').waitFor();
-    await page.getByRole('link', { name: /Explore this example.*ISO after 18:00/ }).and(page.locator(':focus')).waitFor();
+    await example.and(page.locator(':focus')).waitFor();
+    assert.equal(await picker.inputValue(), 'isoByHour');
     await page.waitForFunction(() => {
-      const rect = document.querySelector('.carousel-marker[aria-current="true"]').getBoundingClientRect();
+      const rect = document.activeElement.getBoundingClientRect();
       return rect.top >= 0 && rect.bottom <= innerHeight;
     });
   });

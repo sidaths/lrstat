@@ -1,25 +1,33 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { ExplorerChartConfig, GlobalFilters } from '../../types/photo';
+import { selectChartView } from '../chartViews';
+import { topDevelopToolUse } from '../developActivity';
 import { buildSeriesOption } from '../chartOptions';
 import { ISO_BUCKET_ORDER } from '../exifFormat';
 import type { DevelopStats, DuckDbEngine, ExplorerRow, FilterOptions } from '../duckdbEngine';
 import { PARAMETER_AVERAGES_CONFIG } from '../parameterAverages';
 import { SAVED_MASK_TYPES } from '../savedMaskTypes';
 import {
+  SAMPLE_BATCH_ROWS,
+  SAMPLE_CAMERA_EXPORT_RATE_ROWS,
+  SAMPLE_CAMERA_EXPORT_ROWS,
+  SAMPLE_CAPTURE_YEAR_ROWS,
   SAMPLE_COUNTRY_ROWS,
   SAMPLE_DENOISE_ROWS,
   SAMPLE_DEVELOP_TIMELINE,
+  SAMPLE_EDIT_YEAR_ROWS,
+  SAMPLE_EXPORT_YEAR_ROWS,
+  SAMPLE_FIRST_EXPORT_ROWS,
   SAMPLE_FOCAL_BY_CAMERA_ROWS,
   SAMPLE_GPS_POINTS,
   SAMPLE_HOUR_ROWS,
   SAMPLE_ISO_BY_HOUR_CELLS,
-  SAMPLE_LOCATION_ROWS,
+  SAMPLE_KEYWORD_PICK_ROWS,
+  SAMPLE_LENS_USE_ROWS,
   SAMPLE_OVERVIEW_CAMERA_ROWS,
   SAMPLE_PICK_ROWS,
-  SAMPLE_RATING_ROWS,
-  SAMPLE_YEAR_CAMERA_ROWS,
 } from '../sampleShowcaseData';
-import { SHOWCASE_CLUSTERS, SHOWCASE_DEVELOP, SHOWCASE_QUERIES } from '../showcaseQueries';
+import { SHOWCASE_CLUSTERS, SHOWCASE_DEVELOP, SHOWCASE_QUERIES, showcaseExplorerConfig } from '../showcaseQueries';
 import { createDefaultFilters } from '../sqlQueryBuilder';
 import { openSnapshot } from './analyticsHarness';
 
@@ -249,16 +257,7 @@ describe('bundled sample snapshot', () => {
     expect(uk[0].cnt + uk[1].cnt).toBe(country?.row_count);
   });
 
-  it('matches the welcome location sources and the country coverage from offline GPS', async () => {
-    const { config, filters } = SHOWCASE_QUERIES.locations;
-    const rows = await engine.queryExplorer(config, filters);
-    expect(rows).toEqual(SAMPLE_LOCATION_ROWS);
-    expect(Object.fromEntries(rows.map(row => [row.x_val, row.row_count]))).toEqual({
-      'Included in Lightroom': 2509,
-      'Filled by LRStat': 499,
-      'No Location Name': 407,
-    });
-
+  it('matches the country coverage before adding offline GPS labels', async () => {
     const { config: worldConfig, filters: worldFilters } = SHOWCASE_QUERIES.countries;
     const withoutOffline = await engine.queryExplorer(worldConfig, { ...worldFilters, includeOfflineGps: false });
     expect(withoutOffline).toHaveLength(18);
@@ -280,14 +279,6 @@ describe('bundled sample snapshot', () => {
       'EF 50mm f/1.2L USM': 59,
       'EF 24-70mm f/2.8L II USM': 4,
     });
-  });
-
-  it('matches the welcome rating treemap and the number of edited photos without stars', async () => {
-    const { config, filters } = SHOWCASE_QUERIES.ratings;
-    const rows = await engine.queryExplorer(config, filters);
-    expect(rows).toEqual(SAMPLE_RATING_ROWS);
-    expect(countRows(rows)).toBe(1938);
-    expect(rows.find(row => row.x_val === 'Unrated')?.row_count).toBe(1006);
   });
 
   it('matches the welcome Denoise chart and includes all edits in each ISO denominator', async () => {
@@ -328,16 +319,83 @@ describe('bundled sample snapshot', () => {
     expect(timeline.find(row => row.generativeRemove)?.year).toBe(2024);
   });
 
-  it('matches the two-camera comparison and the change of lead between 2022 and 2023', async () => {
-    const { config, filters } = SHOWCASE_QUERIES.cameras;
+  it('matches the camera export comparison for both measures', async () => {
+    const { filters } = SHOWCASE_QUERIES.exports;
+    const events = await engine.queryExplorer(showcaseExplorerConfig('exports'), filters);
+    const rates = await engine.queryExplorer(showcaseExplorerConfig('exports', 'rate'), filters);
+    expect(events).toEqual(SAMPLE_CAMERA_EXPORT_ROWS);
+    expect(rates).toEqual(SAMPLE_CAMERA_EXPORT_RATE_ROWS);
+    expect(events).toMatchObject([
+      { x_val: CANON, metric_val: 377 }, { x_val: SONY, metric_val: 302 },
+    ]);
+    expect(rates).toMatchObject([
+      { x_val: SONY, metric_val: 39.3, row_count: 603, eligible_count: 237 },
+      { x_val: CANON, metric_val: 35.72, row_count: 683, eligible_count: 244 },
+    ]);
+  });
+
+  it('matches the selected keywords and labelled lenses', async () => {
+    const keywords = await engine.queryExplorer(SHOWCASE_QUERIES.keywords.config, SHOWCASE_QUERIES.keywords.filters);
+    const lenses = await engine.queryExplorer(SHOWCASE_QUERIES.lenses.config, SHOWCASE_QUERIES.lenses.filters);
+    expect(keywords).toEqual(SAMPLE_KEYWORD_PICK_ROWS);
+    expect(lenses).toEqual(SAMPLE_LENS_USE_ROWS);
+    expect(keywords.slice(0, 3)).toMatchObject([
+      { x_val: 'golden hour', metric_val: 88 },
+      { x_val: 'architecture', metric_val: 83 },
+      { x_val: 'mountains', metric_val: 83 },
+    ]);
+    expect(lenses).toEqual(expect.arrayContaining([
+      expect.objectContaining({ x_val: 'Fujinon 23mm f/2', metric_val: 512, metric_y_val: 24.74 }),
+      expect.objectContaining({ x_val: 'Sigma 85mm F1.4 DG HSM Art', metric_val: 82, metric_y_val: 42.17 }),
+    ]));
+  });
+
+  it('matches the different peak years for photos and UTC Develop actions', async () => {
+    const { config, filters } = SHOWCASE_QUERIES.edits;
+    const actions = await engine.queryExplorer(config, filters);
+    const captures = await engine.queryExplorer(showcaseExplorerConfig('edits', 'photos'), filters);
+    const exports = await engine.queryExplorer(showcaseExplorerConfig('edits', 'exports'), filters);
+    expect(actions).toEqual(SAMPLE_EDIT_YEAR_ROWS);
+    expect(captures).toEqual(SAMPLE_CAPTURE_YEAR_ROWS);
+    expect(exports).toEqual(SAMPLE_EXPORT_YEAR_ROWS);
+    const peak = (rows: ExplorerRow[]) => rows.reduce((best, row) => row.row_count > best.row_count ? row : best);
+    expect(peak(actions)).toMatchObject({ x_val: '2025', metric_val: 3209 });
+    expect(peak(captures)).toMatchObject({ x_val: '2024', metric_val: 589 });
+    expect(peak(exports)).toMatchObject({ x_val: '2024', metric_val: 288 });
+  });
+
+  it('matches the annual first-export medians and eligible population', async () => {
+    const { config, filters } = SHOWCASE_QUERIES.first;
     const rows = await engine.queryExplorer(config, filters);
-    expect(rows).toEqual(SAMPLE_YEAR_CAMERA_ROWS);
-    expect(countRows(rows)).toBe(1286);
-    const countsIn = (year: string) => Object.fromEntries(
-      rows.filter(row => row.x_val === year).map(row => [row.series_val, row.row_count]),
-    );
-    expect(countsIn('2022')).toEqual({ [CANON]: 111, [SONY]: 83 });
-    expect(countsIn('2023')).toEqual({ [CANON]: 43, [SONY]: 131 });
+    expect(rows).toEqual(SAMPLE_FIRST_EXPORT_ROWS);
+    expect(rows.find(row => row.x_val === '2023')?.metric_val).toBe(3);
+    expect(rows.find(row => row.x_val === '2024')?.metric_val).toBe(2);
+    expect(rows.reduce((sum, row) => sum + (row.eligible_count ?? 0), 0)).toBe(1063);
+    const shoots = await engine.queryExplorer(selectChartView(config, 1), filters);
+    expect(shoots.slice(0, 3)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ x_val: '2024. London Event Delivery', row_count: 23, eligible_count: 13, metric_val: 0 }),
+      expect.objectContaining({ x_val: '2023. Tokyo Street Series', row_count: 23, eligible_count: 15, metric_val: 19 }),
+      expect.objectContaining({ x_val: '2019. Vík Coastal Prints', row_count: 19, eligible_count: 16, metric_val: 2336.5 }),
+    ]));
+    expect(shoots.some(row => row.metric_val === null && row.eligible_count === 0)).toBe(true);
+  });
+
+  it('uses the same Sharpening counts and coverage as the live tool-use table', async () => {
+    const { config, filters } = SHOWCASE_QUERIES.batch;
+    const table = await engine.queryDevelopToolUse(filters, config.xDim, config.hideUnknown);
+    expect(table).not.toBeNull();
+    if (!table) return;
+    const withBatches = topDevelopToolUse(table, true).find(tool => tool.key === 'sharpening');
+    expect(withBatches).toBeDefined();
+    const individual = topDevelopToolUse(table, false).find(tool => tool.key === 'sharpening');
+    expect(individual).toBeDefined();
+    expect(SAMPLE_BATCH_ROWS).toEqual(table.groups.map(({ group, matching, covered }, i) => ({
+      year: group, matching, covered,
+      outsideBatches: individual?.counts[i] ?? 0,
+      includingBatches: withBatches?.counts[i] ?? 0,
+    })));
+    expect(SAMPLE_BATCH_ROWS.reduce((sum, row) => sum + row.outsideBatches, 0)).toBe(766);
+    expect(SAMPLE_BATCH_ROWS.reduce((sum, row) => sum + row.includingBatches, 0)).toBe(1329);
   });
 
   it.each([

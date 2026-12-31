@@ -195,7 +195,7 @@ test('a configured build groups Drive sign-in beside the local file actions', {
   await page.keyboard.press('s');
   await item('Sign in with Google').and(focused).waitFor();
   await page.keyboard.press('ArrowUp');
-  await item('Export Workspace').and(focused).waitFor();
+  await item('Import catalog or snapshot…').and(focused).waitFor();
   await page.keyboard.press('ArrowDown');
   await item('Sign in with Google').and(focused).waitFor();
   await page.keyboard.press('Escape');
